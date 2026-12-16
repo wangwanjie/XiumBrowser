@@ -106,7 +106,10 @@ impl Config {
         let mut iface: Vec<(String, String)> = Vec::new();
         let mut peer: Vec<(String, String)> = Vec::new();
 
-        for raw in text.lines() {
+        // 报错只给行号和键名，不引用行内容：配置里的 PrivateKey 一旦写错格式，
+        // 原样引用就会把密钥带进界面和日志（docs/27b §1.1）。
+        for (number, raw) in text.lines().enumerate() {
+            let number = number + 1;
             let line = raw.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
                 continue;
@@ -120,7 +123,7 @@ impl Config {
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else {
-                bail!("{line:?} is not `Key = Value`");
+                bail!("line {number} is not `Key = Value`");
             };
             let entry = (k.trim().to_ascii_lowercase(), v.trim().to_string());
             match section {
@@ -129,7 +132,7 @@ impl Config {
                 // implement it. Refusing beats silently using the first.
                 "peer" if peer.is_empty() || entry.0 != "publickey" => peer.push(entry),
                 "peer" => bail!("more than one [Peer] — this supports a single peer"),
-                _ => bail!("{line:?} appears before any section"),
+                _ => bail!("line {number} ({}) appears before any section", entry.0),
             }
         }
 
@@ -227,6 +230,19 @@ mod tests {
              [Peer]\nPublicKey = {KEY_B}\nEndpoint = vpn.example.com:51820\n\
              AllowedIPs = {allowed}\nPersistentKeepalive = 25\n"
         )
+    }
+
+    #[test]
+    fn a_malformed_line_is_named_by_number_not_quoted() {
+        // 写错格式的 PrivateKey 行不能原样进入错误（docs/27b N01）。
+        let marker = "XB-SECRET-MARKER-7f3a";
+        for text in [
+            format!("[Interface]\nPrivateKey: {marker}\n"),
+            format!("PrivateKey = {marker}\n[Interface]\n"),
+        ] {
+            let e = Config::parse(&text).unwrap_err();
+            assert!(!format!("{e:#}").contains(marker), "{e:#}");
+        }
     }
 
     #[test]

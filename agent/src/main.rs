@@ -956,7 +956,9 @@ pub fn parse_upstream(url: &str) -> anyhow::Result<Upstream> {
 
     let (scheme, rest) = url
         .split_once("://")
-        .ok_or_else(|| anyhow::anyhow!("expected scheme://, got {url:?}"))?;
+        // 不回显原文：缺协议头的地址仍可能是 `user:pass@host:port`，
+        // 这条错误会进 IPC 日志和界面（docs/27b §1.1）。
+        .ok_or_else(|| anyhow::anyhow!("expected scheme://host:port"))?;
 
     let (auth, hostport) = match rest.rsplit_once('@') {
         Some((a, hp)) => {
@@ -1181,6 +1183,14 @@ mod tests {
     fn unknown_schemes_are_refused() {
         assert!(parse_upstream("ftp://x:1").is_err());
         assert!(parse_upstream("no-scheme:1080").is_err());
+    }
+
+    #[test]
+    fn a_refused_address_is_not_quoted_back() {
+        // 缺协议头的地址也可能带口令；这条错误会进 IPC 日志与界面（docs/27b N01）。
+        let marker = "XB-SECRET-MARKER-7f3a";
+        let e = parse_upstream(&format!("bob:{marker}@exit.example:1080")).unwrap_err();
+        assert!(!format!("{e:#}").contains(marker), "{e:#}");
     }
 
     #[test]

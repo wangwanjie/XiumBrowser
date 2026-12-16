@@ -17,6 +17,7 @@
 // handling differs, and why that difference is stated here rather than hidden.
 
 import { invoke } from "@tauri-apps/api/core";
+import { validateTarget, type ProxyTarget } from "./proxyDiagnostics";
 
 export const isDesktop =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -419,6 +420,36 @@ export interface MirrorStatus {
   typing: boolean;
   members: { profile_id: string; name: string; pages: number }[];
   mirrored: number;
+}
+
+/** 一次检测的返回（agent/src/ipc.rs `proxies.check`）。 */
+export interface ProxyCheck {
+  ok: boolean; error?: string; ip?: string; country?: string;
+  city?: string; timezone?: string; org?: string; ms?: number;
+    /** ipinfo.io's country when the IP database places the exit elsewhere:
+     *  where the server physically is (agent/src/geodb.rs). */
+    checker_country?: string | null;
+    /** ipinfo.io's zone when it keeps another clock than the database's
+     *  (geoip.rs same_clock); the profile still follows the database. */
+    checker_timezone?: string | null;
+    /** Why it failed, for the interface's own sentence (ipc.rs check_failure). */
+    error_code?: string | null;
+    /** The checker's own words when it answered without an IP (error_code
+     *  noIp, issue 39): "HTTP 429: Rate limit exceeded". */
+    error_detail?: string | null;
+    /** A protocol this address DOES answer on, when the one it was given got
+     *  nothing. Present only on a failure, and only when the other family
+     *  actually worked — see agent/src/diagnose.rs `speaks_instead`. */
+    suggested_kind?: string | null;
+}
+
+/** 发出前校验检测目标；不合规时以带错误码的拒绝结束，界面按 say() 翻译。 */
+function guardTarget(target: ProxyTarget): Promise<void> {
+  const code = validateTarget(target);
+  if (code) {
+    return Promise.reject({ status: 0, body: null, message: "The check request was not sent.", code });
+  }
+  return Promise.resolve();
 }
 
 export interface Diagnosis {
@@ -1313,29 +1344,14 @@ export const api = {
     cmd<{ id: string }>("save_proxy", { proxy, origin: origin ?? null }),
   deleteProxy: (id: string, origin?: Origin): Promise<unknown> =>
     cmd("delete_proxy", { id, origin: origin ?? null }),
-  checkProxy: (url: string, checkerUrl?: string | null, proxyId?: string | null, origin?: Origin): Promise<{
-    ok: boolean; error?: string; ip?: string; country?: string;
-    city?: string; timezone?: string; org?: string; ms?: number;
-    /** ipinfo.io's country when the IP database places the exit elsewhere:
-     *  where the server physically is (agent/src/geodb.rs). */
-    checker_country?: string | null;
-    /** ipinfo.io's zone when it keeps another clock than the database's
-     *  (geoip.rs same_clock); the profile still follows the database. */
-    checker_timezone?: string | null;
-    /** Why it failed, for the interface's own sentence (ipc.rs check_failure). */
-    error_code?: string | null;
-    /** The checker's own words when it answered without an IP (error_code
-     *  noIp, issue 39): "HTTP 429: Rate limit exceeded". */
-    error_detail?: string | null;
-    /** A protocol this address DOES answer on, when the one it was given got
-     *  nothing. Present only on a failure, and only when the other family
-     *  actually worked — see agent/src/diagnose.rs `speaks_instead`. */
-    suggested_kind?: string | null;
-  }> => cmd("check_proxy", { url, checkerUrl: checkerUrl || null, proxyId: proxyId || null, origin: origin ?? null }),
+  /** 检测一个目标（docs/27b §1.3）：已保存节点或当前草稿，二者互斥，来源必须写明。
+   *  前端先校验一次，commands.rs `parse_proxy_target` 再校验一次。 */
+  checkProxy: (target: ProxyTarget, checkerUrl?: string | null): Promise<ProxyCheck> =>
+    guardTarget(target).then(() => cmd<ProxyCheck>("check_proxy", { target, checkerUrl: checkerUrl || null })),
   /** The check step by step; the first failing step carries a `code` the
-   *  interface translates. See agent/src/diagnose.rs. */
-  diagnoseProxy: (url: string, checkerUrl?: string | null, proxyId?: string | null): Promise<Diagnosis> =>
-    cmd<Diagnosis>("diagnose_proxy", { url, checkerUrl: checkerUrl || null, proxyId: proxyId || null }),
+   *  interface translates. See agent/src/diagnose.rs. Same target rules as checkProxy. */
+  diagnoseProxy: (target: ProxyTarget, checkerUrl?: string | null): Promise<Diagnosis> =>
+    guardTarget(target).then(() => cmd<Diagnosis>("diagnose_proxy", { target, checkerUrl: checkerUrl || null })),
   rotateProxy: (id: string, origin?: Origin): Promise<{ ok: boolean; status?: number; error?: string; error_code?: string }> =>
     cmd("rotate_proxy", { id, origin: origin ?? null }),
   // ---- giving one profile to one person --------------------------------

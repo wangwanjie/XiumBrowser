@@ -223,6 +223,7 @@ export function Proxies({
                       </>
                     )}
                     {check?.status === "pending" && check.afterRotation && <div>{t("px.checking")}</div>}
+                    {check?.status === "error" && check.afterRotation && <div className="warn">{t("px.exitUnconfirmed")}</div>}
                     {check?.status === "ok" && <div className="ok">{t("px.checkOk", { ms: check.ms ?? 0 })}</div>}
                     {check?.checkerCountry && <div title={t("px.serverInWhy")}>{t("px.serverIn", { country: check.checkerCountry })}</div>}
                     {check?.checkerTimezone && <div title={t("px.checkerZoneWhy")}>{t("px.checkerZone", { tz: check.checkerTimezone })}</div>}
@@ -294,6 +295,7 @@ export function Proxies({
       {editing !== undefined && (
         <ProxyForm
           editing={editing}
+          origin={local ? "local" : "team"}
           myEmail={myEmail}
           onClose={() => setEditing(undefined)}
           onSaved={async (id) => {

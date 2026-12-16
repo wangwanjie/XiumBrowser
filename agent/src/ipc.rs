@@ -190,8 +190,26 @@ async fn check_failure(upstream: &crate::relay::Upstream, endpoint: &str, e: Opt
     }
 }
 
+/// 检测 / 诊断可以按 ID 读取并记录到本机存储的唯一情形：带非空 `id`、`url` 为空
+/// （测的就是已保存的那份配置），且 `origin` 缺省（旧调用方）或为 `local`。
+///
+/// 壳对团队节点、草稿都不带 ID，并且显式写 `origin`；这里再守一道，保证团队诊断
+/// 对本机记录零写入、草稿结果不会落到原节点上（docs/27b N02、N03）。
+fn local_record(params: &serde_json::Value) -> Option<&str> {
+    let url_empty = params.get("url").and_then(|v| v.as_str()).map(|u| u.trim().is_empty()).unwrap_or(true);
+    let origin_local = matches!(params.get("origin").and_then(|v| v.as_str()), None | Some("local"));
+    params
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.trim().is_empty() && url_empty && origin_local)
+}
+
 fn reqwest_failure(e: &reqwest::Error) -> (&'static str, String) {
-    let mut cause = e.to_string();
+    // 最外层的 Display 带请求 URL；检测地址可能含令牌，回退文字里不放 URL（docs/27b §1.1）。
+    let mut cause = match e.url() {
+        Some(url) => e.to_string().replace(url.as_str(), "<checker>"),
+        None => e.to_string(),
+    };
     let mut src = std::error::Error::source(e);
     while let Some(s) = src {
         cause = s.to_string();
@@ -815,6 +833,198 @@ impl Agent {
                 "proxy_reused": taken.proxy_reused,
             }))
         })
+    }
+
+    /// `proxies.check`：见 dispatch 中的说明。
+    async fn proxies_check(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        use serde_json::json;
+        let mut url = params.get("url").and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
+        // 只有「本机已保存节点」按 ID 读取（docs/27b §1.2）：草稿或团队节点带来的 ID
+        // 一律不用，免得同 ID 的本机节点被读到或被写入。
+        let record = local_record(&params).map(str::to_string);
+        let stored = match (&record, url.is_empty()) {
+            (Some(id), _) => Some(self.store.proxy(id).await?.ok_or_else(|| anyhow::anyhow!("no such proxy"))?),
+            (None, true) => anyhow::bail!("missing parameter \"url\" (or an \"id\" of a proxy saved here)"),
+            (None, false) => None,
+        };
+        if let Some(proxy) = &stored {
+            url = proxy.url();
+        }
+        let upstream = crate::parse_upstream(&url)?;
+        // Parsed first so a malformed proxy string fails here rather
+        // than as an opaque transport error thirty seconds later.
+        tracing::info!(?upstream, "checking proxy");
+
+        // A local MMDB path in the checker field (issue #4), or by
+        // default the fetched DB-IP file (geodb.rs): the exit IP
+        // still comes from the far end, geo from the file.
+        let checker_url = params
+            .get("checker_url")
+            .and_then(|v| v.as_str())
+            .filter(|url| !url.trim().is_empty())
+            .or_else(|| stored.as_ref().and_then(|proxy| proxy.checker_url.as_deref()));
+        let checker = crate::geoip::checker(checker_url);
+        let endpoint = checker.endpoint.clone();
+
+        // Through the relay a profile uses, not reqwest's own SOCKS5
+        // client: see `relay::via`. Short timeout: a proxy that takes
+        // longer than this to answer is not one anybody wants to
+        // browse through.
+        let via = crate::relay::via(upstream.clone(), std::time::Duration::from_secs(15)).await?;
+
+        let started = std::time::Instant::now();
+        let sent = via.client().get(&endpoint).send().await;
+        let body: serde_json::Value = match sent {
+            // The relay says an upstream failure with a 502. Over
+            // https that is a failed CONNECT and an Err below; over a
+            // plain http checker it is a response, and was taken for
+            // a pass with no IP: a fake proxy that refused the login
+            // "passed" (13.10.2026).
+            Ok(res) if res.status() == reqwest::StatusCode::BAD_GATEWAY => {
+                let (code, error) = check_failure(&upstream, &endpoint, None).await;
+                return Ok(json!({
+                    "ok": false,
+                    "error": error,
+                    "error_code": code,
+                    "suggested_kind": serde_json::Value::Null,
+                }));
+            }
+            Ok(res) => {
+                let status = res.status().as_u16();
+                let text = res.text().await.unwrap_or_default();
+                match crate::geoip::exit_ip(status, &text) {
+                    Ok((body, _)) => body,
+                    // The proxy carried the request; the checker did
+                    // not say which exit it came from (issue 39).
+                    Err(why) => {
+                        tracing::warn!(status, why = %why, "the IP checker answered without an IP");
+                        return Ok(json!({
+                            "ok": false,
+                            "error": why.to_string(),
+                            "error_code": "noIp",
+                            // The checker's own words, for the
+                            // interface's translated sentence.
+                            "error_detail": why.short(),
+                            "suggested_kind": serde_json::Value::Null,
+                        }));
+                    }
+                }
+            }
+            Err(e) => {
+                // Before reporting silence, find out whether the far
+                // end is simply being addressed in the wrong protocol.
+                // Measured 22.09.2026 on a mobile HTTP proxy saved as
+                // socks5: the check sat for its full fifteen seconds
+                // and then said "did not answer in time", which is true
+                // and sends the operator to their provider. The proxy
+                // was fine.
+                let suggested = crate::diagnose::speaks_instead(
+                    &url,
+                    checker_url,
+                )
+                .await;
+                if let Some(kind) = suggested {
+                    tracing::info!(kind, "the proxy answers on another protocol");
+                }
+                let (code, error) = check_failure(&upstream, &endpoint, Some(&e)).await;
+                return Ok(json!({
+                    "ok": false,
+                    "error": error,
+                    // For the interface's own sentence; `error` stays
+                    // the fallback, and the log.
+                    "error_code": code,
+                    // A protocol this address does answer on. The
+                    // interface offers it as a button; absent when the
+                    // other family is no better.
+                    "suggested_kind": suggested,
+                }))
+            }
+        };
+
+        // Remembered, so a profile that follows its exit does not pay
+        // for this round trip again at launch. With a local database
+        // the file wins per field and the checker is the fallback.
+        let exit = crate::geoip::overlay(&body, &checker);
+        if let Some(e) = &exit.db_error {
+            // The operator's own file: say so here, where the path
+            // was typed. The fetched one: the checker's answer stands.
+            if !checker.bundled {
+                return Ok(json!({
+                    "ok": false,
+                    "error": e,
+                    "suggested_kind": serde_json::Value::Null,
+                }));
+            }
+            tracing::warn!(error = %e, "the geo database was not used for this check");
+        }
+        if let Some(id) = record.as_deref() {
+            let _ = self
+                .store
+                .record_exit(
+                    id,
+                    exit.ip.as_deref(),
+                    exit.country.as_deref(),
+                    exit.timezone.as_deref(),
+                    exit.location.as_deref(),
+                )
+                .await;
+        }
+
+        Ok(json!({
+            "ok": true,
+            "ip": exit.ip,
+            "country": exit.country,
+            "city": exit.city,
+            "timezone": exit.timezone,
+            "org": body.get("org"),
+            // ipinfo.io's country when the database places the exit
+            // elsewhere: where the server physically stands.
+            "checker_country": exit.checker_country,
+            "checker_timezone": exit.checker_timezone,
+            "ms": started.elapsed().as_millis() as u64,
+        }))
+    }
+
+    /// `proxies.diagnose`：见 dispatch 中的说明。
+    async fn proxies_diagnose(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        // Either the URL as typed, or the id of a stored proxy — a row
+        // in the profile list knows the id and not the password, and
+        // the password belongs here, not in the interface.
+        // 与 check 相同：只有本机已保存节点按 ID 读取、记录。
+        let record = local_record(&params).map(str::to_string);
+        let stored = match &record {
+            Some(id) => self.store.proxies().await?.into_iter().find(|p| &p.id == id),
+            None => None,
+        };
+        let url = match params.get("url").and_then(|v| v.as_str()).filter(|u| !u.trim().is_empty()) {
+            Some(u) => u.to_string(),
+            None => stored
+                .as_ref()
+                .map(|p| p.url())
+                .ok_or_else(|| anyhow::anyhow!("missing parameter \"url\" (or an \"id\" of a stored proxy)"))?,
+        };
+        let checker_owned = params
+            .get("checker_url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| stored.as_ref().and_then(|p| p.checker_url.clone()));
+        let report = crate::diagnose::run(&url, checker_owned.as_deref()).await;
+        // Remember a good exit the same way `check` does.
+        if report.ok {
+            if let Some(id) = record.as_deref().filter(|_| stored.is_some()) {
+                let _ = self
+                    .store
+                    .record_exit(
+                        id,
+                        report.exit.ip.as_deref(),
+                        report.exit.country.as_deref(),
+                        report.exit.timezone.as_deref(),
+                        None,
+                    )
+                    .await;
+            }
+        }
+        Ok(serde_json::to_value(report)?)
     }
 
     /// The same dispatch the socket uses, for the local HTTP API.
@@ -1649,192 +1859,13 @@ impl Agent {
             // configurable for exactly that reason — an operator who does not
             // want to tell ipinfo.io that this proxy exists can point
             // XIUMBROWSER_IP_CHECK at their own.
-            "proxies.check" => {
-                let mut url = str_param(&params, "url")?;
-                let stored = if url.is_empty() {
-                    let id = str_param(&params, "id")?;
-                    Some(self.store.proxy(&id).await?.ok_or_else(|| anyhow::anyhow!("no such proxy"))?)
-                } else {
-                    None
-                };
-                if let Some(proxy) = &stored {
-                    url = proxy.url();
-                }
-                let upstream = crate::parse_upstream(&url)?;
-                // Parsed first so a malformed proxy string fails here rather
-                // than as an opaque transport error thirty seconds later.
-                tracing::info!(?upstream, "checking proxy");
-
-                // A local MMDB path in the checker field (issue #4), or by
-                // default the fetched DB-IP file (geodb.rs): the exit IP
-                // still comes from the far end, geo from the file.
-                let checker_url = params
-                    .get("checker_url")
-                    .and_then(|v| v.as_str())
-                    .filter(|url| !url.trim().is_empty())
-                    .or_else(|| stored.as_ref().and_then(|proxy| proxy.checker_url.as_deref()));
-                let checker = crate::geoip::checker(checker_url);
-                let endpoint = checker.endpoint.clone();
-
-                // Through the relay a profile uses, not reqwest's own SOCKS5
-                // client: see `relay::via`. Short timeout: a proxy that takes
-                // longer than this to answer is not one anybody wants to
-                // browse through.
-                let via = crate::relay::via(upstream.clone(), std::time::Duration::from_secs(15)).await?;
-
-                let started = std::time::Instant::now();
-                let sent = via.client().get(&endpoint).send().await;
-                let body: serde_json::Value = match sent {
-                    // The relay says an upstream failure with a 502. Over
-                    // https that is a failed CONNECT and an Err below; over a
-                    // plain http checker it is a response, and was taken for
-                    // a pass with no IP: a fake proxy that refused the login
-                    // "passed" (13.10.2026).
-                    Ok(res) if res.status() == reqwest::StatusCode::BAD_GATEWAY => {
-                        let (code, error) = check_failure(&upstream, &endpoint, None).await;
-                        return Ok(json!({
-                            "ok": false,
-                            "error": error,
-                            "error_code": code,
-                            "suggested_kind": serde_json::Value::Null,
-                        }));
-                    }
-                    Ok(res) => {
-                        let status = res.status().as_u16();
-                        let text = res.text().await.unwrap_or_default();
-                        match crate::geoip::exit_ip(status, &text) {
-                            Ok((body, _)) => body,
-                            // The proxy carried the request; the checker did
-                            // not say which exit it came from (issue 39).
-                            Err(why) => {
-                                tracing::warn!(status, why = %why, "the IP checker answered without an IP");
-                                return Ok(json!({
-                                    "ok": false,
-                                    "error": why.to_string(),
-                                    "error_code": "noIp",
-                                    // The checker's own words, for the
-                                    // interface's translated sentence.
-                                    "error_detail": why.short(),
-                                    "suggested_kind": serde_json::Value::Null,
-                                }));
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        // Before reporting silence, find out whether the far
-                        // end is simply being addressed in the wrong protocol.
-                        // Measured 22.09.2026 on a mobile HTTP proxy saved as
-                        // socks5: the check sat for its full fifteen seconds
-                        // and then said "did not answer in time", which is true
-                        // and sends the operator to their provider. The proxy
-                        // was fine.
-                        let suggested = crate::diagnose::speaks_instead(
-                            &url,
-                            checker_url,
-                        )
-                        .await;
-                        if let Some(kind) = suggested {
-                            tracing::info!(kind, "the proxy answers on another protocol");
-                        }
-                        let (code, error) = check_failure(&upstream, &endpoint, Some(&e)).await;
-                        return Ok(json!({
-                            "ok": false,
-                            "error": error,
-                            // For the interface's own sentence; `error` stays
-                            // the fallback, and the log.
-                            "error_code": code,
-                            // A protocol this address does answer on. The
-                            // interface offers it as a button; absent when the
-                            // other family is no better.
-                            "suggested_kind": suggested,
-                        }))
-                    }
-                };
-
-                // Remembered, so a profile that follows its exit does not pay
-                // for this round trip again at launch. With a local database
-                // the file wins per field and the checker is the fallback.
-                let exit = crate::geoip::overlay(&body, &checker);
-                if let Some(e) = &exit.db_error {
-                    // The operator's own file: say so here, where the path
-                    // was typed. The fetched one: the checker's answer stands.
-                    if !checker.bundled {
-                        return Ok(json!({
-                            "ok": false,
-                            "error": e,
-                            "suggested_kind": serde_json::Value::Null,
-                        }));
-                    }
-                    tracing::warn!(error = %e, "the geo database was not used for this check");
-                }
-                if let Some(id) = params.get("id").and_then(|v| v.as_str()) {
-                    let _ = self
-                        .store
-                        .record_exit(
-                            id,
-                            exit.ip.as_deref(),
-                            exit.country.as_deref(),
-                            exit.timezone.as_deref(),
-                            exit.location.as_deref(),
-                        )
-                        .await;
-                }
-
-                Ok(json!({
-                    "ok": true,
-                    "ip": exit.ip,
-                    "country": exit.country,
-                    "city": exit.city,
-                    "timezone": exit.timezone,
-                    "org": body.get("org"),
-                    // ipinfo.io's country when the database places the exit
-                    // elsewhere: where the server physically stands.
-                    "checker_country": exit.checker_country,
-                    "checker_timezone": exit.checker_timezone,
-                    "ms": started.elapsed().as_millis() as u64,
-                }))
-            }
+            "proxies.check" => Box::pin(self.proxies_check(params)).await,
 
             // The check, step by step, with the first failure named. See
             // diagnose.rs for why "could not connect" was not enough.
-            "proxies.diagnose" => {
-                // Either the URL as typed, or the id of a stored proxy — a row
-                // in the profile list knows the id and not the password, and
-                // the password belongs here, not in the interface.
-                let stored = match params.get("id").and_then(|v| v.as_str()) {
-                    Some(id) => self.store.proxies().await?.into_iter().find(|p| p.id == id),
-                    None => None,
-                };
-                let url = match params.get("url").and_then(|v| v.as_str()).filter(|u| !u.trim().is_empty()) {
-                    Some(u) => u.to_string(),
-                    None => stored
-                        .as_ref()
-                        .map(|p| p.url())
-                        .ok_or_else(|| anyhow::anyhow!("missing parameter \"url\" (or an \"id\" of a stored proxy)"))?,
-                };
-                let checker_owned = params
-                    .get("checker_url")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-                    .or_else(|| stored.as_ref().and_then(|p| p.checker_url.clone()));
-                let report = crate::diagnose::run(&url, checker_owned.as_deref()).await;
-                // Remember a good exit the same way `check` does.
-                if report.ok {
-                    if let Some(id) = params.get("id").and_then(|v| v.as_str()) {
-                        let _ = self
-                            .store
-                            .record_exit(
-                                id,
-                                report.exit.ip.as_deref(),
-                                report.exit.country.as_deref(),
-                                report.exit.timezone.as_deref(),
-                                None,
-                            )
-                            .await;
-                    }
-                }
-                Ok(serde_json::to_value(report)?)
-            }
+            // 单独的方法并装箱：dispatch 的 future 很大，调试构建下内联这两段会让
+            // 本地 HTTP API 的测试线程栈溢出。
+            "proxies.diagnose" => Box::pin(self.proxies_diagnose(params)).await,
 
             // Ask the provider for a new exit.
             //
@@ -4309,6 +4340,20 @@ fn str_param(params: &serde_json::Value, name: &str) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_proxy_saved_here_is_read_and_recorded_by_id() {
+        use serde_json::json;
+        assert_eq!(local_record(&json!({ "url": "", "id": "px-1", "origin": "local" })), Some("px-1"));
+        assert_eq!(local_record(&json!({ "id": "px-1" })), Some("px-1"), "an older caller");
+        // 团队节点、共享或未知来源：同 ID 的本机节点既不读也不写（N02）。
+        assert_eq!(local_record(&json!({ "url": "", "id": "px-1", "origin": "team" })), None);
+        assert_eq!(local_record(&json!({ "url": "", "id": "px-1", "origin": "none" })), None);
+        // 草稿：URL 是表单里的配置，结果不属于已保存节点（N03）。
+        assert_eq!(local_record(&json!({ "url": "socks5://h:1", "id": "px-1", "origin": "local" })), None);
+        assert_eq!(local_record(&json!({ "url": "socks5://h:1", "id": null })), None);
+        assert_eq!(local_record(&json!({ "url": "", "id": "" })), None);
+    }
 
     #[test]
     fn a_launch_with_an_ipv4_exit_gives_webrtc_its_address_and_a_fresh_name() {

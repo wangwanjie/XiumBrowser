@@ -43,7 +43,9 @@ import { countryPrefix } from "./flag";
 import { isSuggested, setStage as saveStage } from "./status";
 import { Select } from "./components/Select";
 import { OUR_SERVERS, versionNewer } from "./defaults";
-import { proxyActionKey, type ProxyAction } from "./proxyAction";
+import { proxyActionKey, settleCheck, type ProxyAction } from "./proxyAction";
+import { profileDiagnosis } from "./proxyDiagnostics";
+import { redactText } from "./redact";
 
 /** What the browser build the agent asks for changes, for the bar that offers
  *  it. One sentence for every build told a Mac being offered 0.3.8 about a
@@ -315,6 +317,7 @@ export function App() {
   useEffect(() => {
     proxyScopeRef.current = proxyScope;
     setProxyActions(new Map());
+    setNetFor(null);
   }, [proxyScope]);
   const visibleProxyActions = proxyScopeRef.current === proxyScope ? proxyActions : new Map<string, ProxyAction>();
 
@@ -676,36 +679,19 @@ export function App() {
           }));
         }
       }
-      const result = await api.checkProxy("", null, proxyId, origin);
+      // 已保存节点，来源与 ID 显式给出（docs/27b §1.2）；轮换后复测失败时出口「待确认」。
+      const result = await api.checkProxy({ intent: "saved", origin, id: proxyId });
+      const why = redactText(say({ code: result.error_code ? `pxc.${result.error_code}` : null, message: result.error, vars: { why: result.error_detail ?? "" } }));
       if (scope === proxyScopeRef.current) {
-        setProxyActions((actions) => new Map(actions).set(key, {
-          action: "check",
-          status: result.ok ? "ok" : "error",
-          exit: result.ok
-            ? { ip: result.ip, country: result.country, timezone: result.timezone }
-            : rechecking ? null : previousExit,
-          ms: result.ms,
-          checkerCountry: result.checker_country,
-          checkerTimezone: result.checker_timezone,
-          error: result.ok
-            ? undefined
-            : say({
-              code: result.error_code ? `pxc.${result.error_code}` : null,
-              message: result.error,
-              vars: { why: result.error_detail ?? "" },
-            }),
-          errorCode: result.ok ? null : result.error_code,
-        }));
+        setProxyActions((actions) => new Map(actions).set(key, settleCheck(result, { rechecking, previousExit, error: rechecking ? `${t("px.exitUnconfirmed")} · ${why}` : why })));
       }
       return result.ok;
     } catch (e) {
       if (scope === proxyScopeRef.current) {
-        setProxyActions((actions) => new Map(actions).set(key, {
-          action: rechecking ? "check" : action,
-          status: "error",
-          exit: rechecking ? null : previousExit,
-          error: say(e),
-        }));
+        const why = redactText(say(e));
+        setProxyActions((actions) => new Map(actions).set(key, rechecking
+          ? settleCheck(null, { rechecking, previousExit, error: `${t("px.exitUnconfirmed")} · ${why}` })
+          : { action, status: "error", exit: previousExit, error: why }));
       }
       return false;
     } finally {
@@ -2102,7 +2088,7 @@ export function App() {
           />
         )}
         {netFor && netFor.proxy && (
-          <NetworkReport proxy={netFor.proxy} onClose={() => setNetFor(null)} />
+          <NetworkReport {...profileDiagnosis(netFor.origin, netFor.proxy)} onClose={() => setNetFor(null)} />
         )}
         {extFor && (
           <Extensions
