@@ -14,7 +14,13 @@ import { SystemCard, type SystemActivity } from "./SystemActivity";
 
 const PHASES: BatchPhase[] = ["running", "attention", "finished"];
 const PHASE_LABEL: Record<BatchPhase, Key> = { running: "act.running", attention: "act.attention", finished: "act.finished" };
-const KIND_LABEL: Record<Batch["kind"], Key> = { open: "act.kindOpen", close: "act.kindClose", proxyCheck: "act.kindProxyCheck" };
+const KIND_LABEL: Record<Batch["kind"], Key> = {
+  open: "act.kindOpen",
+  close: "act.kindClose",
+  proxyCheck: "act.kindProxyCheck",
+  create: "act.kindCreate",
+  import: "act.kindImport",
+};
 const STATUS_LABEL: Record<ItemStatus, Key> = {
   pending: "act.stPending",
   running: "act.stRunning",
@@ -22,6 +28,7 @@ const STATUS_LABEL: Record<ItemStatus, Key> = {
   failed: "act.stFailed",
   skipped: "act.stSkipped",
   cancelled: "act.stCancelled",
+  unknown: "act.stUnknown",
 };
 
 /** 活动中心（docs/27a §2.3「活动」，docs/27 A10、A11）。
@@ -43,6 +50,7 @@ export function ActivityPanel({
   onResume,
   onCancel,
   onDismiss,
+  onReconcile,
   onLocate,
   onClose,
 }: {
@@ -58,6 +66,8 @@ export function ActivityPanel({
   onResume: (id: string) => void;
   onCancel: (id: string) => void;
   onDismiss: (id: string) => void;
+  /** 核对结果未知的项（批量创建、导入）。 */
+  onReconcile?: (id: string) => void;
   /** 点失败项的名字：定位到那一行（打开检查器）。 */
   onLocate?: (key: string) => void;
   onClose: () => void;
@@ -117,7 +127,8 @@ export function ActivityPanel({
                 onResume={() => onResume(b.id)}
                 onCancel={() => onCancel(b.id)}
                 onDismiss={() => onDismiss(b.id)}
-                onLocate={b.kind === "proxyCheck" ? undefined : onLocate}
+                onReconcile={onReconcile ? () => onReconcile(b.id) : undefined}
+                onLocate={b.kind === "open" || b.kind === "close" ? onLocate : undefined}
               />
             ))}
           </section>
@@ -143,6 +154,7 @@ function BatchCard({
   onResume,
   onCancel,
   onDismiss,
+  onReconcile,
   onLocate,
 }: {
   batch: Batch;
@@ -150,6 +162,7 @@ function BatchCard({
   onResume: () => void;
   onCancel: () => void;
   onDismiss: () => void;
+  onReconcile?: () => void;
   onLocate?: (key: string) => void;
 }) {
   const { t, resolved } = useI18n();
@@ -158,21 +171,30 @@ function BatchCard({
   const phase = batchPhase(b);
   const time = new Date(b.createdAt).toLocaleTimeString(languageNames[resolved].tag, { hour: "2-digit", minute: "2-digit" });
   // 默认只列出值得看的项：失败、跳过、进行中；展开后列出全部。
-  const shown = all ? b.items : b.items.filter((it) => it.status === "failed" || it.status === "skipped" || it.status === "running");
-  const settled = c.done + c.failed + c.skipped + c.cancelled;
+  const shown = all ? b.items : b.items.filter((it) => it.status === "failed" || it.status === "skipped" || it.status === "running" || it.status === "unknown");
+  const settled = c.done + c.failed + c.skipped + c.cancelled + c.unknown;
   return (
-    <div className="actCard batchCard" data-batch={b.id} data-kind={b.kind} data-done={c.done} data-failed={c.failed} data-pending={c.pending + c.running} data-skipped={c.skipped} data-cancelled={c.cancelled}>
+    <div className="actCard batchCard" data-batch={b.id} data-kind={b.kind} data-done={c.done} data-failed={c.failed} data-pending={c.pending + c.running} data-skipped={c.skipped} data-cancelled={c.cancelled} data-unknown={c.unknown}>
       <div className="batchHead">
         <strong className="ellipsis">{t(KIND_LABEL[b.kind], { n: c.total })}</strong>
         <span className="muted small">{time}</span>
       </div>
+      {(b.target || b.source) && (
+        <div className="small muted ellipsis batchTarget" title={[b.source, b.target].filter(Boolean).join(" → ")}>
+          {b.source && <bdi>{b.source}</bdi>}
+          {b.source && b.target && " → "}
+          {b.target && <bdi>{b.target}</bdi>}
+        </div>
+      )}
       <div className="small batchCounts">
         {t("act.counts", { done: c.done, failed: c.failed, pending: c.pending + c.running })}
         {c.skipped > 0 && ` · ${t("act.skipped", { n: c.skipped })}`}
         {c.cancelled > 0 && ` · ${t("act.cancelled", { n: c.cancelled })}`}
+        {c.unknown > 0 && ` · ${t("act.unknown", { n: c.unknown })}`}
       </div>
       <progress className="sysProgress" value={settled} max={c.total} />
       {b.paused && <div className="hint">{t("act.paused")}</div>}
+      {c.unknown > 0 && !b.active && <div className="hint warnText">{t("act.unknownHint")}</div>}
       {shown.length > 0 && (
         <ul className="batchItems">
           {shown.map((it) => (
@@ -191,6 +213,11 @@ function BatchCard({
         </ul>
       )}
       <div className="sysActions">
+        {!b.active && c.unknown > 0 && onReconcile && (
+          <button type="button" data-act="reconcile" onClick={onReconcile}>
+            {t("act.reconcile")}
+          </button>
+        )}
         {!b.active && c.failed > 0 && (
           <button type="button" data-act="retry" onClick={onRetry}>
             {t("act.retryFailed")}
