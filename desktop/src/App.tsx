@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n, type Key } from "./i18n";
 import { api, ApiError, type LocalProxy, type Me, type MirrorStatus, type Profile, type Project, type Shell, type UpdateProgress, type WarmProgress, type Farm } from "./api";
 import { Login } from "./components/Login";
@@ -20,7 +20,7 @@ import { useAsk } from "./components/Ask";
 import { CommandPalette, type Command } from "./components/CommandPalette";
 import { ProfileTable } from "./components/ProfileTable";
 import { ProfilesEmpty, SharedProfiles } from "./components/ProfileListStates";
-import { byKey, isOpenHere, planBatch, profileKey, profileState, reasonText, type ActionContext, type ProfileKey } from "./profileActions";
+import { byKey, isOpenHere, planBatch, profileKey, profileState, type ActionContext, type ProfileKey } from "./profileActions";
 import { profileCommands } from "./profileCommands";
 import { filterProfiles } from "./profileFilter";
 import { useProfileSelection } from "./hooks/useProfileSelection";
@@ -36,14 +36,18 @@ import { Sidebar, type View } from "./components/Sidebar";
 import { ShareDialog } from "./components/ShareDialog";
 import { CsvImport } from "./components/CsvImport";
 import { AntidetectImport } from "./components/AntidetectImport";
-import { IconButton } from "./components/Icon";
 import { useTheme } from "./theme";
 import { exitSharing } from "./consistency";
-import { countryPrefix } from "./flag";
-import { isSuggested, setStage as saveStage } from "./status";
-import { Select } from "./components/Select";
+import { setStage as saveStage } from "./status";
 import { OUR_SERVERS, versionNewer } from "./defaults";
 import { proxyActionKey, type ProxyAction } from "./proxyAction";
+import { TitleRow } from "./components/workspace/TitleRow";
+import { BulkBar } from "./components/workspace/BulkBar";
+import { ProfilesToolbar } from "./components/workspace/ProfilesToolbar";
+import { StatusFooter } from "./components/workspace/StatusFooter";
+import { mainGutter, navLayout } from "./workspace/layout";
+import { useWindowWidth } from "./hooks/useElementSize";
+import { installOverlayRules } from "./workspace/overlay";
 
 /** What the browser build the agent asks for changes, for the bar that offers
  *  it. One sentence for every build told a Mac being offered 0.3.8 about a
@@ -287,6 +291,39 @@ export function App() {
   }, [shell?.agent_ready]);
   const [view, setView] = useState<View>("profiles");
   const [openOnly, setOpenOnly] = useState(false);
+  // 导航形态（docs/27a 空间预算）：宽窗口记住用户的折叠选择；窄窗口默认窄栏，展开时覆盖。
+  const windowWidth = useWindowWidth();
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("xiumbrowser.nav.collapsed.v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [navOverlay, setNavOverlay] = useState(false);
+  const nav = navLayout(windowWidth, navCollapsed, navOverlay);
+  const toggleNav = useCallback(() => {
+    if (window.innerWidth < 1050) {
+      setNavOverlay((o) => !o);
+      return;
+    }
+    setNavCollapsed((c) => {
+      try {
+        localStorage.setItem("xiumbrowser.nav.collapsed.v1", c ? "0" : "1");
+      } catch {
+        // 只在本窗口记住
+      }
+      return !c;
+    });
+  }, []);
+  // 窗口变宽后覆盖层不再需要
+  useEffect(() => {
+    if (windowWidth >= 1050) {
+      setNavOverlay(false);
+    }
+  }, [windowWidth]);
+  /** 最近一次成功刷新的时间，底栏显示「数据更新于」。 */
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   /** A line of information at the top of the window, and — when it is about a
    *  launch — which profile it is about.
    *
@@ -324,6 +361,9 @@ export function App() {
     // that looks like it is still starting, and never will.
     api.shell().then(setShell, (e) => setFatal(say(e)));
   }, []);
+
+  // 覆盖层规则只装一次：Esc 逐层退出、模态内 Tab 循环、关闭后焦点回到触发项（docs/27a §6）。
+  useEffect(() => installOverlayRules(), []);
 
   // ⌘K, or Ctrl+K where there is no command key. Registered on the window so it
   // works from anywhere, including with focus in the search field.
@@ -414,6 +454,7 @@ export function App() {
       setProfiles(rows);
       setProjects(list);
       setShell(current);
+      setUpdatedAt(Date.now());
       // Not awaited with the rows: a failure here costs the verdicts, not
       // the list.
       void api.personas().then((ps) => setPersonaIds(new Set(ps.map((x) => x.id))), () => {});
@@ -484,6 +525,20 @@ export function App() {
   };
   // 筛选后的完整有序结果集：选择、表头和批量都以它为「可见」。
   const shown = filterProfiles(profiles, { query, tag, stage, openOnly }, actionCtx);
+  // 工具行用到的派生值：标签、阶段及其计数、本机使用中数量。只在行数据变化时重算。
+  const toolbarFacts = useMemo(() => {
+    const tags = Array.from(new Set(profiles.flatMap((p) => p.tags))).sort();
+    const stageCounts = new Map<string, number>();
+    for (const p of profiles) {
+      const x = (p.status ?? "").trim().toLowerCase();
+      if (x) {
+        stageCounts.set(x, (stageCounts.get(x) ?? 0) + 1);
+      }
+    }
+    // Stages in use, lower-cased so "Banned" and "banned" are one filter.
+    const stages = Array.from(stageCounts.keys()).sort();
+    return { tags, stages, stageCounts };
+  }, [profiles]);
   const selection = useProfileSelection(
     shown.map(profileKey),
     // 账号、来源、项目变化：清空选择。
@@ -620,13 +675,6 @@ export function App() {
     setShell(await api.shell());
   };
 
-  // Tags in use. Groups were a second, weaker version of this — one label where
-  // a tag list allows several — and two ways to sort the same profiles is one
-  // too many. Projects are the unit that carries access, so nothing was lost.
-  const tags = Array.from(new Set(profiles.flatMap((p) => p.tags))).sort();
-  // Stages in use, lower-cased so "Banned" and "banned" are one filter.
-  const stages = Array.from(new Set(profiles.map((p) => (p.status ?? "").trim().toLowerCase()).filter(Boolean))).sort();
-
   // Exit sharing over EVERY profile, not the filtered view: the question is
   // how many accounts a site sees from one address.
   const exitCounts = exitSharing(profiles, proxyList);
@@ -727,21 +775,6 @@ export function App() {
   const chosen = shown.filter((p) => selection.selected.has(profileKey(p)));
   const batch = planBatch(chosen, { ...actionCtx, pending: ops.pending });
 
-  /** One at a time, deliberately.
-   *
-   *  Each launch expands a profile directory, brings up a relay and starts a
-   *  browser; ten of those at once turns a laptop into a space heater and makes
-   *  every one of them slower. Sequential also means a failure stops the run
-   *  instead of burying itself in nine others. */
-  const runBatch = async (run: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await run();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const commands: Command[] = [
     { id: "act:new", label: t("cmd.newProfile"), run: () => setEditing(null) },
     { id: "act:settings", label: t("cmd.settings"), run: () => { setSettingsTab("general"); setSettingsOpen(true); } },
@@ -810,10 +843,34 @@ export function App() {
   // Read once per render rather than reached for in three places in the JSX.
   const dl = shell?.core_download ?? null;
 
+  const viewTitle =
+    view === "trash"
+      ? t("trash.title")
+      : view === "profiles"
+        ? t("nav.profiles")
+        : t(`nav.${view}` as never);
+  const newMore = [
+    { key: "many", label: t("bp.button"), onSelect: () => setBulk(null) },
+    // CSV and the other antidetect import into this computer only: a team
+    // profile's proxy carries sealed credentials on the server -- see CsvImport.
+    ...(importsHere
+      ? [
+          { key: "csv", label: t("csv.button"), onSelect: () => setCsv(true) },
+          { key: "antidetect", label: t("gl.button"), onSelect: () => setGologin(true) },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="app">
+    <div
+      className="app"
+      style={{ "--nav-w": `${nav.width}px`, "--gutter": `${mainGutter(windowWidth)}px` } as React.CSSProperties}
+    >
       {askDialog}
       <Sidebar
+        mode={nav.mode}
+        overlay={nav.overlay}
+        onToggle={toggleNav}
         projects={projects}
         active={active}
         shell={shell}
@@ -821,7 +878,6 @@ export function App() {
         onSelect={setActive}
         view={view}
         onView={setView}
-        onNewProfile={() => setEditing(null)}
         onSettings={() => { setSettingsTab("general"); setSettingsOpen(true); }}
         onRenameProject={async (p) => {
           const name = await ask({
@@ -945,34 +1001,56 @@ export function App() {
         }}
       />
       <main className="main">
-        <header className="head">
-          <h1>
-            {view === "trash"
-              ? t("trash.title")
-              : view === "proxies"
-                ? t("nav.proxies")
-                : view === "extensions"
-                ? t("nav.extensions")
-                : view === "bookmarks"
-                ? t("nav.bookmarks")
-                : view === "automations"
-                ? t("nav.automations")
-                : view === "assistants"
-                ? t("nav.assistants")
-                : view === "users"
-                  ? t("nav.users")
-                  : view === "sharedWithMe"
-                    ? t("nav.sharedWithMe")
-                    : (active?.name ?? t("nav.profiles"))}
-          </h1>
-          {view === "profiles" && (
-            <span className="muted">{t("app.profileCount", { n: profiles.length })}</span>
-          )}
-          {view === "sharedWithMe" && (
-            <span className="muted">{t("app.profileCount", { n: shared.length })}</span>
-          )}
-        </header>
+        <TitleRow
+          title={viewTitle}
+          scope={
+            view === "profiles"
+              ? { current: active, projects, asMenu: nav.mode === "rail", onSelect: setActive }
+              : undefined
+          }
+          count={view === "profiles" ? profiles.length : view === "sharedWithMe" ? shared.length : undefined}
+          commandHidden={view === "profiles" && chosen.length > 0}
+          onCommand={() => setPaletteOpen(true)}
+          newProfile={{ primary: view === "profiles", onNew: () => setEditing(null), more: newMore }}
+          middle={
+            view === "profiles" && chosen.length > 0 ? (
+              <BulkBar
+                chosen={chosen}
+                batch={batch}
+                busy={busy}
+                setBusy={setBusy}
+                local={local}
+                projects={projects}
+                profiles={profiles}
+                proxyList={proxyList}
+                mirror={mirror}
+                setMirror={setMirror}
+                setMirrorNote={setMirrorNote}
+                ask={ask}
+                setError={setError}
+                notify={(text) => setNotice({ text, forProfile: null })}
+                clear={selection.clear}
+                reload={async () => {
+                  await load();
+                  await refreshProfiles();
+                }}
+                refreshProfiles={() => refreshProfiles()}
+                openMany={ops.openMany}
+                closeMany={ops.closeMany}
+                onShare={setSharing}
+                onWarm={setWarmFor}
+                onClone={(p) => setBulk(p)}
+                onCookies={setCookiesFor}
+                onAutomation={(rows) => {
+                  setAutomationTargetProfiles(rows.map((p) => p.id));
+                  setView("automations");
+                }}
+              />
+            ) : null
+          }
+        />
 
+        <div className="notices">
         {!shell.agent_ready && (
           <div className="notice warnBar" role="status">
             {t("app.agentDown")}
@@ -1396,455 +1474,26 @@ export function App() {
           </div>
         )}
 
+        </div>
+
         {view === "profiles" && (
-          <div className="toolbar">
-            {/* No "New profile" here. It is the first thing in the sidebar,
-                permanently, and a second copy of the primary action a few
-                pixels away is two places to look for one decision.
-
-                Making MANY is a different decision and does belong here: it is
-                the one people reach for after the first few profiles, and it
-                acts on the project this toolbar is already filtering. */}
-            {/* The three ways to get many profiles at once, in one menu: three
-                buttons of their own pushed the filters and Refresh onto a
-                second line at an ordinary window width (14.10.2026).
-
-                CSV and the other antidetect import into this computer only: a
-                team profile's proxy carries sealed credentials on the server --
-                see CsvImport. Offered whenever the profiles would land here:
-                local mode, a local project, or no project on a connected shell.
-                It used to follow the shell's mode alone, so a connected shell
-                never showed it, even inside a local project (reported
-                10.10.2026: "where is the import"). */}
-            <Select
-              style={{ width: "auto" }}
-              value=""
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "many") setBulk(null);
-                else if (v === "csv") setCsv(true);
-                else if (v === "antidetect") setGologin(true);
-              }}
-            >
-              <option value="">{t("bar.addMany")}</option>
-              <option value="many">{t("bp.button")}</option>
-              {importsHere && <option value="csv">{t("csv.button")}</option>}
-              {importsHere && <option value="antidetect">{t("gl.button")}</option>}
-            </Select>
-            <input
-              className="search"
-              placeholder={t("bar.search")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {tags.length > 0 && (
-              <Select style={{ width: "auto" }} value={tag} onChange={(e) => setTag(e.target.value)}>
-                <option value="">{t("bar.allTags")}</option>
-                <option value={"\u0000none"}>{t("bar.untagged")}</option>
-                {tags.map((x) => (
-                  <option key={x} value={x}>
-                    {x}
-                  </option>
-                ))}
-              </Select>
-            )}
-            {stages.length > 0 && (
-              <Select style={{ width: "auto" }} value={stage} onChange={(e) => setStage(e.target.value)}>
-                <option value="">{t("bar.allStages")}</option>
-                <option value={"\u0000none"}>{t("bar.noStage")}</option>
-                {stages.map((x) => (
-                  <option key={x} value={x}>
-                    {isSuggested(x) ? t(`status.${x}` as never) : x} ({profiles.filter((p) => (p.status ?? "").trim().toLowerCase() === x).length})
-                  </option>
-                ))}
-              </Select>
-            )}
-            <label className="row" style={{ gap: 6, whiteSpace: "nowrap" }}>
-              <input
-                type="checkbox"
-                style={{ width: 14, height: 14, accentColor: "var(--accent)" }}
-                checked={openOnly}
-                onChange={(e) => setOpenOnly(e.target.checked)}
-              />
-              <span className="muted small">
-                {t("bar.openOnly", { n: profiles.filter((p) => isOpenHere(p, actionCtx)).length })}
-              </span>
-            </label>
-            <div className="spacer" />
-            <IconButton
-              icon="refresh"
-              label={t("bar.refresh")}
-              onClick={() => void refreshProfiles()}
-            />
-            {/* Its own line, always: it appears and disappears with the
-                selection, and a block that reflows the filters above it every
-                time a checkbox is ticked is the "visual mess" this replaced. */}
-            {chosen.length > 0 && (
-              <div className="bulk">
-                {/* One kind of control, each saying what it does in words, in
-                    the order a person reaches for them: what is selected, open
-                    or close it, where it lives, who gets it, its proxy, the
-                    rest, and Delete apart at the end. Until 14.10.2026 this was
-                    text buttons, bare icons and two dropdowns side by side, and
-                    the way to hand a profile from this machine to the team was
-                    an unlabelled arrow that filed it into a project of its own
-                    choosing ("I don't understand how to give my team access"). */}
-                <span className="muted small">{t("bar.selected", { n: chosen.length })}</span>
-                <button className="ghost" onClick={selection.clear}>
-                  {t("bar.clearSelection")}
-                </button>
-                <span className="bulkGap" />
-                {batch.open.length > 0 && (
-                  <button disabled={busy} onClick={() => void runBatch(() => ops.openMany(batch.open))}>
-                    {t("bar.openSelected", { n: batch.open.length })}
-                  </button>
-                )}
-                {batch.close.length > 0 && (
-                  <button disabled={busy} onClick={() => void runBatch(() => ops.closeMany(batch.close))}>
-                    {t("bar.closeSelected", { n: batch.close.length })}
-                  </button>
-                )}
-                {/* 提交前列出跳过项及原因：他人持锁、缺权限、需要修复、正在处理。 */}
-                {batch.skipped.length > 0 && (
-                  <span
-                    className="muted small"
-                    title={batch.skipped
-                      .map(({ profile, state }) => `${profile.name}: ${reasonText(t, profile, state) ?? t(state.pending === "stop" ? "row.closing" : "row.opening")}`)
-                      .join("\n")}
-                  >
-                    {t("bar.skipped", { n: batch.skipped.length })}
-                  </span>
-                )}
-                <button
-                  className="ghost"
-                  title="Run automation on selected profiles"
-                  onClick={() => {
-                    setAutomationTargetProfiles(chosen.map((p) => p.id));
-                    setView("automations");
-                  }}
-                >
-                  🤖 {t("nav.automations")} ({chosen.length})
-                </button>
-                {/* Where the selection lives, both sides in one list. A folder
-                    on the same side is a move, as before. A team project for
-                    profiles from this machine is how the team gets them: they
-                    go to the server, into that project, and everyone the
-                    project is open to sees them -- the copy here goes to the
-                    trash, so the profile is not listed twice. The other way
-                    is the same move backwards (13.12.2026): a team selection
-                    is also offered this machine's folders, and each profile
-                    comes here whole and goes to the team's trash. */}
-                {(() => {
-                  const side = chosen.every((p) => p.origin === "local")
-                    ? "local"
-                    : chosen.every((p) => p.origin === "team")
-                      ? "team"
-                      : null;
-                  const here = projects.filter((p) => p.origin === "local");
-                  const team = projects.filter((p) => p.origin === "team");
-                  if (here.length + team.length === 0) return null;
-                  const sendToTeam = async (target: string) => {
-                    const project = projects.find((p) => p.id === target)?.name ?? "";
-                    const go = await ask({
-                      title: t("bar.moveTo"),
-                      detail: t("up.moveConfirm", { n: String(chosen.length), project }),
-                      confirmLabel: t("up.moveGo"),
-                    });
-                    if (go === null) return;
-                    setBusy(true);
-                    setError(null);
-                    let moved = 0;
-                    let proxyMoved = false;
-                    try {
-                      for (const p of chosen) {
-                        const r = await api.uploadProfile(p.id, target);
-                        proxyMoved = proxyMoved || r.proxy_moved;
-                        // Only once it is on the server: a failed send leaves
-                        // the profile where it was.
-                        await api.deleteProfile(p.id, "local");
-                        moved += 1;
-                      }
-                    } catch (e) {
-                      setError(say(e));
-                    } finally {
-                      selection.clear();
-                      await load();
-                      await refreshProfiles();
-                      setBusy(false);
-                    }
-                    if (moved > 0) {
-                      setNotice({
-                        text: t("up.moved", { n: moved, project }) + (proxyMoved ? " " + t("up.proxyMoved") : ""),
-                        forProfile: null,
-                      });
-                    }
-                  };
-                  // Values of the "here" options for a team selection, kept
-                  // apart from project ids by a prefix no id can start with.
-                  const HERE = "\u0001here:";
-                  const takeHere = async (target: string | null) => {
-                    const go = await ask({
-                      title: t("bar.moveTo"),
-                      detail: t("up.takeConfirm", { n: String(chosen.length) }),
-                      confirmLabel: t("up.takeGo"),
-                    });
-                    if (go === null) return;
-                    setBusy(true);
-                    setError(null);
-                    let moved = 0;
-                    let stayed = 0;
-                    try {
-                      for (const p of chosen) {
-                        const r = await api.takeProfile(p.id, target);
-                        moved += 1;
-                        if (!r.left_team) stayed += 1;
-                      }
-                    } catch (e) {
-                      setError(say(e));
-                    } finally {
-                      selection.clear();
-                      await load();
-                      await refreshProfiles();
-                      setBusy(false);
-                    }
-                    if (moved > 0) {
-                      setNotice({
-                        text: t("up.taken", { n: moved }) + (stayed > 0 ? " " + t("up.takenStayed", { n: stayed }) : ""),
-                        forProfile: null,
-                      });
-                    }
-                  };
-                  return (
-                    <Select
-                      style={{ width: "auto" }}
-                      value=""
-                      disabled={busy || side === null}
-                      title={side === null ? t("bar.moveMixed") : undefined}
-                      onChange={async (e) => {
-                        const to = e.target.value;
-                        if (to === "") return;
-                        if (side === "local" && team.some((p) => p.id === to)) {
-                          await sendToTeam(to);
-                          return;
-                        }
-                        if (side === "team" && to.startsWith(HERE)) {
-                          await takeHere(to === HERE ? null : to.slice(HERE.length));
-                          return;
-                        }
-                        setBusy(true);
-                        try {
-                          // "\u0000none" rather than "" for out-of-every-folder:
-                          // an empty value is the placeholder, and the two must
-                          // not be the same string or picking one does nothing.
-                          await api.moveProfiles(
-                            chosen.map((p) => p.id),
-                            to === "\u0000none" ? null : to,
-                            chosen[0].origin,
-                          );
-                          selection.clear();
-                          await load();
-                          await refreshProfiles();
-                        } catch (err) {
-                          setError(say(err));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      <option value="">{t("bar.moveTo")}</option>
-                      {side === "local" && (
-                        <optgroup label={t("app.projectsHere")}>
-                          {here.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                          {/* Out of every folder is a local idea: on a server a
-                              profile always belongs to a project, because the
-                              project is what carries access to it. */}
-                          <option value={"\u0000none"}>{t("bar.moveOut")}</option>
-                        </optgroup>
-                      )}
-                      {/* A team selection to this machine: into a folder here,
-                          or into none. Offered to every role; the window
-                          checks the three rights it takes and says so. */}
-                      {side === "team" && (
-                        <optgroup label={t("app.projectsHere")}>
-                          {here.map((p) => (
-                            <option key={p.id} value={HERE + p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                          <option value={HERE}>{t("bar.moveHereNone")}</option>
-                        </optgroup>
-                      )}
-                      {team.length > 0 && (
-                        <optgroup label={t("app.projectsTeam")}>
-                          {team.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </Select>
-                  );
-                })()}
-                {/* To one person, by address -- not the same thing as the
-                    team. The hover says which is which. A profile from this
-                    machine is copied to the server on the way, by the dialog. */}
-                {!local && (
-                  <button disabled={busy} title={t("bar.shareWhy")} onClick={() => setSharing(chosen)}>
-                    {t("row.share")}
-                  </button>
-                )}
-                {/* Proxy for the whole selection (5.7). Offered when every
-                    chosen row is on the side the proxy list describes: the
-                    list is this machine's in local mode and the server's
-                    otherwise, and a local profile cannot point at a server
-                    proxy. "Each its own" hands out proxies nobody uses yet,
-                    one per profile — the answer to the household warning in
-                    the proxy column. */}
-                {(() => {
-                  const side = local ? "local" : "team";
-                  if (!proxyList || proxyList.length === 0 || !chosen.every((p) => p.origin === side)) return null;
-                  const used = new Set(profiles.map((p) => p.proxy?.id).filter(Boolean));
-                  const free = proxyList.filter((x) => !used.has(x.id));
-                  const assign = async (pairs: [Profile, string | null][]) => {
-                    setBusy(true);
-                    setError(null);
-                    let failed = 0;
-                    for (const [p, id] of pairs) {
-                      try {
-                        // The agent takes the id and refuses a partial proxy
-                        // object; the server path reads `proxy.id`. Each side
-                        // gets the shape it reads.
-                        await api.saveProfile(
-                          local ? { ...p, proxy_id: id ?? "", proxy: null } : { ...p, proxy: id ? { id } : null },
-                          p.origin,
-                        );
-                      } catch {
-                        failed++;
-                      }
-                    }
-                    selection.clear();
-                    await refreshProfiles();
-                    setBusy(false);
-                    setNotice({ text: failed > 0 ? t("bar.proxySetFailed", { n: pairs.length - failed, f: failed }) : t("bar.proxySet", { n: pairs.length }), forProfile: null });
-                  };
-                  return (
-                    <Select
-                      style={{ width: "auto" }}
-                      value=""
-                      disabled={busy}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === "") return;
-                        if (v === "\u0000each") {
-                          void assign(chosen.map((p, i) => [p, free[i].id] as [Profile, string]));
-                        } else if (v === "\u0000none") {
-                          void assign(chosen.map((p) => [p, null] as [Profile, null]));
-                        } else {
-                          void assign(chosen.map((p) => [p, v] as [Profile, string]));
-                        }
-                      }}
-                    >
-                      <option value="">{t("bar.proxyTo")}</option>
-                      <option value={"\u0000each"} disabled={free.length < chosen.length}>
-                        {t("bar.proxyEach", { n: free.length })}
-                      </option>
-                      {proxyList.map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {countryPrefix(x.last_country)}{x.name}{x.last_country ? "" : ` · ${x.host}`}{used.has(x.id) ? ` · ${t("px.usedByN", { n: profiles.filter((p) => p.proxy?.id === x.id).length })}` : ""}
-                        </option>
-                      ))}
-                      {/* A team profile must have a proxy: the server refuses one without. */}
-                      {local && <option value={"\u0000none"}>{t("bar.proxyNone")}</option>}
-                    </Select>
-                  );
-                })()}
-                {/* A team profile is warmed the way it is opened: under its
-                    lock, so only by someone who may open it. */}
-                {chosen.length >= 1 && chosen.every((p) => p.permissions.includes("launch")) && (
-                  <button disabled={busy} title={t("warm.why")} onClick={() => setWarmFor(chosen)}>
-                    {t("warm.button", { n: chosen.length })}
-                  </button>
-                )}
-                {chosen.length >= 2 && local && (
-                  <button
-                    disabled={busy}
-                    title={t("mir.hint")}
-                    onClick={async () => {
-                      setMirrorNote(null);
-                      try {
-                        const r = await api.mirrorStart(chosen.map((p) => p.id), mirror?.typing ?? true);
-                        setMirror(r.status.active ? r.status : null);
-                        if (r.refused.length > 0) {
-                          setMirrorNote(
-                            r.refused
-                              .map((x) => {
-                                const name = profiles.find((p) => p.id === x.id)?.name ?? x.id;
-                                return x.reason === "open_without_cdp" ? t("mir.refusedOpen", { name }) : `${name}: ${say({ code: x.code, message: x.reason })}`;
-                              })
-                              .join(" "),
-                          );
-                        }
-                        await refreshProfiles();
-                      } catch (e) {
-                        setMirrorNote(say(e));
-                      }
-                    }}
-                  >
-                    {t("mir.start", { n: chosen.length })}
-                  </button>
-                )}
-                {/* One profile, not many. Copying acts on a single source and
-                    cookies belong to a single jar, so offering either for a
-                    multi-selection would mean guessing which one was meant. */}
-                {chosen.length === 1 && (
-                  <>
-                    <button disabled={busy} onClick={() => setBulk(chosen[0])}>
-                      {t("bar.cloneOne")}
-                    </button>
-                    <button disabled={busy} onClick={() => setCookiesFor(chosen[0])}>
-                      {t("bar.cookiesOne")}
-                    </button>
-                  </>
-                )}
-                <button
-                  className="danger bulkDelete"
-                  title={batch.close.length > 0 ? t("row.closeFirst") : undefined}
-                  disabled={busy || batch.close.length > 0}
-                  onClick={async () => {
-                    const go = await ask({
-                      title: t("bar.deleteSelected", { n: chosen.length }),
-                      detail: t("bar.confirmDeleteMany", { n: chosen.length }),
-                      confirmLabel: t("ui.delete"),
-                      danger: true,
-                    });
-                    if (go === null) return;
-                    setBusy(true);
-                    // 失败时也要解除 busy，否则整个列表停在禁用状态。
-                    try {
-                      for (const p of chosen) {
-                        await api.deleteProfile(p.id, p.origin);
-                      }
-                      selection.clear();
-                    } catch (e) {
-                      setError(say(e));
-                    } finally {
-                      await load();
-                      await refreshProfiles();
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {t("bar.deleteSelected", { n: chosen.length })}
-                </button>
-              </div>
-            )}
-
-          </div>
+          <ProfilesToolbar
+            query={query}
+            onQuery={setQuery}
+            tags={toolbarFacts.tags}
+            tag={tag}
+            onTag={setTag}
+            stages={toolbarFacts.stages}
+            stageCounts={toolbarFacts.stageCounts}
+            stage={stage}
+            onStage={setStage}
+            openOnly={openOnly}
+            openCount={profiles.filter((p) => isOpenHere(p, actionCtx)).length}
+            onOpenOnly={setOpenOnly}
+            shown={shown.length}
+            total={profiles.length}
+            onRefresh={() => void refreshProfiles()}
+          />
         )}
 
         {/* No project selected is not the same as a project with no profiles,
@@ -2111,6 +1760,12 @@ export function App() {
             onClose={() => setExtFor(null)}
           />
         )}
+        <StatusFooter
+          count={view === "profiles" ? shown.length : view === "sharedWithMe" ? shared.length : undefined}
+          updatedAt={updatedAt}
+          agentReady={shell.agent_ready}
+          coreReady={shell.core_ready}
+        />
       </main>
     </div>
   );

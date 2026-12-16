@@ -8,6 +8,8 @@ import { createRoot } from "react-dom/client";
 // 令牌先于其余样式加载：styles.css 与按页拆分的样式只引用变量（docs/27a §5）。
 import "./styles/tokens.css";
 import "./styles.css";
+// 工作台骨架（导航、标题行、工具行、表格、底栏、浮层），覆盖 styles.css 中的旧规则。
+import "./styles/workspace.css";
 
 async function boot() {
   // 开发期验收：`vite dev` 下地址带 ?mock 且不在 Tauri 内时，先装上模拟层（见 dev/tauriMock.ts）。

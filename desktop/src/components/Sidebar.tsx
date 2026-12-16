@@ -1,13 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
+import { memo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
-import { useState } from "react";
 import type { Me, Project, Shell } from "../api";
+import { BrandMark } from "./Brand";
+import { Icon, type IconName } from "./Icon";
+import { Popover } from "./workspace/Popover";
+import { useOverlayLayer } from "../workspace/overlay";
+import type { NavMode } from "../workspace/layout";
 
 export type View = "profiles" | "sharedWithMe" | "proxies" | "extensions" | "bookmarks" | "automations" | "assistants" | "trash" | "users";
 
-export function Sidebar({
+/** 每个视图的图标：窄栏只显示图标，可访问名与悬浮说明保留文字。 */
+const VIEW_ICON: Record<View, IconName> = {
+  profiles: "list",
+  sharedWithMe: "borrowed",
+  proxies: "route",
+  extensions: "puzzle",
+  bookmarks: "bookmark",
+  automations: "play",
+  assistants: "sparkle",
+  users: "people",
+  trash: "trash",
+};
+
+/** 「工作」组：找、看、开环境的三处。其余归入「工具与管理」，可折叠（docs/27a 线框）。 */
+const WORK: readonly View[] = ["profiles", "sharedWithMe", "proxies"];
+const TOOLS: readonly View[] = ["extensions", "bookmarks", "automations", "assistants", "users", "trash"];
+
+const TOOLS_KEY = "xiumbrowser.nav.tools.v1";
+
+function SidebarImpl({
   projects,
   active,
   shell,
@@ -18,10 +42,12 @@ export function Sidebar({
   onShareProject,
   onRenameProject,
   onDeleteProject,
-  onNewProfile,
   view,
   onView,
   onSettings,
+  mode,
+  overlay,
+  onToggle,
 }: {
   projects: Project[];
   active: Project | null;
@@ -38,193 +64,276 @@ export function Sidebar({
   onDeleteProject: (p: Project) => void;
   view: View;
   onView: (v: View) => void;
-  onNewProfile: () => void;
   onSettings: () => void;
+  /** 导航形态（workspace/layout.ts）：完整 208、中等 176、窄栏 60。 */
+  mode: NavMode;
+  /** 窄窗口里临时展开、覆盖在内容上。 */
+  overlay: boolean;
+  /** 折叠 / 展开。 */
+  onToggle: () => void;
 }) {
   const { t } = useI18n();
   const local = shell.mode === "local";
-  const [menu, setMenu] = useState<string | null>(null);
+  const rail = mode === "rail";
+  const asideRef = useRef<HTMLElement>(null);
+  // 工具组默认展开；折叠状态按版本化键保存，读取失败回到默认。
+  const [toolsOpen, setToolsOpen] = useState(() => {
+    try {
+      return localStorage.getItem(TOOLS_KEY) !== "closed";
+    } catch {
+      return true;
+    }
+  });
+  // 覆盖展开时是一层弹层：Esc 收起，焦点回到展开按钮。
+  useOverlayLayer(overlay, onToggle, { modal: true, element: () => asideRef.current });
+
+  const go = (v: View) => {
+    // Choosing Profiles clears the filter. It is the master list: every
+    // profile on this machine, whatever project it is in.
+    if (v === "profiles") {
+      onSelect(null);
+    }
+    onView(v);
+    if (overlay) {
+      onToggle();
+    }
+  };
+
+  const navButton = (v: View) => (
+    <button
+      key={v}
+      type="button"
+      data-view={v}
+      // Profiles is only "the current section" when no project is filtering
+      // it. With one chosen, the highlight belongs on the project — otherwise
+      // two rows claim to be where you are.
+      className={view === v && !(v === "profiles" && active) ? "nav active" : "nav"}
+      aria-current={view === v && !(v === "profiles" && active) ? "page" : undefined}
+      aria-label={rail ? t(`nav.${v}` as never) : undefined}
+      title={rail ? t(`nav.${v}` as never) : undefined}
+      onClick={() => go(v)}
+    >
+      <Icon name={VIEW_ICON[v]} size={16} />
+      {!rail && <span className="ellipsis navLabel">{t(`nav.${v}` as never)}</span>}
+    </button>
+  );
+
+  // "Shared with me" only when there is a server to be shared from. On a
+  // machine working alone it would be a permanently empty room.
+  const work = WORK.filter((v) => v !== "sharedWithMe" || !local);
+
   return (
-    <aside className="sidebar">
-      <div className="brand">XiumBrowser</div>
+    <>
+      {overlay && <div className="navScrim" onMouseDown={onToggle} />}
+      <aside ref={asideRef} className={`sidebar ${rail ? "rail" : mode}${overlay ? " overlay" : ""}`} aria-label={t("nav.groupWork")}>
+        <div className="brandRow">
+          <BrandMark size={22} />
+          {!rail && <span className="brandName">XiumBrowser</span>}
+          <button
+            type="button"
+            className="iconBtn navToggle"
+            onClick={onToggle}
+            aria-expanded={!rail}
+            aria-label={rail ? t("nav.expand") : t("nav.collapse")}
+            title={rail ? t("nav.expand") : t("nav.collapse")}
+          >
+            <Icon name="sidebar" size={16} />
+          </button>
+        </div>
 
-      <button className="primary newProfile" onClick={onNewProfile}>
-        {t("bar.newProfile")}
-      </button>
+        <nav>
+          {!rail && <div className="section">{t("nav.groupWork")}</div>}
+          {work.map(navButton)}
 
-      <nav>
-        {/* Sections first, projects under them: the sections are where an
-            operator goes, the projects are what they filter by. */}
-        {/* The same four everywhere. Working alone and working with a team
-                are the same application doing the same job — one of them simply
-                has other people in it — and an interface that rearranges itself
-                around that makes the operator relearn where things are the day
-                their team grows. */}
-        {/* "Shared with me" only when there is a server to be shared from.
-            On a machine working alone it would be a permanently empty room. */}
-        {((local
-          ? (["profiles", "proxies", "extensions", "bookmarks", "automations", "assistants", "users", "trash"] as const)
-          : (["profiles", "sharedWithMe", "proxies", "extensions", "bookmarks", "automations", "assistants", "users", "trash"] as const)) as readonly View[]
-        ).map((v) => (
+          {/* A heading per world, each with an ordinary +. 窄栏省略项目列表：
+              项目选择移到标题前部（TitleRow 的范围菜单）。 */}
+          {!rail &&
+            (local
+              ? ([["local", "app.projects"]] as const)
+              : ([
+                  ["team", "app.projectsTeam"],
+                  ["local", "app.projectsHere"],
+                ] as const)
+            ).map(([side, label]) => (
+              <div key={side} className="navGroup">
+                <div className="section">
+                  <span className="ellipsis">{t(label as never)}</span>
+                  <button
+                    type="button"
+                    className="iconBtn sectionAdd"
+                    onClick={() => onNewProject(side)}
+                    aria-label={t(side === "local" ? "app.newProjectHere" : "app.newProject")}
+                    title={t(side === "local" ? "app.newProjectHere" : "app.newProject")}
+                  >
+                    <Icon name="plus" size={14} />
+                  </button>
+                </div>
+                {projects.filter((p) => p.origin === side).length === 0 && (
+                  <div className="empty">{side === "team" ? t("app.nothingShared") : t("app.noFoldersHere")}</div>
+                )}
+                {projects
+                  .filter((p) => p.origin === side)
+                  .map((p) => (
+                    <ProjectRow
+                      key={p.id}
+                      project={p}
+                      current={p.id === active?.id && view === "profiles"}
+                      local={local}
+                      onOpen={() => {
+                        onSelect(p);
+                        onView("profiles");
+                        if (overlay) {
+                          onToggle();
+                        }
+                      }}
+                      onRename={() => onRenameProject(p)}
+                      onSend={() => onSendProject(p)}
+                      onShare={() => onShareProject(p)}
+                      onDelete={() => onDeleteProject(p)}
+                    />
+                  ))}
+              </div>
+            ))}
+
+          {rail ? (
+            <div className="railTools">{TOOLS.map(navButton)}</div>
+          ) : (
+            <div className="navGroup">
               <button
-                key={v}
-                // Profiles is only "the current section" when no project is
-                // filtering it. With one chosen, the highlight belongs on the
-                // project — otherwise two rows claim to be where you are.
-                className={
-                  view === v && !(v === "profiles" && active) ? "nav active" : "nav"
-                }
+                type="button"
+                className="section sectionToggle"
+                aria-expanded={toolsOpen}
                 onClick={() => {
-                  // Choosing Profiles clears the filter. It is the master list:
-                  // every profile on this machine, whatever project it is in.
-                  if (v === "profiles") onSelect(null);
-                  onView(v);
+                  const next = !toolsOpen;
+                  setToolsOpen(next);
+                  try {
+                    localStorage.setItem(TOOLS_KEY, next ? "open" : "closed");
+                  } catch {
+                    // 只在本窗口记住
+                  }
                 }}
               >
-                <span>{t(`nav.${v}` as never)}</span>
+                <span className="ellipsis">{t("nav.groupTools")}</span>
+                <Icon name="chevronDown" size={14} />
               </button>
-            ))}
-        {/* A heading per world, each with an ordinary +.
-            The first attempt put two buttons under one heading and labelled the
-            second "+тут", which meant nothing to anybody -- "что такое +тут?"
-            was the whole of the feedback and it was right. A heading explains
-            itself, and it also makes the badge on each row unnecessary: a
-            folder under "On this machine" does not need to be told it is on
-            this machine. */}
-        {(local
-          ? ([["local", "app.projects"]] as const)
-          : ([
-              ["team", "app.projectsTeam"],
-              ["local", "app.projectsHere"],
-            ] as const)
-        ).map(([side, label]) => (
-          <div key={side}>
-            <div className="section" style={{ marginTop: "var(--s-3)" }}>
-              {t(label as never)}
-              <button
-                className="linky"
-                onClick={() => onNewProject(side)}
-                title={t(side === "local" ? "app.newProjectHere" : "app.newProject")}
-              >
-                +
-              </button>
+              {/* 收起时当前所在的工具页仍然列出，避免「我在哪」丢失 */}
+              {TOOLS.filter((v) => toolsOpen || v === view).map(navButton)}
             </div>
-            {projects.filter((p) => p.origin === side).length === 0 && (
-              <div className="empty">
-                {side === "team" ? t("app.nothingShared") : t("app.noFoldersHere")}
-              </div>
-            )}
-            {projects
-              .filter((p) => p.origin === side)
-              .map((p) => (
-          <div key={p.id} className="projectRow">
-            <button
-              className={p.id === active?.id && view === "profiles" ? "nav active" : "nav"}
-              onClick={() => {
-                onSelect(p);
-                onView("profiles");
-              }}
-              // Right-click is where renaming and deleting live: a row that
-              // grows two buttons on hover moves the thing being aimed at.
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setMenu(menu === p.id ? null : p.id);
-              }}
-            >
-              <span className="ellipsis">{p.name}</span>
-              <span className="count">{p.profile_count}</span>
-            </button>
-            {menu === p.id && (
-              <div className="projectMenu">
-                <button
-                  className="ghost"
-                  onClick={() => {
-                    setMenu(null);
-                    onRenameProject(p);
-                  }}
-                >
-                  {t("proj.rename")}
-                </button>
-                {/* Whole-folder actions, because per profile does not scale.
-                    Somebody with dozens of local folders is not going to open
-                    each one, select everything and press two buttons; they are
-                    going to ask why this is per profile, which is what
-                    happened. */}
-                {!local && p.origin === "local" && (
-                  <button
-                    className="ghost"
-                    onClick={() => {
-                      setMenu(null);
-                      onSendProject(p);
-                    }}
-                  >
-                    {t("proj.sendAll")}
-                  </button>
-                )}
-                {!local && p.origin === "team" && (
-                  <button
-                    className="ghost"
-                    onClick={() => {
-                      setMenu(null);
-                      onShareProject(p);
-                    }}
-                  >
-                    {t("proj.shareAll")}
-                  </button>
-                )}
-                <button
-                  className="ghost"
-                  onClick={() => {
-                    setMenu(null);
-                    onDeleteProject(p);
-                  }}
-                >
-                  {t("proj.delete")}
-                </button>
-              </div>
-            )}
-          </div>
-              ))}
-          </div>
-        ))}
-      </nav>
+          )}
+        </nav>
 
-      <div className="foot">
-        {/* docs/12 wants connection state permanently visible. Who and where
-            matter for the same reason: on a machine that can reach two
-            organisations, sending work to the wrong one is a mistake that only
-            surfaces much later. */}
-        {me && <div className="who ellipsis">{me.email}</div>}
-        <div className="muted small ellipsis" title={shell.server_url ?? ""}>
-          {local ? t("app.workingLocally") : shell.server_url}
+        <div className="foot">
+          {/* docs/12 wants connection state permanently visible. Who and where
+              matter for the same reason: on a machine that can reach two
+              organisations, sending work to the wrong one is a mistake that only
+              surfaces much later. 窄栏只保留设置按钮，账号与服务器在其悬浮说明里。 */}
+          {!rail && (
+            <div className="footWho">
+              {me && <div className="who ellipsis">{me.email}</div>}
+              <div className="muted small ellipsis" title={shell.server_url ?? ""}>
+                {local ? t("app.workingLocally") : shell.server_url}
+              </div>
+              <div className="muted small ellipsis" title={shell.machine_name}>
+                {shell.machine_name}
+                {!shell.native && ` · ${t("app.browserDev")}`}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="iconBtn"
+            onClick={onSettings}
+            title={rail ? `${t("app.settings")} · ${me?.email ?? t("app.workingLocally")} · ${shell.machine_name}` : t("app.settings")}
+            aria-label={t("app.settings")}
+          >
+            <Icon name="gear" size={16} />
+          </button>
         </div>
-        <div className="footRow">
-          <div className="muted small ellipsis" title={shell.machine_name}>
-            {shell.machine_name}
-            {!shell.native && ` · ${t("app.browserDev")}`}
-          </div>
-        {/* An icon, not a word: it sits under the machine name where a label
-            competes with information, and a gear is the one glyph nobody has to
-            learn. The accessible name carries the word instead. */}
-        <button
-          className="iconBtn"
-          onClick={onSettings}
-          title={t("app.settings")}
-          aria-label={t("app.settings")}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.6" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 }
+
+/** 项目行：点击切换范围；常驻 ⋯、右键、菜单键与 Shift+F10 打开同一个菜单。 */
+function ProjectRow({
+  project: p,
+  current,
+  local,
+  onOpen,
+  onRename,
+  onSend,
+  onShare,
+  onDelete,
+}: {
+  project: Project;
+  current: boolean;
+  local: boolean;
+  onOpen: () => void;
+  onRename: () => void;
+  onSend: () => void;
+  onShare: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const item = (label: string, run: () => void, danger = false) => (
+    <button
+      type="button"
+      role="menuitem"
+      className={`menuItem${danger ? " danger" : ""}`}
+      onClick={() => {
+        setOpen(false);
+        requestAnimationFrame(run);
+      }}
+    >
+      <span>{label}</span>
+    </button>
+  );
+  return (
+    <div className={`projectRow${current ? " current" : ""}`}>
+      <button
+        type="button"
+        className={current ? "nav active" : "nav"}
+        aria-current={current ? "page" : undefined}
+        onClick={onOpen}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        <Icon name="folder" size={15} />
+        <span className="ellipsis navLabel">{p.name}</span>
+        <span className="count">{p.profile_count}</span>
+      </button>
+      <button
+        ref={more}
+        type="button"
+        className="iconBtn projectMore"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t("nav.projectMenu", { name: p.name })}
+        title={t("nav.projectMenu", { name: p.name })}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <Icon name="more" size={15} />
+      </button>
+      <Popover anchor={more} open={open} onClose={() => setOpen(false)} role="menu" label={p.name} className="menu">
+        {item(t("proj.rename"), onRename)}
+        {/* Whole-folder actions, because per profile does not scale. */}
+        {!local && p.origin === "local" && item(t("proj.sendAll"), onSend)}
+        {!local && p.origin === "team" && item(t("proj.shareAll"), onShare)}
+        {item(t("proj.delete"), onDelete, true)}
+      </Popover>
+    </div>
+  );
+}
+
+/** 记忆化：每 5 秒的轮询若没改变项目与账号，侧栏不重画。 */
+export const Sidebar = memo(SidebarImpl);
