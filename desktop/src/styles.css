@@ -2317,3 +2317,69 @@ button.dateDay.chosen:hover {
 .grid th .sortHead.on .sortArrow {
   opacity: 1;
 }
+
+/* ---- 代理分组 ------------------------------------------------------------
+   代理页按订阅 / 粘贴导入分组：每组一个横跨整行的表头（折叠、勾选本组、
+   检测、更新订阅、改名、删除），组内照常是代理行。 */
+
+.grid .checkCol {
+  width: 28px;
+  padding-right: 0;
+}
+
+.grid tr.groupHead td {
+  padding: var(--s-2) var(--s-3);
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+}
+
+.grid tbody tr.groupHead:hover td {
+  background: var(--raised);
+}
+
+.grid tbody + tbody tr.groupHead td {
+  border-top: 1px solid var(--line);
+}
+
+.groupHeadRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 28px;
+}
+
+.groupToggle {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  line-height: 0;
+}
+
+.groupChevron {
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+
+.groupChevron.open {
+  transform: rotate(90deg);
+}
+
+.groupName.linky {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.groupActions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.groupActions button.small {
+  padding: 2px var(--s-2);
+  font-size: 12px;
+}

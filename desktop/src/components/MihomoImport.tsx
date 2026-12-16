@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { api, type MihomoRead } from "../api";
 import { useI18n } from "../i18n";
+import { defaultGroupName, newGroupId } from "../proxyGroups";
 
 /** Mihomo nodes from a subscription (issue #60): an address, or the text
  *  itself pasted (a Clash config, a base64 list, share links).
@@ -12,7 +13,11 @@ import { useI18n } from "../i18n";
  *  subscription of eighty nodes can be trimmed to the five countries that are
  *  needed before eighty rows land in Proxies. Each one is saved as its own
  *  proxy of kind "mihomo", named as the provider named it, through the same
- *  path as a proxy typed by hand, which is why this works the same for a team. */
+ *  path as a proxy typed by hand, which is why this works the same for a team.
+ *
+ *  一次导入的节点归入同一个分组（默认名：订阅地址的主机名，粘贴则为「粘贴导入 + 时间」），
+ *  不同订阅里的同名节点靠分组区分。订阅地址随节点交给 agent 密封保存，供「更新订阅」使用；
+ *  团队模式下地址不上服务端。 */
 export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const { t, say } = useI18n();
   const [source, setSource] = useState("");
@@ -21,6 +26,9 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<number | null>(null);
+  // 分组名：读取后填入默认值；用户改过就不再自动覆盖。
+  const [group, setGroup] = useState("");
+  const [groupEdited, setGroupEdited] = useState(false);
 
   const isUrl = /^https?:\/\/\S+$/i.test(source.trim());
 
@@ -33,6 +41,9 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
       const r = await api.mihomoRead(isUrl ? { url: source.trim() } : { text: source });
       setRead(r);
       setPicked(new Set(r.nodes.map((_, i) => i)));
+      if (!groupEdited) {
+        setGroup(defaultGroupName(source, t("mh.pasted")));
+      }
     } catch (e) {
       setError(say(e));
     } finally {
@@ -45,6 +56,10 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
     setBusy(true);
     setError(null);
     let n = 0;
+    // 同一次导入共用一个分组标识；分组名留空时退回默认名。
+    const groupId = newGroupId();
+    const groupName = group.trim() || defaultGroupName(source, t("mh.pasted"));
+    const sourceUrl = isUrl ? source.trim() : undefined;
     try {
       for (const [i, node] of read.nodes.entries()) {
         if (!picked.has(i)) continue;
@@ -58,6 +73,9 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
           password: node.node,
           rotate_url: null,
           checker_url: null,
+          group_id: groupId,
+          group_name: groupName,
+          source_url: sourceUrl,
         });
         n++;
       }
@@ -108,6 +126,26 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
               </div>
             </div>
           </div>
+
+          {read && read.nodes.length > 0 && (
+            <div className="field">
+              <label htmlFor="mh-group">{t("mh.group")}</label>
+              <div>
+                <input
+                  id="mh-group"
+                  value={group}
+                  maxLength={200}
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(e) => {
+                    setGroup(e.target.value);
+                    setGroupEdited(true);
+                  }}
+                />
+                <p className="hint">{t("mh.groupHint")}</p>
+              </div>
+            </div>
+          )}
 
           {read && (
             <div className="field">

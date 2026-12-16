@@ -2851,6 +2851,10 @@ pub async fn proxies(
                     // (tester, 20.10.2026). Null from an older server.
                     "added_by": p.added_by,
                     "may_change": p.may_change,
+                    // 所属分组；旧服务端不发，读作未分组。订阅地址不上服务端，
+                    // 团队代理没有 source_host，「更新订阅」时需要重新粘贴地址或内容。
+                    "group_id": p.group_id,
+                    "group_name": p.group_name,
                 })
             })
             .collect(),
@@ -2908,6 +2912,13 @@ pub async fn save_proxy(
         "host": field("host").unwrap_or_default(),
         "port": proxy.get("port").and_then(|v| v.as_i64()).unwrap_or(0),
     });
+    // 分组两列原样转给服务端：缺省（null）表示保持原值，空字符串表示清除。
+    // 旧服务端不认识这两个字段，会忽略它们。订阅地址（source_url）带 token，不上服务端。
+    for key in ["group_id", "group_name"] {
+        if let Some(v) = field(key) {
+            body[key] = serde_json::json!(v);
+        }
+    }
 
     // Editing without touching the credentials is the ordinary case — a
     // renamed exit, a corrected port — and the form cannot show a password it
@@ -3875,11 +3886,18 @@ pub async fn local_api_set(enabled: bool, port: Option<u16>) -> R<serde_json::Va
 /// a base64 list, share links). Nothing is saved: the dialog saves the ones
 /// picked through `save_proxy`, the same way for this machine and a team.
 /// See agent/src/mihomo_nodes.rs.
+///
+/// `group_id`：「更新订阅」时重新拉取本机某个分组保存的订阅地址。
+/// 地址由 agent 从库里取出，不经过界面。
 #[tauri::command]
-pub async fn mihomo_read(url: Option<String>, text: Option<String>) -> R<serde_json::Value> {
+pub async fn mihomo_read(url: Option<String>, text: Option<String>, group_id: Option<String>) -> R<serde_json::Value> {
     Ok(crate::agent::call(
         "proxies.mihomoRead",
-        serde_json::json!({ "url": url.unwrap_or_default(), "text": text.unwrap_or_default() }),
+        serde_json::json!({
+            "url": url.unwrap_or_default(),
+            "text": text.unwrap_or_default(),
+            "group_id": group_id.unwrap_or_default(),
+        }),
     )
     .await?)
 }

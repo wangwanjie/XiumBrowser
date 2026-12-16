@@ -106,6 +106,40 @@ pub struct Proxy {
     /// Where to ask what the exit looks like. `None` uses the default.
     #[serde(default)]
     pub checker_url: Option<String>,
+    /// 所属分组（订阅导入 / 粘贴导入），平铺在 JSON 里。装箱是为了不让 `Proxy` 变大：
+    /// `ipc::dispatch` 里有几百个 `Proxy` / `Profile` 临时值，debug 构建下每个都占一份栈，
+    /// 直接加四个 `Option<String>` 会让测试线程 2 MB 的栈溢出。`None` 与各字段全空等价。
+    #[serde(flatten, default)]
+    pub group: Option<Box<ProxyGroup>>,
+}
+
+/// 代理所属的分组。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProxyGroup {
+    /// 所属分组的稳定标识：从同一次订阅导入（或同一次粘贴导入）得到的节点共用一个，
+    /// 导入时由界面生成。`None` 表示未分组（手动添加的代理、旧数据）。
+    ///
+    /// 写入时的约定（`group_name`、`source_url` 相同）：缺省或 `null` 表示「保持原值」，
+    /// 空字符串表示「清除」。这样不认识分组的旧界面或其他调用方保存代理时不会把分组抹掉。
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// 分组的显示名，可改名；同一分组内的节点保持一致。
+    #[serde(default)]
+    pub group_name: Option<String>,
+    /// 订阅地址。地址里通常带 token，因此只写不读：落库时和密码一样经 vault 密封，
+    /// 列表里不返回（`skip_serializing`），只给界面看 `source_host`。
+    /// 「更新订阅」由 agent 按 `group_id` 自己取出地址再拉取（`proxies.mihomoRead`）。
+    #[serde(default, skip_serializing)]
+    pub source_url: Option<String>,
+    /// 订阅地址的主机名，仅用于显示；读取列表时由 `source_url` 算出，写入时忽略。
+    #[serde(default)]
+    pub source_host: Option<String>,
+}
+
+impl ProxyGroup {
+    fn is_empty(&self) -> bool {
+        self.group_id.is_none() && self.group_name.is_none() && self.source_url.is_none() && self.source_host.is_none()
+    }
 }
 
 impl Proxy {
@@ -398,6 +432,11 @@ impl Store {
             // from a project export (#67). Sealed by the vault. NULL for every
             // other local profile, which keeps using the machine's key.
             "ALTER TABLE profiles ADD COLUMN cookie_key TEXT",
+            // 代理所属的分组（订阅导入 / 粘贴导入）。旧数据三列都是 NULL，读作「未分组」。
+            // source_url 是订阅地址，带 token，和密码一样密封存放。
+            "ALTER TABLE proxies ADD COLUMN group_id TEXT",
+            "ALTER TABLE proxies ADD COLUMN group_name TEXT",
+            "ALTER TABLE proxies ADD COLUMN source_url TEXT",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
@@ -585,7 +624,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT id, name, kind, host, port, username, password, last_country, last_ip,
                     last_timezone,
-                    rotate_url, checker_url
+                    rotate_url, checker_url, group_id, group_name, source_url
              FROM proxies WHERE deleted_at IS NULL ORDER BY name",
         )
         .fetch_all(&self.pool)
@@ -597,7 +636,7 @@ impl Store {
     pub async fn proxy(&self, id: &str) -> anyhow::Result<Option<Proxy>> {
         let row = sqlx::query(
             "SELECT id, name, kind, host, port, username, password, last_country, last_ip, \
-                    last_timezone, rotate_url, checker_url \
+                    last_timezone, rotate_url, checker_url, group_id, group_name, source_url \
              FROM proxies WHERE id = ? AND deleted_at IS NULL",
         )
         .bind(id)
@@ -616,22 +655,31 @@ impl Store {
         .collect())
     }
 
+    /// 装箱后再等待：调用方 `ipc::dispatch` 的轮询帧已贴着测试线程 2 MB 栈的上限，
+    /// 读写分组三列让这个 future 变大，内联进去会让 debug 构建的测试栈溢出
+    /// （`http::tests::a_script_creates_profiles_with_extensions_changes_and_trashes_them`）。
     pub async fn upsert_proxy(&self, p: &Proxy) -> anyhow::Result<String> {
+        Box::pin(self.upsert_proxy_inner(p)).await
+    }
+
+    async fn upsert_proxy_inner(&self, p: &Proxy) -> anyhow::Result<String> {
         let id = if p.id.is_empty() { new_id() } else { p.id.clone() };
         // A secret this machine cannot open right now was shown to the form as
         // blank, and the form sends the blank back. Writing it would turn "the
         // keychain refused once" into "the password is gone": a tester re-typed
         // every proxy password after an update (15.10.2026). Kept as stored
         // unless something new was typed in its place.
-        let stored: Option<(Option<String>, Option<String>)> = if p.id.is_empty() {
+        type Stored = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+        let stored: Option<Stored> = if p.id.is_empty() {
             None
         } else {
-            sqlx::query_as("SELECT password, rotate_url FROM proxies WHERE id = ?")
+            sqlx::query_as("SELECT password, rotate_url, group_id, group_name, source_url FROM proxies WHERE id = ?")
                 .bind(&id)
                 .fetch_optional(&self.pool)
                 .await?
         };
-        let (old_password, old_rotate) = stored.unwrap_or((None, None));
+        let (old_password, old_rotate, old_group_id, old_group_name, old_source) =
+            stored.unwrap_or((None, None, None, None, None));
         let secret = |incoming: Option<&str>, old: Option<String>| -> Option<String> {
             match (incoming.filter(|v| !v.is_empty()), old) {
                 (None, Some(old)) if !self.vault.opens(&old) => {
@@ -647,15 +695,28 @@ impl Store {
         };
         let password = secret(p.password.as_deref(), old_password);
         let rotate_url = secret(p.rotate_url.as_deref(), old_rotate);
+        // 分组三列：缺省保持原值，空字符串清除（见 `Proxy::group_id`）。
+        let incoming = p.group.as_deref().cloned().unwrap_or_default();
+        let group_id = keep_or_clear(incoming.group_id.as_deref(), old_group_id);
+        let group_name = keep_or_clear(incoming.group_name.as_deref().map(str::trim), old_group_name);
+        // 订阅地址新写入时密封；保持原值时原样保留已密封的内容。
+        let source_url = match incoming.source_url.as_deref().map(str::trim) {
+            None => old_source,
+            Some("") => None,
+            Some(url) => Some(self.vault.seal(url)),
+        };
         sqlx::query(
             "INSERT INTO proxies
-                (id, name, kind, host, port, username, password, rotate_url, checker_url, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, kind, host, port, username, password, rotate_url, checker_url, created_at,
+                 group_id, group_name, source_url)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name, kind = excluded.kind, host = excluded.host,
                 port = excluded.port, username = excluded.username,
                 password = excluded.password, rotate_url = excluded.rotate_url,
-                checker_url = excluded.checker_url, deleted_at = NULL",
+                checker_url = excluded.checker_url, group_id = excluded.group_id,
+                group_name = excluded.group_name, source_url = excluded.source_url,
+                deleted_at = NULL",
         )
         .bind(&id)
         .bind(&p.name)
@@ -667,6 +728,9 @@ impl Store {
         .bind(rotate_url)
         .bind(&p.checker_url)
         .bind(now())
+        .bind(group_id)
+        .bind(group_name)
+        .bind(source_url)
         .execute(&self.pool)
         .await?;
         Ok(id)
@@ -749,7 +813,33 @@ impl Store {
     fn open_proxy(&self, mut p: Proxy) -> Proxy {
         p.password = p.password.map(|v| self.vault.open_value(&v));
         p.rotate_url = p.rotate_url.map(|v| self.vault.open_value(&v));
+        // 订阅地址只在 agent 内部用（`subscription_url`），对外只给主机名。
+        // 打不开（钥匙串拒绝）时主机名为空，界面按「需要重新粘贴地址」处理。
+        if let Some(group) = p.group.as_mut() {
+            group.source_host = group
+                .source_url
+                .take()
+                .map(|v| self.vault.open_value(&v))
+                .and_then(|url| subscription_host(&url));
+        }
         p
+    }
+
+    /// 某个分组的订阅地址（已解密），供「更新订阅」在 agent 内部重新拉取。
+    /// 地址不经过界面，也不写日志。没有地址或打不开时返回 `None`。
+    pub async fn subscription_url(&self, group_id: &str) -> anyhow::Result<Option<String>> {
+        let sealed: Vec<String> = sqlx::query_scalar(
+            "SELECT source_url FROM proxies
+             WHERE group_id = ? AND deleted_at IS NULL AND source_url IS NOT NULL AND source_url != ''",
+        )
+        .bind(group_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(sealed
+            .into_iter()
+            .filter(|v| self.vault.opens(v))
+            .map(|v| self.vault.open_value(&v))
+            .find(|v| !v.trim().is_empty()))
     }
 
     /// Remember what a proxy's exit looked like.
@@ -1186,6 +1276,7 @@ fn row_to_profile(r: sqlx::sqlite::SqliteRow) -> Profile {
             // an API key, and no list view has any use for it.
             rotate_url: None,
             checker_url: None,
+            group: None,
         }),
     }
 }
@@ -1205,7 +1296,30 @@ fn row_to_proxy(r: &sqlx::sqlite::SqliteRow) -> Proxy {
         last_location: r.try_get("last_location").unwrap_or(None),
         rotate_url: r.get("rotate_url"),
         checker_url: r.get("checker_url"),
+        group: Some(Box::new(ProxyGroup {
+            group_id: r.try_get("group_id").unwrap_or(None),
+            group_name: r.try_get("group_name").unwrap_or(None),
+            // 仍是密封值，由 `open_proxy` 打开后换算成主机名。
+            source_url: r.try_get("source_url").unwrap_or(None),
+            source_host: None,
+        }))
+        .filter(|g| !g.is_empty()),
     }
+}
+
+/// 写入约定：`None` 保持原值，空字符串清除，其余照写。
+fn keep_or_clear(incoming: Option<&str>, old: Option<String>) -> Option<String> {
+    match incoming {
+        None => old,
+        Some("") => None,
+        Some(v) => Some(v.to_string()),
+    }
+}
+
+/// 订阅地址里只取主机名用于显示：路径和查询串里常有 token，一律丢掉。
+fn subscription_host(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url.trim()).ok()?;
+    parsed.host_str().map(str::to_string).filter(|h| !h.is_empty())
 }
 
 fn from_json_array(raw: String) -> Vec<String> {
@@ -1489,6 +1603,7 @@ mod tests {
                 last_location: None,
                 rotate_url: None,
                 checker_url: None,
+                group: None,
             })
             .await
             .unwrap();
@@ -1508,6 +1623,7 @@ mod tests {
             last_location: None,
             rotate_url: None,
             checker_url: None,
+            group: None,
         });
         p.id = s.upsert_profile(&p).await.unwrap();
         s.delete_proxy(&proxy_id).await.unwrap();
@@ -1571,6 +1687,7 @@ mod tests {
                 last_location: None,
                 rotate_url: None,
                 checker_url: None,
+                group: None,
             })
             .await
             .unwrap();
@@ -1602,6 +1719,7 @@ mod tests {
             last_location: None,
             rotate_url: None,
             checker_url: None,
+            group: None,
         });
         let pid = s.upsert_profile(&p).await.unwrap();
         let launched = s.profile(&pid).await.unwrap().unwrap();
@@ -1635,6 +1753,7 @@ mod tests {
                 last_location: None,
                 rotate_url: None,
                 checker_url: None,
+                group: None,
             })
             .await
             .unwrap();
@@ -1654,6 +1773,7 @@ mod tests {
             last_location: None,
             rotate_url: None,
             checker_url: None,
+            group: None,
         });
         let id = s.upsert_profile(&p).await.unwrap();
 
@@ -1851,6 +1971,7 @@ mod tests {
             last_location: None,
             rotate_url: None,
             checker_url: None,
+            group: None,
         };
         assert_eq!(anon.url(), "socks5://h:1080");
 
@@ -1882,6 +2003,7 @@ mod tests {
             last_location: None,
             rotate_url: Some("https://api.example/rotate?key=k".into()),
             checker_url: None,
+            group: None,
         };
         let id = s.upsert_proxy(&proxy).await.unwrap();
         assert!(s.unreadable_proxies().await.unwrap().is_empty());
@@ -1906,5 +2028,95 @@ mod tests {
         // With the key at hand, clearing is still clearing.
         s.upsert_proxy(&Proxy { password: None, ..back }).await.unwrap();
         assert_eq!(s.proxies().await.unwrap()[0].password, None);
+    }
+    /// 分组三列：订阅地址密封落库、列表只给主机名；不带分组字段的保存保持原分组，
+    /// 空字符串清除；旧数据（三列为 NULL）读作未分组。
+    #[tokio::test]
+    async fn proxy_group_and_subscription_survive_edits_and_never_list_the_url() {
+        let s = store().await;
+        let base = Proxy {
+            id: String::new(),
+            name: "HK-01".into(),
+            kind: "mihomo".into(),
+            host: "hk.example".into(),
+            port: 443,
+            username: None,
+            password: Some("{}".into()),
+            last_country: None,
+            last_ip: None,
+            last_timezone: None,
+            last_location: None,
+            rotate_url: None,
+            checker_url: None,
+            group: Some(Box::new(ProxyGroup {
+                group_id: Some("g-a".into()),
+                group_name: Some("订阅 A".into()),
+                source_url: Some("https://sub.example/api?token=SECRET".into()),
+                source_host: None,
+            })),
+        };
+        let id = s.upsert_proxy(&base).await.unwrap();
+
+        // 磁盘上是密封值，看不到 token。
+        let raw: String = sqlx::query_scalar("SELECT source_url FROM proxies WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&s.pool)
+            .await
+            .unwrap();
+        assert!(!raw.contains("SECRET"), "订阅地址必须密封存放");
+
+        let shown = s.proxies().await.unwrap().remove(0);
+        let g = shown.group.as_deref().expect("有分组");
+        assert_eq!(g.group_id.as_deref(), Some("g-a"));
+        assert_eq!(g.group_name.as_deref(), Some("订阅 A"));
+        assert_eq!(g.source_host.as_deref(), Some("sub.example"));
+        assert!(g.source_url.is_none());
+        let json = serde_json::to_string(&shown).unwrap();
+        assert!(!json.contains("SECRET") && !json.contains("source_url"), "列表不返回订阅地址");
+        assert_eq!(s.subscription_url("g-a").await.unwrap().as_deref(), Some("https://sub.example/api?token=SECRET"));
+        assert_eq!(s.subscription_url("g-missing").await.unwrap(), None);
+
+        // 旧界面保存（不带分组字段）：分组和地址都保持。
+        // 走一遍 JSON，和界面发来的一样：旧界面的 JSON 里没有分组字段。
+        let old_ui: Proxy = serde_json::from_value(serde_json::json!({
+            "id": id, "name": "HK-01 改", "kind": "mihomo", "host": "hk.example", "port": 443,
+            "username": null, "password": "{}", "last_country": null, "last_ip": null,
+            "last_location": null, "rotate_url": null, "checker_url": null,
+        }))
+        .unwrap();
+        s.upsert_proxy(&old_ui).await.unwrap();
+        let kept = s.proxies().await.unwrap().remove(0);
+        assert_eq!(kept.name, "HK-01 改");
+        let g = kept.group.as_deref().expect("分组保持");
+        assert_eq!(g.group_id.as_deref(), Some("g-a"));
+        assert_eq!(g.source_host.as_deref(), Some("sub.example"));
+
+        // 改名分组只动显示名。
+        let rename: Proxy = serde_json::from_value(serde_json::json!({
+            "id": id, "name": "HK-01 改", "kind": "mihomo", "host": "hk.example", "port": 443,
+            "username": null, "password": "{}", "last_country": null, "last_ip": null,
+            "last_location": null, "rotate_url": null, "checker_url": null, "group_name": "新名字",
+        }))
+        .unwrap();
+        s.upsert_proxy(&rename).await.unwrap();
+        let renamed = s.proxies().await.unwrap().remove(0);
+        assert_eq!(renamed.group.as_deref().and_then(|g| g.group_name.as_deref()), Some("新名字"));
+        assert_eq!(renamed.group.as_deref().and_then(|g| g.group_id.as_deref()), Some("g-a"));
+
+        // 空字符串清除。
+        s.upsert_proxy(&Proxy {
+            group: Some(Box::new(ProxyGroup {
+                group_id: Some(String::new()),
+                group_name: Some(String::new()),
+                source_url: Some(String::new()),
+                source_host: None,
+            })),
+            ..kept
+        })
+        .await
+        .unwrap();
+        let cleared = s.proxies().await.unwrap().remove(0);
+        assert!(cleared.group.is_none(), "{:?}", cleared.group);
+        assert_eq!(s.subscription_url("g-a").await.unwrap(), None);
     }
 }

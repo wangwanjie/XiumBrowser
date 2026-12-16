@@ -632,6 +632,7 @@ mod tests {
                 last_location: None,
                 rotate_url: None,
                 checker_url: None,
+                group: None,
             })
             .await
             .unwrap();
@@ -651,6 +652,7 @@ mod tests {
             last_location: None,
             rotate_url: None,
             checker_url: None,
+            group: None,
         });
         let id = s.upsert_profile(&p).await.unwrap();
         let seed = s.profile(&id).await.unwrap().unwrap().fp_seed;
@@ -713,6 +715,7 @@ mod tests {
                 last_location: None,
                 rotate_url: None,
                 checker_url: None,
+                group: None,
             })
             .await
             .unwrap();
