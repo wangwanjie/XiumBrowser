@@ -4,13 +4,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { api, type LocalProxy, type MirrorStatus, type Profile, type Project } from "../../api";
 import { useI18n } from "../../i18n";
-import { countryPrefix } from "../../flag";
-import { groupSuffix } from "../../proxyGroups";
 import { reasonText, type BatchPlan } from "../../profileActions";
 import { Select } from "../Select";
 import { Icon } from "../Icon";
 import { Popover } from "./Popover";
 import { describeTransfer, runTransfer, summarizeTransfer, type TransferDirection, type TransferItem } from "../../workspace/transfer";
+import { ProxyAssign } from "./ProxyAssign";
 
 type Ask = (req: { title: string; detail?: string; confirmLabel: string; danger?: boolean }) => Promise<string | null>;
 
@@ -22,6 +21,7 @@ export interface BulkBarProps {
   local: boolean;
   projects: Project[];
   profiles: Profile[];
+  /** 当前来源的代理目录（R6 起批量分配由 ProxyAssign 自己读取节点与引用，保留此项兼容调用方）。 */
   proxyList: LocalProxy[] | null;
   mirror: MirrorStatus | null;
   setMirror: (m: MirrorStatus | null) => void;
@@ -140,7 +140,7 @@ function BulkMore(
   },
 ) {
   const { t } = useI18n();
-  const { chosen, batch, busy, setBusy, local, projects, profiles, proxyList, ask, setError, say } = props;
+  const { chosen, batch, busy, setBusy, local, projects, profiles, ask, setError, say } = props;
   const done = async (work: () => Promise<void>) => {
     props.close();
     await work();
@@ -315,71 +315,25 @@ function BulkMore(
   })();
 
   // Proxy for the whole selection (5.7). Offered when every chosen row is on
-  // the side the proxy list describes. "Each its own" hands out proxies nobody
-  // uses yet, one per profile.
-  const proxySelect = (() => {
-    const side = local ? "local" : "team";
-    if (!proxyList || proxyList.length === 0 || !chosen.every((p) => p.origin === side)) {
-      return null;
-    }
-    const used = new Set(profiles.map((p) => p.proxy?.id).filter(Boolean));
-    const free = proxyList.filter((x) => !used.has(x.id));
-    const assign = async (pairs: [Profile, string | null][]) => {
-      setBusy(true);
-      setError(null);
-      let failed = 0;
-      for (const [p, id] of pairs) {
-        try {
-          // The agent takes the id and refuses a partial proxy object; the
-          // server path reads `proxy.id`. Each side gets the shape it reads.
-          await api.saveProfile(local ? { ...p, proxy_id: id ?? "", proxy: null } : { ...p, proxy: id ? { id } : null }, p.origin);
-        } catch {
-          failed++;
-        }
-      }
-      props.clear();
-      await props.refreshProfiles();
-      setBusy(false);
-      props.notify(failed > 0 ? t("bar.proxySetFailed", { n: pairs.length - failed, f: failed }) : t("bar.proxySet", { n: pairs.length }));
-    };
-    return (
-      <Select
-        value=""
-        disabled={busy}
-        onChange={(e) => {
-          const v = e.target.value;
-          if (v === "") {
-            return;
-          }
-          props.close();
-          if (v === "\u0000each") {
-            void assign(chosen.map((p, i) => [p, free[i].id] as [Profile, string]));
-          } else if (v === "\u0000none") {
-            void assign(chosen.map((p) => [p, null] as [Profile, null]));
-          } else {
-            void assign(chosen.map((p) => [p, v] as [Profile, string]));
-          }
-        }}
-      >
-        <option value="">{t("bar.proxyTo")}</option>
-        <option value={"\u0000each"} disabled={free.length < chosen.length}>
-          {t("bar.proxyEach", { n: free.length })}
-        </option>
-        {proxyList.map((x) => (
-          <option key={x.id} value={x.id}>
-            {countryPrefix(x.last_country)}
-            {x.name}
-            {/* 不同订阅的同名节点带分组名区分 */}
-            {groupSuffix(x)}
-            {x.last_country ? "" : ` · ${x.host}`}
-            {used.has(x.id) ? ` · ${t("px.usedByN", { n: profiles.filter((p) => p.proxy?.id === x.id).length })}` : ""}
-          </option>
-        ))}
-        {/* A team profile must have a proxy: the server refuses one without. */}
-        {local && <option value={"\u0000none"}>{t("bar.proxyNone")}</option>}
-      </Select>
-    );
-  })();
+  // the side the proxy list describes. 「每个环境分配一个」只用明确可分配的节点，
+  // 提交前重新核对（docs/27b §2 R6，见 ProxyAssign）。
+  // 来源按所选环境自己的来源定（团队模式下的本机环境也能批量换本机代理），节点与引用由 ProxyAssign 自己读取。
+  const side = chosen.every((p) => p.origin === "local") ? "local" : chosen.every((p) => p.origin === "team") ? "team" : null;
+  const proxySelect = side ? (
+    <ProxyAssign
+      chosen={chosen}
+      origin={side}
+      busy={busy}
+      setBusy={setBusy}
+      setError={setError}
+      notify={props.notify}
+      onPicked={props.close}
+      onDone={async () => {
+        props.clear();
+        await props.refreshProfiles();
+      }}
+    />
+  ) : null;
 
   return (
     <div className="bulkMoreBody">

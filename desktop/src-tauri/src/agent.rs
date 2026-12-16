@@ -122,6 +122,9 @@ pub struct LocalProfile {
     #[serde(default)]
     pub running: bool,
     pub last_opened_at: Option<String>,
+    /// 绑定的代理已删除（`missing`）或已停用（`disabled`）；旧 agent 不发，读作正常。
+    #[serde(default)]
+    pub proxy_problem: Option<String>,
 }
 
 /// Where the agent is, and where its data lives.

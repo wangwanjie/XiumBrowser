@@ -80,14 +80,6 @@ export function NetworkReport({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetKey, checkerUrl]);
 
-  const stepName = (s: string) => t(`net.step.${s}` as never);
-  const code = (c: string | null | undefined, fallback: string) => {
-    if (!c) return fallback;
-    const key = `net.code.${c}`;
-    const translated = t(key as never);
-    return translated === key ? fallback : translated;
-  };
-
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh", width: 560 }} role="dialog" aria-modal="true"
@@ -105,46 +97,7 @@ export function NetworkReport({
         <div className="form" style={{ paddingTop: "var(--s-5)", overflowY: "auto" }}>
           {!report && !error && <p className="hint">{t("net.running")}</p>}
           {error && <p className="error">{error}</p>}
-          {report && (
-            <>
-              {report.ok && (
-                <dl className="kv" style={{ marginBottom: "var(--s-4)" }}>
-                  <dt>{t("net.ip")}</dt>
-                  <dd className="mono">{report.exit.ip ?? "?"}</dd>
-                  <dt>{t("net.where")}</dt>
-                  <dd>{[report.exit.country, report.exit.region, report.exit.city].filter(Boolean).join(" / ") || "?"}</dd>
-                  <dt>{t("net.network")}</dt>
-                  <dd className="small">{report.exit.org ?? "?"}</dd>
-                  <dt>{t("net.timezone")}</dt>
-                  <dd>{report.exit.timezone ?? "?"}</dd>
-                </dl>
-              )}
-              <ol className="reportSteps">
-                {report.steps.map((s) => (
-                  <li key={s.step} className={s.ok ? "ok" : "bad"}>
-                    <span className="stepMark">{s.ok ? "✓" : "✕"}</span>
-                    <span className="stepName">{stepName(s.step)}</span>
-                    <span className="stepDetail">
-                      {s.ok ? s.detail : code(s.code, s.detail)}
-                      {s.ms !== null && s.ms !== undefined && <span className="muted"> · {s.ms} ms</span>}
-                    </span>
-                    {!s.ok && s.code && s.code !== "not_a_proxy" && (
-                      <div className="hint">{s.detail}</div>
-                    )}
-                  </li>
-                ))}
-              </ol>
-              {report.notes.length > 0 && (
-                <div style={{ marginTop: "var(--s-4)" }}>
-                  {report.notes.map((n) => (
-                    <p key={n.code} className="hint">
-                      {code(n.code, n.detail)}
-                    </p>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+          {report && <DiagnosisSteps report={report} />}
         </div>
         <div className="modalFoot">
           {/* 复制的摘要与屏幕上一致，同样只含允许字段。 */}
@@ -164,5 +117,60 @@ export function NetworkReport({
         </div>
       </div>
     </div>
+  );
+}
+
+/** 诊断的出口信息、逐步结果（耗时、错误码的修复提示）与附注。网络诊断窗口与代理检查器共用；
+ *  传入的报告必须已经脱敏（`redactDiagnosis`）。 */
+export function DiagnosisSteps({ report }: { report: Diagnosis }) {
+  const { t } = useI18n();
+  const stepName = (s: string) => t(`net.step.${s}` as never);
+  const code = (c: string | null | undefined, fallback: string) => {
+    if (!c) {
+      return fallback;
+    }
+    const key = `net.code.${c}`;
+    const translated = t(key as never);
+    return translated === key ? fallback : translated;
+  };
+  return (
+    <>
+      {report.ok && (
+        <dl className="kv" style={{ marginBottom: "var(--s-4)" }}>
+          <dt>{t("net.ip")}</dt>
+          <dd className="mono">{report.exit.ip ?? "?"}</dd>
+          <dt>{t("net.where")}</dt>
+          <dd>{[report.exit.country, report.exit.region, report.exit.city].filter(Boolean).join(" / ") || "?"}</dd>
+          <dt>{t("net.network")}</dt>
+          <dd className="small">{report.exit.org ?? "?"}</dd>
+          <dt>{t("net.timezone")}</dt>
+          <dd>{report.exit.timezone ?? "?"}</dd>
+        </dl>
+      )}
+      <ol className="reportSteps">
+        {report.steps.map((s) => (
+          <li key={s.step} className={s.ok ? "ok" : "bad"}>
+            <span className="stepMark">{s.ok ? "✓" : "✕"}</span>
+            <span className="stepName">{stepName(s.step)}</span>
+            <span className="stepDetail">
+              {s.ok ? s.detail : code(s.code, s.detail)}
+              {s.ms !== null && s.ms !== undefined && <span className="muted"> · {s.ms} ms</span>}
+            </span>
+            {!s.ok && s.code && s.code !== "not_a_proxy" && (
+              <div className="hint">{s.detail}</div>
+            )}
+          </li>
+        ))}
+      </ol>
+      {report.notes.length > 0 && (
+        <div style={{ marginTop: "var(--s-4)" }}>
+          {report.notes.map((n) => (
+            <p key={n.code} className="hint">
+              {code(n.code, n.detail)}
+            </p>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

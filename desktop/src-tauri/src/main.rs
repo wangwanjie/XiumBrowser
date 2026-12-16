@@ -236,6 +236,8 @@ fn main() {
             commands::bind_profile_network,
             commands::rotate_proxy,
             commands::delete_proxy,
+            commands::proxy_references,
+            commands::set_proxy_disabled,
             commands::save_profile,
             commands::create_profiles,
             commands::templates,

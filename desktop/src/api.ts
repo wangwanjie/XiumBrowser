@@ -146,6 +146,9 @@ export interface Profile {
   proxy: ProxySummary | null;
   /** Which proxy, on the way IN. `proxy` above is what comes back OUT. */
   proxy_id?: string | null;
+  /** 本机环境绑定的代理已删除（missing）或已停用（disabled）：显示「网络待修复」，
+   *  agent 启动时也会拒绝（docs/27b §2 R6）。 */
+  proxy_problem?: "missing" | "disabled" | null;
   /** May this one open with no proxy at all? Off everywhere it was not asked
    *  for, and never true for a team profile — that one opens on somebody
    *  else's machine, where "this machine" would be theirs. */
@@ -740,6 +743,13 @@ export interface LocalProxy {
   source_url?: string | null;
   /** 只读：订阅地址的主机名，仅本机代理有。有它才能直接「更新订阅」。 */
   source_host?: string | null;
+  /** 只读：团队代理被多少个未删除的环境引用。服务端按整个组织统计（docs/27b §2 R6），
+   *  不受当前账号的项目权限限制；旧服务端或本机代理没有这个字段。 */
+  shared_with_profiles?: number | null;
+  /** 只读：最近一次检测时间（RFC 3339）。缺失时界面显示「时间未知」。 */
+  last_checked_at?: string | null;
+  /** 只读：本机代理已停用（不接受新绑定、不能启动）。团队代理暂无此状态。 */
+  disabled?: boolean;
 }
 
 export interface Me {
@@ -1854,3 +1864,24 @@ export interface TrashBySource {
   team_error: string | null;
   legacy?: boolean;
 }
+// ---- 代理资产页（docs/27b §2 R6）----------------------------------------------
+
+/** 本机代理按 ID 聚合的引用（agent `proxies.references`），覆盖本机全部环境。 */
+export interface LocalProxyReferences {
+  scope: "machine";
+  /** 没有出现的代理即「确认为零」。 */
+  by_proxy: Record<string, { profiles: number; trashed: number; running: number; profile_ids: string[] }>;
+  /** 凭据此刻打不开的代理 ID（钥匙串未放行）。 */
+  unreadable: string[];
+}
+
+export const proxyAssetsApi = {
+  /** 本机代理的引用聚合；旧 agent 不认识这个方法时调用方按「引用缺失」处理。 */
+  references: (): Promise<LocalProxyReferences> => cmd<LocalProxyReferences>("proxy_references"),
+  /** 停用 / 恢复启用一个本机代理。 */
+  setDisabled: (id: string, disabled: boolean): Promise<unknown> => cmd("set_proxy_disabled", { id, disabled }),
+  /** 带复核的删除：`expectRefs` 是确认框预览时的有效引用数，与此刻不同时后端拒绝
+   *  （`err.proxyRefsChanged`），什么都不删。 */
+  deleteProxy: (id: string, origin: "local" | "team", expectRefs: number | null): Promise<unknown> =>
+    cmd("delete_proxy", { id, origin, expectRefs }),
+};

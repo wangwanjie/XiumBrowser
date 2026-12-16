@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useId, useRef } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { useI18n } from "../../i18n";
 import type { Profile } from "../../api";
 import { flag } from "../../flag";
@@ -29,6 +29,7 @@ export function Inspector({
   onEdit,
   onNetwork,
   onCheckProxy,
+  onShowProxy,
 }: {
   profile: Profile;
   placement: InspectorPlacement;
@@ -40,15 +41,11 @@ export function Inspector({
   onEdit?: (p: Profile) => void;
   onNetwork?: (p: Profile) => void;
   onCheckProxy?: (p: Profile) => void;
+  /** 在代理页查看这个环境的代理：代理页继承环境的来源（docs/27b §2 R6）。 */
+  onShowProxy?: (p: Profile) => void;
 }) {
   const { t, resolved } = useI18n();
   const [whenStyle] = useWhenStyle();
-  const ref = useRef<HTMLElement>(null);
-  const titleId = useId();
-  const overlay = placement.mode === "overlay";
-  useOverlayLayer(true, onClose, { modal: overlay, element: () => ref.current });
-  // 覆盖形态：焦点移入面板；并排形态保持在列表里，便于继续用方向键换行查看。
-  useInitialFocus(overlay, ref, ".inspectorClose");
 
   const state = profileState(p, ctx);
   const why = reasonText(t, p, state);
@@ -69,29 +66,18 @@ export function Inspector({
               ? t("row.needsFix")
               : t("row.idle");
 
-  const panel = (
-    <aside
-      ref={ref}
-      className={`inspector ${placement.mode}`}
-      style={{ width: placement.width }}
-      role={overlay ? "dialog" : "complementary"}
-      aria-modal={overlay ? true : undefined}
-      aria-labelledby={titleId}
-    >
-      <header className="inspectorHead">
-        <h2 id={titleId} className="ellipsis">
-          <bdi>{p.name}</bdi>
-        </h2>
-        {onEdit && canEdit && (
-          <button type="button" className="ghost" disabled={!state.allowed.edit} onClick={() => onEdit(p)}>
-            <Icon name="pencil" size={14} />
-            <span>{t("row.edit")}</span>
-          </button>
-        )}
-        <button type="button" className="iconBtn inspectorClose" onClick={onClose} aria-label={t("ws.closePanel")} title={t("ws.closePanel")}>
-          <Icon name="close" size={16} />
+  return (
+    <InspectorFrame
+      placement={placement}
+      title={<bdi>{p.name}</bdi>}
+      onClose={onClose}
+      actions={onEdit && canEdit && (
+        <button type="button" className="ghost" disabled={!state.allowed.edit} onClick={() => onEdit(p)}>
+          <Icon name="pencil" size={14} />
+          <span>{t("row.edit")}</span>
         </button>
-      </header>
+      )}
+    >
       <div className="inspectorBody">
         <p className="muted small inspectorWhere">
           {source} / <bdi>{p.project_name ?? t("col.noProject")}</bdi>
@@ -137,10 +123,17 @@ export function Inspector({
                       {t("net.current")}
                     </button>
                   )}
+                  {onShowProxy && (p.origin === "local" || p.origin === "team") && (
+                    <button type="button" className="ghost" onClick={() => onShowProxy(p)}>
+                      {t("pxa.showInProxies")}
+                    </button>
+                  )}
                 </div>
               </>
             ) : (
-              <span className="warn">{p.allow_no_proxy ? t("row.noProxyAllowed") : t("row.noProxy")}</span>
+              <span className="warn">
+                {p.proxy_problem === "missing" ? t("row.proxyMissing") : p.allow_no_proxy ? t("row.noProxyAllowed") : t("row.noProxy")}
+              </span>
             )}
           </dd>
           <dt>{t("ws.device")}</dt>
@@ -168,9 +161,56 @@ export function Inspector({
           <dd>{p.last_opened_at ? when(p.last_opened_at, whenStyle, resolved).text : t("row.never")}</dd>
         </dl>
       </div>
+    </InspectorFrame>
+  );
+}
+
+/** 检查器外框（R3 规则）：表格还能保留 ≥760 时并排（宽 352，非模态），否则覆盖在右侧
+ *  （宽 min(400, 92vw)，遮罩与焦点按弹层处理）。Esc 关闭，关闭后焦点回到触发项。
+ *  环境检查器与代理检查器共用。 */
+export function InspectorFrame({
+  placement,
+  title,
+  actions,
+  onClose,
+  children,
+  className = "",
+}: {
+  placement: InspectorPlacement;
+  title: ReactNode;
+  actions?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const overlay = placement.mode === "overlay";
+  useOverlayLayer(true, onClose, { modal: overlay, element: () => ref.current });
+  // 覆盖形态：焦点移入面板；并排形态保持在列表里，便于继续用方向键换行查看。
+  useInitialFocus(overlay, ref, ".inspectorClose");
+  const panel = (
+    <aside
+      ref={ref}
+      className={`inspector ${placement.mode} ${className}`.trim()}
+      style={{ width: placement.width }}
+      role={overlay ? "dialog" : "complementary"}
+      aria-modal={overlay ? true : undefined}
+      aria-labelledby={titleId}
+    >
+      <header className="inspectorHead">
+        <h2 id={titleId} className="ellipsis">
+          {title}
+        </h2>
+        {actions}
+        <button type="button" className="iconBtn inspectorClose" onClick={onClose} aria-label={t("ws.closePanel")} title={t("ws.closePanel")}>
+          <Icon name="close" size={16} />
+        </button>
+      </header>
+      {children}
     </aside>
   );
-
   if (!overlay) {
     return panel;
   }

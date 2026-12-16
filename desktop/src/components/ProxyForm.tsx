@@ -350,7 +350,7 @@ export function ProxyForm({
                   last_ip: check?.ip ?? editing?.last_ip ?? null,
                   rotate_url: wg || mh ? null : (rotate.trim() || null),
                   checker_url: checker.trim() || null,
-                });
+                }, world);
                 onSaved(saved.id);
               } catch (e) {
                 setError(redactText(say(e), secrets));

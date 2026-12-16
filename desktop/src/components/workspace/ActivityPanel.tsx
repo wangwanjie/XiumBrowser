@@ -4,7 +4,7 @@
 import { useId, useRef, useState } from "react";
 import type { Shell } from "../../api";
 import { languageNames, useI18n, type Key } from "../../i18n";
-import { batchPhase, countItems, type Batch, type BatchPhase, type ItemStatus } from "../../workspace/batches";
+import { batchPhase, countItems, failureGroups, type Batch, type BatchPhase, type ItemStatus } from "../../workspace/batches";
 import type { SystemEntry } from "../../workspace/notices";
 import { useInitialFocus, useOverlayLayer } from "../../workspace/overlay";
 import type { InspectorPlacement } from "../../workspace/layout";
@@ -16,6 +16,15 @@ import { requestRunFocus } from "../../workspace/automationRuns";
 const PHASES: BatchPhase[] = ["running", "attention", "finished"];
 const PHASE_LABEL: Record<BatchPhase, Key> = { running: "act.running", attention: "act.attention", finished: "act.finished" };
 const KIND_LABEL: Record<Batch["kind"], Key> = { open: "act.kindOpen", close: "act.kindClose", proxyCheck: "act.kindProxyCheck", automation: "act.kindAutomation" };
+/** 代理检测失败的分组（docs/27b §2 R6「批量检测」）。 */
+const GROUP_LABEL: Record<string, Key> = {
+  timeout: "pxa.fgTimeout",
+  unreadable: "pxa.fgUnreadable",
+  permission: "pxa.fgPermission",
+  checker: "pxa.fgChecker",
+  changed: "pxa.fgChanged",
+  other: "pxa.fgOther",
+};
 const STATUS_LABEL: Record<ItemStatus, Key> = {
   pending: "act.stPending",
   running: "act.stRunning",
@@ -179,6 +188,15 @@ function BatchCard({
         {c.cancelled > 0 && ` · ${t("act.cancelled", { n: c.cancelled })}`}
       </div>
       <progress className="sysProgress" value={settled} max={c.total} />
+      {b.kind === "proxyCheck" && c.failed > 0 && (
+        <div className="small batchGroups" data-groups>
+          {failureGroups(b).map((g) => (
+            <span key={g.group} className="batchGroup" data-group={g.group}>
+              {t(GROUP_LABEL[g.group] ?? "pxa.fgOther")} {g.n}
+            </span>
+          ))}
+        </div>
+      )}
       {b.paused && <div className="hint">{t("act.paused")}</div>}
       {shown.length > 0 && (
         <ul className="batchItems">

@@ -106,6 +106,17 @@ fn refusal(id: &str, e: &anyhow::Error) -> serde_json::Value {
     serde_json::json!({ "id": id, "reason": e.to_string(), "code": e.downcast_ref::<Coded>().map(|c| c.code) })
 }
 
+/// 一条绑定的问题：代理已删除为 `missing`，已停用为 `disabled`，正常为 `None`。
+fn binding_problem(b: &crate::store::ProxyBinding) -> Option<&'static str> {
+    if b.proxy_gone {
+        Some("missing")
+    } else if b.proxy_disabled {
+        Some("disabled")
+    } else {
+        None
+    }
+}
+
 /// Why a proxy check failed, as (code, sentence).
 ///
 /// A refused login, a SOCKS server that takes no login at all and a port
@@ -912,6 +923,95 @@ impl Agent {
         })
     }
 
+    /// `proxies.list`：每个代理附上最近检测时间（`last_checked_at`，缺失时界面显示「时间未知」）
+    /// 与是否停用（`disabled`）。
+    async fn proxies_list(&self) -> anyhow::Result<serde_json::Value> {
+        let marks: std::collections::HashMap<String, (Option<String>, Option<String>)> = self
+            .store
+            .proxy_marks()
+            .await?
+            .into_iter()
+            .map(|(id, checked, disabled)| (id, (checked, disabled)))
+            .collect();
+        let mut list = serde_json::to_value(self.store.proxies().await?)?;
+        if let Some(rows) = list.as_array_mut() {
+            for v in rows.iter_mut() {
+                let id = v.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                let (checked, disabled) = marks.get(&id).cloned().unwrap_or((None, None));
+                v["last_checked_at"] = serde_json::json!(checked);
+                v["disabled"] = serde_json::json!(disabled.is_some());
+            }
+        }
+        Ok(list)
+    }
+
+    /// `proxies.references`：按代理 ID 聚合的引用。
+    ///
+    /// `profiles` 是有效引用（不在回收站的环境），`trashed` 是回收站里的环境，
+    /// `running` 是有效引用中此刻在本机运行的环境；`profile_ids` 只列有效引用，
+    /// 界面用它在自己有权查看的列表里找名称。没有任何引用的代理不出现在 `by_proxy` 里，
+    /// 界面按「确认为零」处理——因为这份聚合覆盖本机全部环境（`scope = machine`）。
+    async fn proxies_references(&self) -> anyhow::Result<serde_json::Value> {
+        let running: std::collections::HashSet<String> = self
+            .running
+            .lock()
+            .await
+            .iter_mut()
+            .filter_map(|(id, entry)| {
+                (entry.closing.is_none() && matches!(entry.child.try_wait(), Ok(None))).then(|| id.clone())
+            })
+            .collect();
+        let mut by_proxy = serde_json::Map::new();
+        for b in self.store.proxy_bindings().await? {
+            if b.proxy_gone {
+                continue;
+            }
+            let entry = by_proxy
+                .entry(b.proxy_id.clone())
+                .or_insert_with(|| serde_json::json!({ "profiles": 0, "trashed": 0, "running": 0, "profile_ids": [] }));
+            if b.profile_trashed {
+                entry["trashed"] = serde_json::json!(entry["trashed"].as_i64().unwrap_or(0) + 1);
+                continue;
+            }
+            entry["profiles"] = serde_json::json!(entry["profiles"].as_i64().unwrap_or(0) + 1);
+            if running.contains(&b.profile_id) {
+                entry["running"] = serde_json::json!(entry["running"].as_i64().unwrap_or(0) + 1);
+            }
+            if let Some(ids) = entry["profile_ids"].as_array_mut() {
+                ids.push(serde_json::json!(b.profile_id));
+            }
+        }
+        Ok(serde_json::json!({
+            "scope": "machine",
+            "by_proxy": by_proxy,
+            "unreadable": self.store.unreadable_proxy_ids().await?,
+        }))
+    }
+
+    /// 启动前核对环境的代理绑定：绑定的代理已删除或停用就拒绝，并给出可翻译的原因。
+    async fn refuse_broken_binding(&self, profile_id: &str) -> anyhow::Result<()> {
+        let Some(binding) = self.store.proxy_binding_of(profile_id).await? else {
+            return Ok(());
+        };
+        match binding_problem(&binding) {
+            Some("missing") => Err(Coded {
+                code: "err.proxyMissing",
+                message: "the proxy this profile was set to use has been deleted. Choose another \
+                          proxy in the profile before opening it"
+                    .into(),
+            }
+            .into()),
+            Some(_) => Err(Coded {
+                code: "err.proxyDisabled",
+                message: "the proxy this profile uses is disabled. Enable it on the Proxies page, \
+                          or choose another proxy"
+                    .into(),
+            }
+            .into()),
+            None => Ok(()),
+        }
+    }
+
     /// `proxies.check`：见 dispatch 中的说明。
     async fn proxies_check(&self, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
         use serde_json::json;
@@ -1289,7 +1389,19 @@ impl Agent {
             // and for anybody polling without wanting the rest of `status`.
             "core.downloadStatus" => Ok(serde_json::to_value(&*self.core_download.lock().await)?),
 
-            "proxies.list" => Ok(serde_json::to_value(self.store.proxies().await?)?),
+            "proxies.list" => Box::pin(self.proxies_list()).await,
+            // 按代理 ID 聚合的有效引用（docs/27b §2 R6「统计口径」）：覆盖本机全部环境，
+            // 回收站与运行中单独计数。
+            "proxies.references" => Box::pin(self.proxies_references()).await,
+            // 停用 / 恢复启用：可逆；停用后不接受新绑定，绑定它的环境不能启动。
+            "proxies.setDisabled" => {
+                let id = str_param(&params, "id")?;
+                let disabled = params.get("disabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                if !self.store.set_proxy_disabled(&id, disabled).await? {
+                    anyhow::bail!("no such proxy");
+                }
+                Ok(json!({ "id": id, "disabled": disabled }))
+            }
             // How big is it, and how much of that is throwaway.
             //
             // Profiles reach hundreds of megabytes and until now nothing showed
@@ -2006,7 +2118,19 @@ impl Agent {
             }
 
             "proxies.delete" => {
-                self.store.delete_proxy(&str_param(&params, "id")?).await?;
+                // `expect_refs`：确认框预览时的有效引用数。与此刻不同就拒绝（期间有人绑定或解绑），
+                // 界面重新预览后再删。缺省时照旧直接删除，脚本与旧界面不受影响。
+                let expect = params.get("expect_refs").and_then(|v| v.as_i64());
+                if let Err(now) = self.store.delete_proxy_checked(&str_param(&params, "id")?, expect).await? {
+                    return Err(Coded {
+                        code: "err.proxyRefsChanged",
+                        message: format!(
+                            "this proxy is now used by {now} profiles, not the number shown when you \
+                             confirmed; nothing was deleted"
+                        ),
+                    }
+                    .into());
+                }
                 Ok(json!({}))
             }
 
@@ -2043,6 +2167,15 @@ impl Agent {
                     .iter()
                     .filter_map(|(id, r)| r.network.clone().map(|n| (id.clone(), n)))
                     .collect();
+                // 绑定的代理已删除或已停用的环境：行上标出「网络待修复」的原因。
+                let broken: std::collections::HashMap<String, &'static str> = self
+                    .store
+                    .proxy_bindings()
+                    .await?
+                    .iter()
+                    .filter(|b| !b.profile_trashed)
+                    .filter_map(|b| binding_problem(b).map(|why| (b.profile_id.clone(), why)))
+                    .collect();
                 // The list is the only place the shell learns what is open, so
                 // the answer has to come from the supervisor rather than from a
                 // flag in the database that a crash would leave stale.
@@ -2054,6 +2187,9 @@ impl Agent {
                         // R9：四态网络绑定，以及运行中会话实际采用的线路版本。
                         v["network"] = json!(crate::store::routes::NetworkBinding::of(p.proxy_id.as_deref(), p.allow_no_proxy));
                         v["network_run"] = json!(snapshots.get(&p.id));
+                        if let Some(why) = broken.get(&p.id) {
+                            v["proxy_problem"] = json!(why);
+                        }
                         if let Some(proxy) = &p.proxy {
                             v["proxy"]["has_rotation"] = json!(rotating.contains(&proxy.id));
                         }
@@ -3044,8 +3180,12 @@ impl Agent {
                 Ok(serde_json::to_value(out)?)
             }
             "profiles.restore" => {
-                self.store.restore_profile(&str_param(&params, "id")?).await?;
-                Ok(json!({}))
+                let id = str_param(&params, "id")?;
+                self.store.restore_profile(&id).await?;
+                // 恢复后重新校验网络（docs/27b §2）：绑定的代理已删除或停用时如实告知，
+                // 环境保持「网络待修复」，启动时由 `refuse_broken_binding` 拒绝。
+                let problem = self.store.proxy_binding_of(&id).await?.and_then(|b| binding_problem(&b));
+                Ok(json!({ "proxy_problem": problem }))
             }
             "profiles.purge" => {
                 let id = str_param(&params, "id")?;
@@ -3561,6 +3701,12 @@ impl Agent {
         // lives on the server, which refuses to hand out a launch spec with no
         // proxy at all, and a flag arriving inline could otherwise be set by
         // anything that could reach this socket.
+        // 绑定的代理已删除或已停用（docs/27b §2 R6）：即使允许无代理打开也拒绝。
+        // 环境明明选过代理，代理没了就悄悄直连，正是「网络待修复」要阻断的情况——
+        // 回收站恢复后缺节点的环境也走这里。
+        if !from_server {
+            Box::pin(self.refuse_broken_binding(profile_id)).await?;
+        }
         let proxy = profile.proxy.as_ref();
         if proxy.is_none() && (from_server || !profile.allow_no_proxy) {
             return Err(Coded {
@@ -5149,6 +5295,69 @@ mod exit_check_tests {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         assert!(flag());
         assert!(agent.idle().await, "the browser is gone; the reaper may let the agent go");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// docs/27b N05、N07：引用聚合、停用与删除后的「网络待修复」、回收站恢复后缺节点仍然阻断启动。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_profile_whose_proxy_went_away_stays_blocked_after_restore() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-r6-refs-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = super::Agent::new().await.expect("an agent in a scratch home");
+        let persona = crate::personas::all().into_iter().next().expect("a persona").id;
+        let px = agent
+            .dispatch("proxies.upsert", serde_json::json!({
+                "id": "", "name": "虚构出口", "kind": "socks5", "host": "exit.example.test", "port": 1080,
+                "username": null, "password": null, "last_country": null, "last_ip": null,
+                "last_location": null, "rotate_url": null, "checker_url": null,
+            }))
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let make = |name: &str| serde_json::json!({
+            "id": "", "project_id": null, "name": name, "notes": "", "tags": [], "status": "",
+            "persona_id": persona, "fp_seed": 0, "proxy": null, "proxy_id": px,
+            "timezone": null, "languages": null, "overrides": {},
+            // 允许无代理打开：绑定的代理没了也不能悄悄直连。
+            "start_urls": [], "allow_no_proxy": true, "last_opened_at": null,
+        });
+        let a = agent.dispatch("profiles.upsert", make("甲")).await.unwrap()["id"].as_str().unwrap().to_string();
+        let b = agent.dispatch("profiles.upsert", make("乙")).await.unwrap()["id"].as_str().unwrap().to_string();
+        agent.dispatch("profiles.delete", serde_json::json!({ "id": b })).await.unwrap();
+
+        let refs = agent.dispatch("proxies.references", serde_json::json!({})).await.unwrap();
+        assert_eq!(refs["scope"], "machine");
+        assert_eq!(refs["by_proxy"][&px]["profiles"], 1);
+        assert_eq!(refs["by_proxy"][&px]["trashed"], 1);
+        assert_eq!(refs["by_proxy"][&px]["profile_ids"], serde_json::json!([a]));
+
+        // 停用：列表标出，绑定它的环境标为「网络待修复」且不能启动。
+        agent.dispatch("proxies.setDisabled", serde_json::json!({ "id": px, "disabled": true })).await.unwrap();
+        let list = agent.dispatch("proxies.list", serde_json::json!({})).await.unwrap();
+        assert_eq!(list[0]["disabled"], true);
+        assert!(list[0].get("last_checked_at").is_some(), "缺少检测时间也要给出字段（null）");
+        let rows = agent.dispatch("profiles.list", serde_json::json!({})).await.unwrap();
+        assert_eq!(rows.as_array().unwrap().iter().find(|r| r["id"] == a.as_str()).unwrap()["proxy_problem"], "disabled");
+        let refused = agent.dispatch("profile.launch", serde_json::json!({ "id": a })).await.unwrap_err();
+        assert_eq!(refused.downcast_ref::<super::Coded>().map(|c| c.code), Some("err.proxyDisabled"));
+        agent.dispatch("proxies.setDisabled", serde_json::json!({ "id": px, "disabled": false })).await.unwrap();
+
+        // 预览过期的删除被拒绝；按此刻的引用数删除成功。
+        let stale = agent.dispatch("proxies.delete", serde_json::json!({ "id": px, "expect_refs": 0 })).await.unwrap_err();
+        assert_eq!(stale.downcast_ref::<super::Coded>().map(|c| c.code), Some("err.proxyRefsChanged"));
+        agent.dispatch("proxies.delete", serde_json::json!({ "id": px, "expect_refs": 1 })).await.unwrap();
+
+        // 回收站恢复：如实告知缺节点，启动仍被拒绝（即使允许无代理打开）。
+        let restored = agent.dispatch("profiles.restore", serde_json::json!({ "id": b })).await.unwrap();
+        assert_eq!(restored["proxy_problem"], "missing");
+        let refused = agent.dispatch("profile.launch", serde_json::json!({ "id": b })).await.unwrap_err();
+        assert_eq!(refused.downcast_ref::<super::Coded>().map(|c| c.code), Some("err.proxyMissing"));
         std::fs::remove_dir_all(&home).ok();
     }
 

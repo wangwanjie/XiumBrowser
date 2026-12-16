@@ -2947,9 +2947,23 @@ async fn reveal_proxy(
 /// another — `ON DELETE SET NULL`, because a warmed account is worth more than
 /// the exit it happened to go out through. They will refuse to launch, with a
 /// sentence saying why, which is the correct amount of stopping.
+/// 删除代理的可选复核（docs/27b §2 R6）：确认框预览时看到的有效引用数。
+#[derive(Deserialize, Default)]
+pub struct DeleteProxyQuery {
+    #[serde(default)]
+    expect_refs: Option<i64>,
+}
+
+/// 预览时的引用数与此刻不同就拒绝删除：期间有人绑定或解绑，用户看到的影响已不准确。
+/// 缺省（旧客户端、脚本）不复核，行为与以前相同。
+pub(crate) fn refs_changed(expected: Option<i64>, used: i64) -> bool {
+    matches!(expected, Some(n) if n != used)
+}
+
 async fn delete_proxy(
     mut db: auth::Db,
     Path(proxy_id): Path<Uuid>,
+    Query(check): Query<DeleteProxyQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
     // Copied out so that reading it does not borrow the connection: a
     // handler needs both in the same expression constantly.
@@ -2967,16 +2981,27 @@ async fn delete_proxy(
     .bind(proxy_id)
     .fetch_one(db.as_mut())
     .await?;
+    // 先按刚数到的引用数快速拒绝；删除语句本身再带一次同样的条件，
+    // 计数与删除在同一条语句里完成，两次查询之间有人绑定也不会删掉。
+    if refs_changed(check.expect_refs, used) {
+        return Err(ApiError::Conflict("proxy_refs_changed".into()));
+    }
 
     let updated = sqlx::query(
         "UPDATE proxies SET deleted_at = now() \
-         WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL",
+         WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL \
+           AND ($3::bigint IS NULL OR \
+                (SELECT count(*) FROM profiles f WHERE f.proxy_id = $1 AND f.deleted_at IS NULL) = $3)",
     )
     .bind(proxy_id)
     .bind(caller.org_id)
+    .bind(check.expect_refs)
     .execute(db.as_mut())
     .await?;
     if updated.rows_affected() == 0 {
+        if check.expect_refs.is_some() {
+            return Err(ApiError::Conflict("proxy_refs_changed".into()));
+        }
         return Err(ApiError::NotFound);
     }
 
@@ -5306,6 +5331,15 @@ pub(crate) async fn audit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/27b N07：删除时带上预览的引用数，与此刻不同就拒绝；不带则照旧。
+    #[test]
+    fn a_delete_with_a_stale_reference_preview_is_refused() {
+        assert!(!refs_changed(None, 3), "旧客户端不复核");
+        assert!(!refs_changed(Some(3), 3));
+        assert!(refs_changed(Some(0), 1), "预览说没人用，此刻有人用");
+        assert!(refs_changed(Some(2), 1));
+    }
 
     #[test]
     fn masked_hosts_stay_distinguishable_but_unusable() {

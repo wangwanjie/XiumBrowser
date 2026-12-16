@@ -9,7 +9,7 @@ import { useAsk } from "./components/Ask";
 import { CommandPalette, type Command } from "./components/CommandPalette";
 import { ProfileTable } from "./components/ProfileTable";
 import { ProfilesEmpty, SharedProfiles } from "./components/ProfileListStates";
-import { byKey, isOpenHere, planBatch, profileKey, profileState, type ActionContext, type ProfileKey } from "./profileActions";
+import { byKey, isOpenHere, needsProxyFix, planBatch, profileKey, profileState, type ActionContext, type ProfileKey } from "./profileActions";
 import { profileCommands } from "./profileCommands";
 import { filterProfiles } from "./profileFilter";
 import { useProfileSelection } from "./hooks/useProfileSelection";
@@ -35,6 +35,7 @@ import { useWorkspaceData } from "./hooks/useWorkspaceData";
 import { useBackgroundActivity } from "./hooks/useBackgroundActivity";
 import { useUpdates } from "./hooks/useUpdates";
 import { useProxyActions } from "./hooks/useProxyActions";
+import { openProxyPage } from "./proxyAssets";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { profileDiagnosis } from "./proxyDiagnostics";
 import { useActivity } from "./hooks/useActivity";
@@ -787,7 +788,7 @@ export function App() {
               onRecheck={() => void refreshProfiles()}
               onFix={(p) => {
                 // 缺代理时直接定位到代理页签，其余问题打开编辑器首页。
-                setEditTab(profileState(p, actionCtx).reason === "row.noProxy" ? "Proxy" : undefined);
+                setEditTab(needsProxyFix(profileState(p, actionCtx).reason) ? "Proxy" : undefined);
                 setEditing(p);
               }}
               onEdit={(p) => { setEditTab(undefined); setEditing(p); }}
@@ -834,6 +835,7 @@ export function App() {
                 onEdit={(p) => { setEditTab(undefined); setEditing(p); }}
                 onNetwork={setNetFor}
                 onCheckProxy={proxy.checkProfileProxy}
+                onShowProxy={(p) => { openProxyPage(p.origin === "team" ? "team" : "local", p.proxy?.id ?? null); setView("proxies"); }}
               />
             )}
           </div>
@@ -845,21 +847,11 @@ export function App() {
         {/* 其余页面按需加载（React.lazy），空闲时预取；加载期间留空白占位，避免闪烁。 */}
         {view === "proxies" && (
           <Lazy>
-            <Proxies
-              profiles={profiles}
-              local={local}
-              myEmail={me?.email ?? null}
-              canCheck={local || me?.role === "owner" || me?.role === "admin"}
-              onCheckProxy={(p) => proxy.runProxyAction("check", local ? "local" : "team", p.id)}
-              onRotateProxy={(p) => proxy.runProxyAction("rotate", "local", p.id)}
-              onCheckMany={(list, onProgress) => proxy.checkMany(list.map((p) => ({ origin: local ? "local" : "team", id: p.id, label: p.name })), onProgress)}
-              canRotate={local}
-              proxyActionFor={(p) => proxy.visibleProxyActions.get(proxyActionKey(local ? "local" : "team", p.id))}
-              onProxySaved={(id) => {
-                proxy.forgetProxy(proxyActionKey(local ? "local" : "team", id));
-                refreshCatalog();
-              }}
-            />
+            <Proxies local={local} shell={shell} me={me} proxy={proxy} onProxySaved={(origin, id) => {
+              proxy.forgetProxy(proxyActionKey(origin, id));
+              refreshCatalog();
+              void refreshProfiles();
+            }} />
           </Lazy>
         )}
         {view === "extensions" && (
