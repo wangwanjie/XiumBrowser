@@ -904,7 +904,7 @@ index 84d009dc7c..2aadcde20d 100644
 +    return;
 +  }
 +  base::shared_memory::SharedMemorySwitch shared_memory_switch(
-+      xiumbrowser::switches::kFingerprintHandle, 'xiumbrowser', kXiumBrowserFingerprintDescriptor);
++      xiumbrowser::switches::kFingerprintHandle, 'xium', kXiumBrowserFingerprintDescriptor);
 +  shared_memory_switch.AddToLaunchParameters(region, &command_line,
 +                                             launch_options);
 +  TransferSharedMemorySwitchDescriptor(shared_memory_switch, files_to_register);
