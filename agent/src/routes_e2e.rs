@@ -320,3 +320,179 @@ async fn a_two_hop_route_end_to_end() {
     set_experiment(false);
     drop(store);
 }
+
+/// 线路已验证、环境已绑定的一份隔离数据（不需要测试代理：检测结果直接写入）。
+/// 返回（线路 ID、占位节点 ID、入口节点 ID、出口节点 ID、线路环境 ID）。
+async fn verified_route(agent: &Agent, store: &crate::store::Store) -> (String, String, String, String, String) {
+    let gw = save_node(agent, "办公网关", "https", "gw.example.test", 443, "entry-user", ENTRY_PASS).await;
+    let lab = save_node(agent, "测试出口", "https", "lab.example.test", 443, "exit-user", EXIT_PASS).await;
+    let route = call(agent, "routes.save", json!({ "name": "办公网关 / 联调实验室", "entry_id": gw, "exit_id": lab }))
+        .await
+        .unwrap();
+    let rid = route["id"].as_str().unwrap().to_string();
+    let revs = (
+        store.proxy_config_rev(&gw).await.unwrap().unwrap(),
+        store.proxy_config_rev(&lab).await.unwrap().unwrap(),
+    );
+    store.record_route_check(&rid, 1, "fixture", &[], "passed", revs).await.unwrap();
+    let acct = save_profile(agent, "route-acct", None).await.unwrap();
+    call(agent, "profiles.bindNetwork", json!({ "profile_id": acct, "binding": { "kind": "route", "route_id": rid } }))
+        .await
+        .unwrap();
+    (rid.clone(), crate::store::routes::placeholder_id(&rid), gw, lab, acct)
+}
+
+/// 旧壳 + 新 Agent（docs/27-r9-record.md C10）：按 `f8daee0` 的桌面端实际发出的
+/// IPC 形状重放——编辑保存、复制、删节点、编辑占位、检测、启动——绑定始终不变，
+/// 启动明确拒绝，不会被读成无代理或直连。
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_older_shell_cannot_turn_a_route_into_no_proxy() {
+    let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let home = crate::tmp::TempDir::new("r9-old-shell");
+    // SAFETY: 上面的锁保证此时只有本测试在改环境变量。
+    unsafe { std::env::set_var("XIUMBROWSER_HOME", &*home) };
+    set_experiment(true);
+    let agent = Agent::new().await.expect("an agent in a scratch home");
+    let store = crate::store::Store::open(&crate::paths::db_path()).await.unwrap();
+    let (rid, placeholder, gw, _lab, acct) = verified_route(&agent, &store).await;
+    set_experiment(false);
+
+    // 旧界面读到的环境：proxy 是占位节点，proxy_id 是占位 ID，allow_no_proxy 为 false。
+    let row = listed(&agent, &acct).await;
+    assert_eq!(row["proxy"]["kind"], "xbroute");
+    assert_eq!(row["proxy_id"], placeholder.as_str());
+    assert_eq!(row["allow_no_proxy"], false);
+
+    // 旧 ProfileDialog 的保存（f8daee0 ProfileDialog.save）：原样带回 proxy_id。
+    let old_dialog = |proxy_id: Value, allow_no_proxy: bool| {
+        let mut v = row.clone();
+        for k in ["running", "network", "network_run", "proxy", "project_name"] {
+            v.as_object_mut().unwrap().remove(k);
+        }
+        v["notes"] = json!("edited in an older window");
+        v["proxy_id"] = proxy_id;
+        v["allow_no_proxy"] = json!(allow_no_proxy);
+        v
+    };
+    call(&agent, "profiles.upsert", old_dialog(json!(placeholder), false)).await.unwrap();
+    // 改选别的节点、清空并勾「允许无代理」：拒绝。
+    assert_eq!(refused(&agent, "profiles.upsert", old_dialog(json!(gw), false)).await, "err.routeBindingLocked");
+    assert_eq!(refused(&agent, "profiles.upsert", old_dialog(Value::Null, true)).await, "err.routeBindingLocked");
+    assert_eq!(listed(&agent, &acct).await["network"], json!({ "kind": "route", "route_id": rid }));
+    assert_eq!(listed(&agent, &acct).await["notes"], "edited in an older window");
+
+    // 旧界面的复制：副本同样在线路上。
+    let made = call(&agent, "profiles.clone", json!({ "id": acct, "count": 1 })).await.unwrap();
+    let copy = made["created"][0].as_str().unwrap();
+    assert_eq!(listed(&agent, copy).await["network"]["kind"], "route");
+
+    // 旧代理页：删除占位、删除线路节点、把占位改成普通代理——拒绝。
+    assert_eq!(refused(&agent, "proxies.delete", json!({ "id": placeholder })).await, "err.routePlaceholderLocked");
+    assert_eq!(refused(&agent, "proxies.delete", json!({ "id": gw })).await, "err.routeNodeInUse");
+    let mut px = call(&agent, "proxies.list", json!({})).await.unwrap()
+        .as_array().unwrap().iter().find(|p| p["id"] == placeholder.as_str()).cloned().unwrap();
+    px["kind"] = json!("http");
+    px["host"] = json!("gw.example.test");
+    assert_eq!(refused(&agent, "proxies.upsert", px).await, "err.routePlaceholderLocked");
+
+    // 旧壳的检测：环境行（url 为空、带 id、无 origin）做整线检测，开关关闭时明确拒绝；
+    // 编辑表单（带占位的 URL）明确拒绝。
+    assert_eq!(
+        refused(&agent, "proxies.check", json!({ "url": "", "checker_url": null, "id": placeholder })).await,
+        "err.routeExperimentOff"
+    );
+    assert_eq!(
+        refused(&agent, "proxies.check", json!({ "url": "xbroute://xiumbrowser-route.invalid:9", "checker_url": null, "id": placeholder })).await,
+        "err.routePlaceholderLocked"
+    );
+
+    // 旧壳的启动：开关关闭 → 明确拒绝。
+    let launch = call(&agent, "profile.launch", json!({ "id": acct })).await.unwrap_err();
+    assert_eq!(code_of(&launch), Some("err.routeExperimentOff"));
+    // 团队启动带来的占位（旧壳把线路环境上传到了团队）：拒绝。
+    set_experiment(true);
+    let mut inline = listed(&agent, &acct).await;
+    inline["id"] = json!("team-copy");
+    let team = call(&agent, "profile.launch", json!({ "id": "team-copy", "profile": inline })).await.unwrap_err();
+    assert_eq!(code_of(&team), Some("err.routeTeam"));
+    set_experiment(false);
+
+    // 回收站：删除、恢复后仍在线路上。
+    call(&agent, "profiles.trash", json!({ "id": copy })).await.ok();
+    call(&agent, "profiles.delete", json!({ "id": copy })).await.ok();
+    call(&agent, "profiles.restore", json!({ "id": copy })).await.unwrap();
+    assert_eq!(listed(&agent, copy).await["network"]["kind"], "route");
+    drop(store);
+}
+
+/// 给旧程序（`f8daee0`）用的隔离数据：`XB_R9_FIXTURE=<目录>` 时在该目录写一份数据库。
+/// 默认忽略；兼容验证步骤见 docs/27-r9-record.md。
+#[tokio::test]
+#[ignore]
+#[allow(clippy::await_holding_lock)]
+async fn compat_fixture_for_older_builds() {
+    let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::path::PathBuf::from(std::env::var("XB_R9_FIXTURE").expect("XB_R9_FIXTURE=<directory>"));
+    std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: 上面的锁保证此时只有本测试在改环境变量。
+    unsafe { std::env::set_var("XIUMBROWSER_HOME", &dir) };
+    set_experiment(true);
+    let agent = Agent::new().await.expect("an agent in the fixture directory");
+    let store = crate::store::Store::open(&crate::paths::db_path()).await.unwrap();
+    let (rid, placeholder, gw, lab, acct) = verified_route(&agent, &store).await;
+    let single = save_profile(&agent, "single-acct", Some(&gw)).await.unwrap();
+    let direct = save_profile(&agent, "direct-acct", None).await.unwrap();
+    call(&agent, "profiles.bindNetwork", json!({ "profile_id": direct, "binding": { "kind": "direct" } })).await.unwrap();
+    set_experiment(false);
+    let ids = json!({ "route": rid, "placeholder": placeholder, "entry": gw, "exit": lab, "route_profile": acct, "single_profile": single, "direct_profile": direct });
+    std::fs::write(dir.join("r9-fixture.json"), serde_json::to_vec_pretty(&ids).unwrap()).unwrap();
+    drop(store);
+}
+
+/// 旧程序改过之后，新 Agent 再打开：`XB_R9_FIXTURE`（含 r9-fixture.json）与
+/// `XB_R9_AFTER`（旧程序用过的数据目录）。默认忽略；步骤见 docs/27-r9-record.md。
+#[tokio::test]
+#[ignore]
+#[allow(clippy::await_holding_lock)]
+async fn compat_after_an_older_build() {
+    let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fixture = std::path::PathBuf::from(std::env::var("XB_R9_FIXTURE").expect("XB_R9_FIXTURE"));
+    let after = std::path::PathBuf::from(std::env::var("XB_R9_AFTER").expect("XB_R9_AFTER"));
+    let ids: Value = serde_json::from_slice(&std::fs::read(fixture.join("r9-fixture.json")).unwrap()).unwrap();
+    let id = |k: &str| ids[k].as_str().unwrap().to_string();
+    // SAFETY: 上面的锁保证此时只有本测试在改环境变量。
+    unsafe { std::env::set_var("XIUMBROWSER_HOME", &after) };
+    set_experiment(true);
+    let agent = Agent::new().await.expect("this agent opens what the older one left");
+
+    // 绑定原样：线路环境与它的副本仍在线路上，单节点、直连环境不变。
+    let rows = call(&agent, "profiles.list", json!({})).await.unwrap();
+    let on_route: Vec<&Value> = rows.as_array().unwrap().iter().filter(|p| p["network"]["kind"] == "route").collect();
+    println!("on the route: {}", on_route.len());
+    assert!(on_route.len() >= 2, "the binding or the copy was lost");
+    assert_eq!(listed(&agent, &id("single_profile")).await["network"], json!({ "kind": "single", "proxy_id": id("entry") }));
+    assert_eq!(listed(&agent, &id("direct_profile")).await["network"], json!({ "kind": "direct" }));
+
+    // 旧程序改了入口地址：线路需要重新验证，启动明确拒绝。
+    let routes = call(&agent, "routes.list", json!({})).await.unwrap();
+    println!("route state: {}", routes["routes"][0]["state"]);
+    assert_eq!(routes["routes"][0]["state"], "stale");
+    let launch = call(&agent, "profile.launch", json!({ "id": id("route_profile") })).await.unwrap_err();
+    println!("launch: {:?}", code_of(&launch));
+    assert_eq!(code_of(&launch), Some("err.routeStale"));
+
+    // 旧程序导出又导入的副本：占位成了普通 ID 的 xbroute 节点，不属于任何线路，拒绝启动。
+    let stray: Vec<&Value> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["proxy"]["kind"] == "xbroute" && p["network"]["kind"] == "single")
+        .collect();
+    for p in stray {
+        let e = call(&agent, "profile.launch", json!({ "id": p["id"] })).await.unwrap_err();
+        println!("imported copy launch: {:?}", code_of(&e));
+        assert_eq!(code_of(&e), Some("err.routeMissing"));
+    }
+    set_experiment(false);
+}
