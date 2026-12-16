@@ -3,7 +3,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  applyReconcile,
   cancelPending,
+  markSkipped,
   countItems,
   createBatch,
   runBatch,
@@ -13,6 +15,7 @@ import {
   type BatchKind,
   type BatchStore,
   type ItemOutcome,
+  type ReconcileVerdict,
   type RunMode,
   type RunOptions,
 } from "../workspace/batches";
@@ -28,6 +31,21 @@ interface Runner {
   exec: (key: string) => Promise<ItemOutcome>;
   opts: RunOptions;
   onProgress?: (c: BatchCounts) => void;
+  /** 结果未知的项如何核对（批量创建、导入）：返回每项的结论。 */
+  reconcile?: (keys: string[]) => Promise<Map<string, ReconcileVerdict>>;
+  /** 每轮派发或核对结束后调用（如刷新列表）。 */
+  after?: () => void;
+}
+
+/** `start` 的附加选项（docs/27 A14）。 */
+export interface StartExtra {
+  meta?: { target?: string; source?: string };
+  /** 预先跳过的项及原因。 */
+  skipped?: { key: string; reason: string }[];
+  reconcile?: Runner["reconcile"];
+  after?: Runner["after"];
+  /** 批次建好、开始派发前回调其 id（对话框据此显示实时结果）。 */
+  onCreated?: (id: string) => void;
 }
 
 /** 历史上限：超过后先丢最早的已结束批次。 */
@@ -89,6 +107,7 @@ export function useActivity(session: string) {
         return;
       }
       await runBatch(storeFor(epoch.current), id, mode, r.exec, r.opts);
+      r.after?.();
     },
     [storeFor],
   );
@@ -101,13 +120,18 @@ export function useActivity(session: string) {
       exec: (key: string) => Promise<ItemOutcome>,
       opts: RunOptions,
       onProgress?: (c: BatchCounts) => void,
+      extra: StartExtra = {},
     ): Promise<string | null> => {
       if (targets.length === 0) {
         return null;
       }
-      const b = createBatch(kind, targets, Date.now());
-      runners.current.set(b.id, { exec, opts, onProgress });
+      let b = createBatch(kind, targets, Date.now(), extra.meta);
+      if (extra.skipped && extra.skipped.length > 0) {
+        b = markSkipped(b, extra.skipped, Date.now());
+      }
+      runners.current.set(b.id, { exec, opts, onProgress, reconcile: extra.reconcile, after: extra.after });
       commit(trimHistory([b, ...batchesRef.current], MAX_BATCHES));
+      extra.onCreated?.(b.id);
       await run(b.id, "pending");
       return b.id;
     },
@@ -139,6 +163,37 @@ export function useActivity(session: string) {
       const next = fn(b);
       if (next !== b) {
         commit(batchesRef.current.map((x) => (x.id === id ? next : x)));
+      }
+    },
+    [commit],
+  );
+  /** 核对结果未知的项：找到的改为完成，确认没有的改为失败（之后可「只重试失败项」）。 */
+  const reconcileUnknown = useCallback(
+    async (id: string) => {
+      const r = runners.current.get(id);
+      const b = batchesRef.current.find((x) => x.id === id);
+      if (!r?.reconcile || !b || b.active) {
+        return;
+      }
+      const keys = b.items.filter((it) => it.status === "unknown").map((it) => it.key);
+      if (keys.length === 0) {
+        return;
+      }
+      const gen = epoch.current;
+      commit(batchesRef.current.map((x) => (x.id === id ? { ...x, active: true } : x)));
+      let verdicts = new Map<string, ReconcileVerdict>();
+      try {
+        verdicts = await r.reconcile(keys);
+      } catch {
+        // 核对本身失败（列表取不到）：各项保持「结果未知」，用户可再次核对。
+      } finally {
+        if (gen === epoch.current) {
+          const cur = batchesRef.current.find((x) => x.id === id);
+          if (cur) {
+            commit(batchesRef.current.map((x) => (x.id === id ? { ...applyReconcile(cur, verdicts, Date.now()), active: false } : x)));
+          }
+          r.after?.();
+        }
       }
     },
     [commit],
@@ -197,11 +252,14 @@ export function useActivity(session: string) {
       resume,
       cancel,
       dismiss,
+      reconcile: reconcileUnknown,
+      /** 这个批次能否核对（登记了核对方式）。 */
+      canReconcile: (id: string) => !!runners.current.get(id)?.reconcile,
       setRowError,
       track,
       sync,
     }),
-    [visible, batches, rowErrors, start, retryFailed, resume, cancel, dismiss, setRowError, track, sync],
+    [visible, batches, rowErrors, start, retryFailed, resume, cancel, dismiss, reconcileUnknown, setRowError, track, sync],
   );
 }
 

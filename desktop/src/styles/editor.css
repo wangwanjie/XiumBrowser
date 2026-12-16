@@ -1,0 +1,380 @@
+/* 环境编辑器（docs/27 R5，docs/27a §1「编辑器」空间预算、§3 新建与编辑）。
+ *
+ * 完整模式：宽 min(1040, 96vw)、高 min(760, 94vh)；宽 ≥960 时 152 导航 · 弹性表单 · 248 摘要；
+ * 更窄时摘要收进「查看变更」，<780 时导航换成分区选择框。底部保存栏常驻。
+ * 快速模式：同一份草稿的一屏版本，宽 min(720, 96vw)，高度随内容。 */
+
+.modal.editor {
+  position: relative;
+  width: min(1040px, 96vw);
+  height: min(760px, 94vh);
+}
+
+.modal.editor.quick {
+  width: min(720px, 96vw);
+  height: auto;
+  max-height: 94vh;
+}
+
+.editorHead {
+  padding-bottom: var(--s-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.editorHead h2 {
+  min-width: 0;
+}
+
+.editorBody {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr) 248px;
+  flex: 1;
+  min-height: 0;
+}
+
+.editorBody.medium {
+  grid-template-columns: 152px minmax(0, 1fr);
+}
+
+.editorBody.narrow {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 分区导航：当前分区、改动点、阻断数、即时生效标记同时可见。 */
+.editorNav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-3) var(--s-2);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.editorNavItem {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "label mark" "instant instant";
+  align-items: center;
+  gap: 0 var(--s-2);
+  width: 100%;
+  padding: 7px var(--s-2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-muted);
+  text-align: start;
+}
+
+.editorNavItem > .ellipsis {
+  grid-area: label;
+}
+
+.editorNavItem.sub {
+  padding-inline-start: calc(var(--s-2) + 12px);
+  font-size: 12.5px;
+}
+
+.editorNavItem:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.editorNavItem[aria-current="page"] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 560;
+}
+
+.navDot {
+  grid-area: mark;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--focus);
+}
+
+.navBadge {
+  grid-area: mark;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.navBadge.warn {
+  background: rgba(247, 192, 107, 0.16);
+  color: var(--warning-text);
+}
+
+.navInstant {
+  grid-area: instant;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.editorNavSelect {
+  padding: var(--s-3) var(--s-5) 0;
+}
+
+.editorNavSelect select {
+  width: 100%;
+}
+
+.editorMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 每个分区自己滚动：切换分区回来仍在原位置。 */
+.editorPane {
+  flex: 1;
+  min-height: 0;
+}
+
+.editorPane[hidden] {
+  display: none;
+}
+
+.editorSummary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  overflow-y: auto;
+  padding: var(--s-4) var(--s-3);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* 248 宽的摘要栏里，键值改为上下排列。 */
+.editorSummary .kv,
+.editorSheet .kv {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.editorSummary .kv dd,
+.editorSheet .kv dd {
+  margin-bottom: var(--s-2);
+}
+
+.changeSummary h3,
+.fpOverview h3 {
+  margin: 0 0 var(--s-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.changeSummary h3.warnText {
+  color: var(--warning-text);
+}
+
+.sumBlock + .sumBlock {
+  margin-top: var(--s-4);
+}
+
+.changeList,
+.blockerList,
+.appliedList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.changeList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s-2);
+  margin-bottom: var(--s-1);
+}
+
+.blockerList li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--s-2);
+}
+
+.appliedList li {
+  position: relative;
+  margin-bottom: var(--s-1);
+  padding-inline-start: 14px;
+}
+
+.appliedList li::before {
+  content: "✓";
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--success-text);
+}
+
+/* 快速模式：一屏、单列。 */
+.editorQuick {
+  flex: 1;
+  min-height: 0;
+}
+
+.fieldText {
+  padding-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+/* 用 fieldset 整组只读（缺少编辑权限），不画边框。 */
+.plainFieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.instantNote {
+  margin: 0 0 var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+}
+
+/* 常驻保存栏：左侧状态（阻断项、错误、结果未知、改动数），右侧动作。 */
+.saveBar {
+  min-height: 56px;
+}
+
+.saveStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--s-2);
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.saveStatus .error {
+  overflow-wrap: anywhere;
+}
+
+/* 「查看变更」：较窄时从右侧滑出的摘要面板。 */
+.sheetScrim {
+  place-items: stretch end;
+  z-index: 12;
+}
+
+.editorSheet {
+  width: min(320px, 92vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--s-4);
+  border-left: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+
+.editorSheet .sheetHead {
+  margin-bottom: var(--s-2);
+}
+
+.editorSheet .fpOverview {
+  margin-top: var(--s-4);
+}
+
+/* 离开保护：盖在编辑器上，焦点在「继续编辑」。 */
+.leaveScrim {
+  z-index: 13;
+}
+
+.leavePrompt {
+  width: min(460px, 92vw);
+  padding: var(--s-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+.leavePrompt h3 {
+  margin: 0 0 var(--s-2);
+  font-size: 15px;
+}
+
+.leaveActions {
+  margin-top: var(--s-4);
+}
+
+/* 导入与批量创建（docs/27 A14）：预览分组、错误清单、结果。 */
+.importSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: var(--s-2) 0;
+  font-size: 12.5px;
+}
+
+.importSummary b {
+  font-weight: 620;
+}
+
+.importIssues {
+  max-height: 180px;
+  overflow-y: auto;
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.importIssues li {
+  display: grid;
+  grid-template-columns: minmax(72px, 38%) minmax(0, 1fr);
+  gap: var(--s-2);
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.importIssues .rowNo {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.importTarget {
+  margin: var(--s-2) 0;
+  font-size: 12.5px;
+}
+
+.batchTarget {
+  margin-top: 2px;
+}
+
+/* 编辑器里的文字链接与周围说明同字号（.linky 默认是正文字号）。 */
+.modal.editor .saveStatus .linky,
+.modal.editor .blockerList .linky,
+.modal.editor .changeList .linky,
+.modal.editor .fieldText + .hint + .row .linky {
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.modal.editor .saveStatus .linky,
+.modal.editor .blockerList .linky,
+.modal.editor .changeList .linky {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  line-height: 1.4;
+}
+
+/* 编辑器从覆盖形态的检查器里打开时，盖在检查器（z-index 25）之上；否则第一次点击会被检查器的
+ * 遮罩吃掉（它把点击当成「点外面关闭」）。仍低于下拉浮层（40）。 */
+.scrim.editorScrim {
+  z-index: 35;
+}
+
+/* 导入对话框：预览表在字段列里横向滚动，不撑出对话框。 */
+.importDialog .field > div {
+  min-width: 0;
+}

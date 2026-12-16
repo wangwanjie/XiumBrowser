@@ -31,7 +31,9 @@ function blank(profileId: string): Credential {
   };
 }
 
-export function Logins({ profileId }: { profileId: string }) {
+/** `onApplied`：账号的保存、删除即时写入，与编辑器的「保存」无关；编辑器据此在取消外层时
+ *  列出已生效项（docs/27 A13）。 */
+export function Logins({ profileId, onApplied }: { profileId: string; onApplied?: (kind: "login" | "loginRemoved", label: string) => void }) {
   const { t, say } = useI18n();
   const [rows, setRows] = useState<Credential[]>([]);
   const [editing, setEditing] = useState<Credential | null>(null);
@@ -56,6 +58,7 @@ export function Logins({ profileId }: { profileId: string }) {
     setBusy(true);
     try {
       await api.saveCredential(c);
+      onApplied?.("login", c.label || c.site || c.username || "");
       setEditing(null);
       await load();
     } catch (e) {
@@ -98,6 +101,7 @@ export function Logins({ profileId }: { profileId: string }) {
           onEdit={() => setEditing(c)}
           onDelete={async () => {
             await api.deleteCredential(c.id, profileId);
+            onApplied?.("loginRemoved", c.label || c.site || c.username || "");
             await load();
           }}
         />

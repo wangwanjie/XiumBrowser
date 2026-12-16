@@ -12,6 +12,8 @@ import "./styles.css";
 import "./styles/workspace.css";
 // R7 其余工作流（登录步骤、范围说明、回收站来源）的样式。
 import "./styles/flows.css";
+// 环境编辑器与导入（R5）。
+import "./styles/editor.css";
 
 async function boot() {
   // 开发期验收：`vite dev` 下地址带 ?mock 且不在 Tauri 内时，先装上模拟层（见 dev/tauriMock.ts）。

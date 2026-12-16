@@ -13,9 +13,12 @@
  *  纯逻辑：状态推进是不可变更新，执行器由调用方注入，Node 测试直接重放 A10。 */
 
 /** automation：自动化运行（R7）。由 Agent 作为一个任务执行，界面只跟随任务状态，不由本模块派发。 */
-export type BatchKind = "open" | "close" | "proxyCheck" | "automation";
+/** create / import：批量创建与导入（R5）。 */
+export type BatchKind = "open" | "close" | "proxyCheck" | "automation" | "create" | "import";
 
-export type ItemStatus = "pending" | "running" | "done" | "failed" | "skipped" | "cancelled";
+/** `unknown`：请求可能已经生效但没拿到回答（超时、连接中断），要先核对才知道是完成还是失败
+ *  （docs/27 A14「结果未知先核对」）。「只重试失败项」不包含它。 */
+export type ItemStatus = "pending" | "running" | "done" | "failed" | "skipped" | "cancelled" | "unknown";
 
 export interface BatchItem {
   /** 目标的稳定键（环境用 profileKey，代理用 proxyActionKey）。 */
@@ -44,6 +47,10 @@ export interface Batch {
   paused: boolean;
   /** 附加信息：自动化批次关联的 Agent 任务 ID 与脚本名（R7，docs/27 A17「运行历史关联批次」）。 */
   meta?: { jobId?: string; title?: string };
+  /** 目标位置（如「本机 · 本地调试」），批量创建与导入显示在标题下（docs/27 A14）。 */
+  target?: string;
+  /** 批次标题的补充（如来源「CSV」「模板 Shop」），可选。 */
+  source?: string;
 }
 
 export interface BatchCounts {
@@ -54,10 +61,11 @@ export interface BatchCounts {
   failed: number;
   skipped: number;
   cancelled: number;
+  unknown: number;
 }
 
 export function countItems(b: Pick<Batch, "items">): BatchCounts {
-  const c: BatchCounts = { total: b.items.length, pending: 0, running: 0, done: 0, failed: 0, skipped: 0, cancelled: 0 };
+  const c: BatchCounts = { total: b.items.length, pending: 0, running: 0, done: 0, failed: 0, skipped: 0, cancelled: 0, unknown: 0 };
   for (const it of b.items) {
     c[it.status] += 1;
   }
@@ -72,7 +80,7 @@ export function batchPhase(b: Batch): BatchPhase {
   if (b.active || c.running > 0) {
     return "running";
   }
-  if (c.failed > 0 || c.pending > 0) {
+  if (c.failed > 0 || c.pending > 0 || c.unknown > 0) {
     return "attention";
   }
   return "finished";
@@ -80,9 +88,15 @@ export function batchPhase(b: Batch): BatchPhase {
 
 let seq = 0;
 
-export function createBatch(kind: BatchKind, targets: { key: string; label: string }[], now: number): Batch {
+export function createBatch(
+  kind: BatchKind,
+  targets: { key: string; label: string }[],
+  now: number,
+  meta: { target?: string; source?: string } = {},
+): Batch {
   seq += 1;
   return {
+    ...meta,
     id: `b${now.toString(36)}-${seq}`,
     kind,
     createdAt: now,
@@ -144,8 +158,9 @@ export function runnable(b: Batch, mode: RunMode): string[] {
   return b.items.filter((it) => it.status === mode).map((it) => it.key);
 }
 
-/** 执行一项的结果：成功、失败（带原因）、或轮到时状态已变（跳过，带原因）。 */
-export type ItemOutcome = { ok: true } | { ok: false; error: string; skipped?: boolean; group?: string };
+/** 执行一项的结果：成功（可带说明）、失败（带原因）、轮到时状态已变（跳过，带原因）、
+ *  或结果未知（`unknown`，要先核对）。 */
+export type ItemOutcome = { ok: true; note?: string } | { ok: false; error: string; skipped?: boolean; unknown?: boolean; group?: string };
 
 export interface RunOptions {
   /** 同时派发的数量；打开 / 关闭为 1（串行），代理检测为 3。 */
@@ -213,7 +228,13 @@ export async function runBatch(
         return;
       }
       if (outcome.ok) {
-        store.put(setItem(after, key, { status: "done" }, store.now()));
+        store.put(setItem(after, key, outcome.note ? { status: "done", error: outcome.note } : { status: "done" }, store.now()));
+      } else if (outcome.unknown) {
+        // 结果未知不算失败：不触发首错暂停的「重试」，等核对给出结论。
+        store.put(setItem(after, key, { status: "unknown", error: outcome.error }, store.now()));
+        if (opts.pauseOnError) {
+          halted = true;
+        }
       } else if (outcome.skipped) {
         store.put(setItem(after, key, { status: "skipped", error: outcome.error, group: outcome.group }, store.now()));
       } else {
@@ -267,4 +288,33 @@ export function failureGroups(b: Pick<Batch, "items">): { group: string; n: numb
     }
   }
   return [...counts].map(([group, n]) => ({ group, n })).sort((a, b) => b.n - a.n || a.group.localeCompare(b.group));
+}
+
+/** 预先跳过的项（导入预览里的错误行、默认不导入的重复项）：创建批次后立即标记，
+ *  原因写进结果（docs/27a §3「任何跳过都写入结果」）。 */
+export function markSkipped(b: Batch, skipped: { key: string; reason: string }[], now: number): Batch {
+  const why = new Map(skipped.map((s) => [s.key, s.reason]));
+  return {
+    ...b,
+    updatedAt: now,
+    items: b.items.map((it) => (why.has(it.key) && it.status === "pending" ? { ...it, status: "skipped" as const, error: why.get(it.key) } : it)),
+  };
+}
+
+/** 核对结论：`true` 已生效（改为完成），`false` 确认没有生效（改为失败，可重试），
+ *  `null` 仍无法判断（保持未知）。 */
+export type ReconcileVerdict = { found: true; note?: string } | { found: false; error: string } | null;
+
+export function applyReconcile(b: Batch, verdicts: ReadonlyMap<string, ReconcileVerdict>, now: number): Batch {
+  return {
+    ...b,
+    updatedAt: now,
+    items: b.items.map((it) => {
+      const v = verdicts.get(it.key);
+      if (it.status !== "unknown" || !v) {
+        return it;
+      }
+      return v.found ? { ...it, status: "done" as const, error: v.note } : { ...it, status: "failed" as const, error: v.error };
+    }),
+  };
 }

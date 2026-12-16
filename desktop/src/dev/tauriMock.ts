@@ -31,7 +31,16 @@
  *  - `&member`：以受限成员登录（只能改自己添加的团队节点）；`&unreadable=x4`：该本机节点凭据不可读；
  *  - `&px20`：本机多 20 个「批测」节点，主机名带 timeout / noip 的检测失败，检测耗时 `checkMs`（默认 600）；
  *  运行时：`__mockCtl.bind(profileId, proxyId)` 模拟期间有人改绑（删除复核 / 分配复核冲突），
- *  `__mockCtl.checkPeak` 为检测并发峰值。 */
+ *  `__mockCtl.checkPeak` 为检测并发峰值。
+ *
+ *  R5（A12–A14）场景参数，需带 `r5`，可组合：
+ *  - `r5`：预览返回完整对象（编辑器右栏可见）；环境、代理、账号的写入进入内存，列表随之变化；
+ *  - `saveFail=1`：前 N 次保存环境明确失败（内联代理已存好，验证重试复用代理 ID）；
+ *  - `saveTimeout=1`：前 N 次保存环境超时（Agent 没有回答）；`saveLands=1` 时超时前其实已经写入；
+ *  - `bulkFail=3,5`：从模板批量创建时这些序号失败；`bulkTimeout=1`：整次调用超时（失败序号以外都已写入）；
+ *  - `csvFail=名称,…`：导入这些名称时明确失败；`csvTimeout=名称,…`：超时（`saveLands=1` 时已写入）；
+ *  - 其他反检测浏览器导入：`vendor_list` 给出三个来源环境（「环境-6」与本机同名，「来源-C」写入超时）。
+ *  `window.__mockR5` 记录每次写入（环境、代理、账号、批量调用），供验收脚本核对次数。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
 // R7 场景（auth / role / xfer 等参数）包在外层，不带这些参数时不改变任何现有行为。
@@ -395,8 +404,235 @@ function coreDownload() {
 // 暴露给验收脚本：统计调用次数、在确认期间改动锁。
 Object.assign(window, { __mockLaunches: launches, __mockCtl: ctl, __mockCalls: calls, __mockRows: rows, __mockRecords: records, __mockChecks: checks, __mockPreviews: previews, __mockProxies: r2 ? { localProxies, teamProxies } : proxies, __mockTeamProxies: teamProxies, __mockTrash: trashRows });
 
+// ── R5 场景状态 ──
+const r5 = query.has("r5");
+if (r5) {
+  // 第二个团队项目：没有打开项目时新建团队环境要先选项目（A12「团队缺项目」）。
+  if (!local) {
+    projects.push({ origin: "team", id: "p-team2", name: "回归项目", profile_count: 0 });
+  }
+  // 「回归检查-2」带齐编辑时必须保留的字段（A12）。
+  const two = rows.find((r) => r.id === "id-2");
+  if (two) {
+    Object.assign(two, {
+      notes: "R5 备注：不要清掉",
+      start_urls: ["https://shop.example.test/", "https://mail.example.test/"],
+      fp_seed: 918273645,
+      allow_no_proxy: false,
+      overrides: { cores: 8 },
+      blocklists: [],
+      timezone: null,
+      languages: null,
+    });
+  }
+  // 「环境-5」（团队）：授权不含修改代理，编辑器的网络分区只读（A12「已有权限」）。
+  const five = rows.find((r) => r.id === "id-5");
+  if (five && five.origin === "team") {
+    five.permissions = ALL.filter((x) => x !== "edit_proxy") as Profile["permissions"];
+  }
+}
+const r5log = { payloads: [] as Record<string, unknown>[], saveProfile: [] as { name: string; id: string; outcome: string }[], saveProxy: [] as string[], credentials: [] as string[], bulk: [] as string[] };
+let saveFailLeft = Number(query.get("saveFail") ?? 0);
+let saveTimeoutLeft = Number(query.get("saveTimeout") ?? 0);
+const lands = query.has("saveLands");
+const csvFail = new Set((query.get("csvFail") ?? "").split(",").filter(Boolean));
+const csvTimeout = new Set((query.get("csvTimeout") ?? "").split(",").filter(Boolean));
+const bulkFail = new Set((query.get("bulkFail") ?? "").split(",").filter(Boolean).map(Number));
+let bulkTimeoutLeft = Number(query.get("bulkTimeout") ?? 0);
+const creds: { id: string; profile_id: string; label: string; site: string; username: string | null; password: string | null; totp: string | null; notes: string }[] = [];
+let r5seq = 100;
+Object.assign(window, { __mockR5: r5log });
+
+/** 写入一个环境（新建或更新），与列表共用同一份 rows。 */
+function upsertRow(input: Record<string, unknown>, origin: string): string {
+  const id = String(input.id || `id-${++r5seq}`);
+  const old = rows.find((r) => r.id === id);
+  const proxyId = input.proxy_id as string | null;
+  const px = proxyId ? proxies.find((p) => p.id === proxyId) : null;
+  const project = projects.find((p) => p.id === input.project_id);
+  const next = {
+    ...(old ?? { lock: null, running: false, shared_with: 0, permissions: ALL, last_opened_at: null }),
+    ...input,
+    id,
+    origin: old?.origin ?? origin,
+    project_name: project?.name ?? null,
+    fp_seed: old?.fp_seed || Number(input.fp_seed) || 4242,
+    proxy: px ? { id: px.id, name: px.name, kind: px.kind, display: `${px.host}:${px.port}`, has_rotation: false, country: px.last_country, last_ip: px.last_ip, last_timezone: null } : old && !proxyId ? null : (old?.proxy ?? null),
+  } as unknown as Profile;
+  if (old) {
+    rows[rows.indexOf(old)] = next;
+  } else {
+    rows.push(next);
+  }
+  return id;
+}
+
+const AGENT_SILENT = () => ({ status: 0, body: null, message: "the agent did not answer" });
+
+/** 预览：给出完整对象，编辑器右栏与「自定义设置」的选项可见。 */
+function mockPreview(spec: { persona_id: string; timezone: string | null; languages: string[] | null; overrides: Record<string, unknown> }) {
+  const geo = spec.overrides?.geolocation as { latitude: number; longitude: number } | undefined;
+  return {
+    user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+    platform: "MacIntel", languages: spec.languages ?? ["en-US", "en"], timezone: spec.timezone ?? "Europe/Berlin",
+    hardware_concurrency: Number(spec.overrides?.cores ?? 8), device_memory: 8, screen: null, gpu_vendor: "Apple", gpu_renderer: "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+    client_hints_platform: "macOS", chrome_version: "142.0.7444.60", client_hints: "\"Chromium\";v=\"142\", \"Google Chrome\";v=\"142\"", avail: null, device_pixel_ratio: null,
+    color_depth: 30, max_touch_points: 0, webgpu: "apple · metal-3", webgl_extensions: 37, audio_sample_rate: 48000, voices: 176, media_devices: "1 mic · 1 speaker · 1 camera",
+    ui_locale: "en-US", webrtc: "proxied, no local address", js_heap_gb: 4, persona_source: "measured", persona_weight: 0.034, fonts: 214,
+    noise: { canvas: true, audio: true, client_rects: true }, problems: [],
+    options: { ui_locales: ["en-US", "de-DE", "zh-CN"], screens: [[1512, 982], [1920, 1080]], device_pixel_ratios: [1, 2], cores: [8, 10], memory_gb: [8, 16], gpus: [] },
+    host_chip: null, base: { screen: [1512, 982], device_pixel_ratio: 2, cores: 8, memory_gb: 8, gpu: "Apple M2" },
+    geolocation: geo ?? null,
+  };
+}
+
+/** 本机 / 团队 R5 命令；返回 undefined 表示交给原有处理。 */
+async function handleR5(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (cmd) {
+    case "preview":
+      previews.push((args.spec as { timezone: string | null }).timezone);
+      return mockPreview(args.spec as never);
+    case "save_profile": {
+      await sleep(250);
+      const p = args.profile as Record<string, unknown>;
+      r5log.payloads.push(JSON.parse(JSON.stringify(p)));
+      const name = String(p.name);
+      const origin = String(args.origin ?? (local ? "local" : "team"));
+      if (saveFailLeft > 0 && !p.id) {
+        saveFailLeft -= 1;
+        r5log.saveProfile.push({ name, id: "", outcome: "failed" });
+        throw { status: 0, body: null, message: "模拟：环境保存失败（存储暂时拒绝写入）" };
+      }
+      if ((saveTimeoutLeft > 0 && !p.id) || csvTimeout.has(name)) {
+        saveTimeoutLeft = Math.max(0, saveTimeoutLeft - 1);
+        csvTimeout.delete(name);
+        const id = lands ? upsertRow(p, origin) : "";
+        r5log.saveProfile.push({ name, id, outcome: lands ? "timeout-landed" : "timeout" });
+        await sleep(600);
+        throw AGENT_SILENT();
+      }
+      if (csvFail.has(name)) {
+        // 只失败一次：「只重试失败项」时能成功。
+        csvFail.delete(name);
+        r5log.saveProfile.push({ name, id: "", outcome: "failed" });
+        throw { status: 0, body: null, message: `模拟：${name} 的代理不可用，已拒绝` };
+      }
+      const id = upsertRow(p, origin);
+      r5log.saveProfile.push({ name, id, outcome: "saved" });
+      return { id };
+    }
+    case "save_proxy": {
+      await sleep(120);
+      const saved = saveProxy(args.proxy as Partial<LocalProxy>);
+      r5log.saveProxy.push(saved.id);
+      return saved;
+    }
+    case "reseed_profile":
+      return { id: args.id, fp_seed: 777 };
+    case "credentials":
+      return creds.filter((c) => c.profile_id === args.profileId);
+    case "save_credential": {
+      const c = args.credential as (typeof creds)[number];
+      const id = c.id || `cred-${++r5seq}`;
+      const at = creds.findIndex((x) => x.id === id);
+      if (at >= 0) {
+        creds[at] = { ...c, id };
+      } else {
+        creds.push({ ...c, id });
+      }
+      r5log.credentials.push(c.label);
+      return { id };
+    }
+    case "delete_credential": {
+      const at = creds.findIndex((x) => x.id === args.id);
+      if (at >= 0) {
+        creds.splice(at, 1);
+      }
+      return null;
+    }
+    case "templates":
+      return [{ name: "店铺模板", pattern: "店铺 {n}", proxy_id: "x4", tags: ["批量"], status: "warming", start_urls: [], languages: [], timezone: "", notes: "", extensions: [] }];
+    case "import_proxies": {
+      const lines = String(args.text).split("\n");
+      const saved: { id: string; line: number; host: string; port: number; shape: string }[] = [];
+      const rejected: { line: number; error: string }[] = [];
+      lines.forEach((l, i) => {
+        const m = /^(?:[a-z0-9]+:\/\/)?(?:[^@\s]+@)?([\w.-]+):(\d+)/i.exec(l.trim());
+        if (!m) {
+          rejected.push({ line: i + 1, error: "not a proxy line" });
+          return;
+        }
+        const r = saveProxy({ id: "", name: `${args.namePrefix} ${m[1]}:${m[2]}`, kind: "http", host: m[1], port: Number(m[2]), username: null, password: null, last_country: null, last_ip: null, rotate_url: null, checker_url: null });
+        saved.push({ id: r.id, line: i + 1, host: m[1], port: Number(m[2]), shape: "HostPort" });
+      });
+      return { saved, rejected };
+    }
+    case "create_profiles": {
+      const count = Number(args.count);
+      const exact = !!args.nameExact && count === 1;
+      const pattern = String(args.namePattern ?? "").trim();
+      const full = exact ? pattern : pattern.includes("{n}") ? pattern : pattern ? `${pattern} {n}` : "Profile {n}";
+      r5log.bulk.push(`${count}:${full}`);
+      const tpl = args.template as Record<string, unknown>;
+      const origin = String(args.origin ?? (local ? "local" : "team"));
+      const created: string[] = [];
+      const failed: { n: number; error: string }[] = [];
+      for (let i = 1; i <= count; i++) {
+        await sleep(120);
+        const name = full.split("{n}").join(String(i));
+        // 重试（name_exact）时不再按序号失败。
+        if (!exact && bulkFail.has(i)) {
+          failed.push({ n: i, error: `模拟：第 ${i} 个写入失败（数据库忙）` });
+          continue;
+        }
+        created.push(upsertRow({ ...tpl, id: "", name, persona_id: "mac-chrome", proxy_id: (tpl.proxy as { id?: string } | null)?.id ?? null }, origin));
+      }
+      if (!exact && bulkTimeoutLeft > 0) {
+        bulkTimeoutLeft -= 1;
+        throw AGENT_SILENT();
+      }
+      return { created, failed };
+    }
+    case "clone_profile": {
+      const src = rows.find((r) => r.id === args.id)!;
+      const count = Number(args.count);
+      const created: string[] = [];
+      for (let i = 1; i <= count; i++) {
+        const nm = String(args.name ?? "");
+        const name = nm.includes("{n}") ? nm.split("{n}").join(String(i)) : count === 1 ? nm || `${src.name} copy` : `${nm || `${src.name} copy`} ${i}`;
+        created.push(upsertRow({ ...src, id: "", name, proxy_id: src.proxy?.id ?? null }, src.origin));
+      }
+      return { created, failed: [] };
+    }
+    // 其他反检测浏览器导入：三个来源环境，其中一个与本机已有环境同名；「来源-C」写入超时（saveLands 时已写入）。
+    case "vendor_list":
+      await sleep(200);
+      return [
+        { id: "v-a", name: "来源-A", notes: "", tags: ["导入"], os: "mac", proxy: "198.51.100.30:8000", extra: null },
+        { id: "v-b", name: "环境-6", notes: "", tags: [], os: "win", proxy: null, extra: null },
+        { id: "v-c", name: "来源-C", notes: "", tags: [], os: "mac", proxy: null, extra: null },
+      ];
+    case "vendor_profile": {
+      await sleep(150);
+      const vp = args.profile as { id: string; name: string };
+      if (vp.id === "v-c") {
+        csvTimeout.add(vp.name);
+      }
+      return { proxy_line: vp.id === "v-a" ? "198.51.100.30:8000" : null, proxy_note: null, start_url: null, cookies: [] };
+    }
+    default:
+      return undefined;
+  }
+}
+
 async function handle(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   calls[cmd] = (calls[cmd] ?? 0) + 1;
+  if (r5) {
+    const out = await handleR5(cmd, args);
+    if (out !== undefined) {
+      return out;
+    }
+  }
   switch (cmd) {
     case "shell_state": {
       const now = Date.now();

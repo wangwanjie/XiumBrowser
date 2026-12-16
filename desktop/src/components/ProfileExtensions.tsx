@@ -21,7 +21,8 @@ const ID_IN_TEXT = /[a-p]{32}/;
  *  extension WITHOUT its storage: a new persona signed into the source's wallet
  *  is two personas tied together. Copying with the login stays in the
  *  Extensions section, where it says so. */
-export function ProfileExtensions({ profile }: { profile: Profile }) {
+/** `onApplied`：扩展的安装、移除即时生效，编辑器据此列出已生效项（docs/27 A13）。 */
+export function ProfileExtensions({ profile, onApplied }: { profile: Profile; onApplied?: (kind: "extension" | "extensionRemoved", label: string) => void }) {
   const { t, say } = useI18n();
   const [list, setList] = useState<Extension[] | null>(null);
   const [catalogue, setCatalogue] = useState<CatalogueEntry[]>([]);
@@ -62,6 +63,7 @@ export function ProfileExtensions({ profile }: { profile: Profile }) {
       const r = await work();
       const name = r.extension?.name ?? fallback;
       if (r.installed.includes(profile.id)) {
+        onApplied?.("extension", name);
         setNote([t("pe.added", { name }), keyNote(t, r.key_source, name, r.extension?.id)].filter(Boolean).join(" "));
       } else {
         const why = r.skipped.find((s) => s.id === profile.id)?.reason ?? "";
@@ -128,6 +130,7 @@ export function ProfileExtensions({ profile }: { profile: Profile }) {
                           setNote(null);
                           try {
                             await api.removeExtension(profile.id, x.id);
+                            onApplied?.("extensionRemoved", x.name);
                             await reload();
                           } catch (e) {
                             setError(say(e));
