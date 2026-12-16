@@ -48,6 +48,17 @@ export function useProfileSelection(visibleKeys: readonly ProfileKey[], scope: s
     setSelected((prev) => toggleAllKeys(visibleKeys, prev));
   };
 
+  /** Shift 点击选中一段连续范围：只增不减（docs/27a §2.1）。 */
+  const selectMany = useCallback((keys: readonly ProfileKey[]) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) {
+        next.add(k);
+      }
+      return next;
+    });
+  }, []);
+
   const clear = useCallback(() => {
     setSelected(new Set());
   }, []);
@@ -57,6 +68,7 @@ export function useProfileSelection(visibleKeys: readonly ProfileKey[], scope: s
     summary: selectionSummary(visibleKeys, current),
     toggle,
     toggleAll,
+    selectMany,
     clear,
   };
 }

@@ -5,9 +5,9 @@
  * place where current fashion pushes the other way:
  *
  *  1. **One accent colour, and only for the primary action.** Colour is
- *     information here: orange means "this is the button", green means running,
- *     amber means someone else has it. A palette that decorates would drown the
- *     three colours that carry meaning.
+ *     information here: indigo (from the X icon) means "this is the button",
+ *     green means running, amber means someone else has it, red means danger.
+ *     A palette that decorates would drown the colours that carry meaning.
  *
  *  2. **Borders, not shadows.** Elevation on a dark surface reads as blur.
  *     Hairlines separate; there is exactly one shadow in the product, on the
@@ -17,103 +17,19 @@
  *     that will hold two hundred rows.
  */
 
-:root {
-  /* Surfaces, furthest back to nearest. The steps are deliberately small: large
-     jumps between panels make a window look assembled from parts. */
-  --bg: #0e1013;
-  --surface: #14171c;
-  --raised: #1a1e24;
-  --hover: #20242b;
-  --line: #262b33;
-  --line-strong: #333a45;
-
-  --text: #e8eaed;
-  --text-dim: #9aa3b0;
-  --text-faint: #6b7480;
-
-  --accent: #e0552f;
-  --accent-hover: #ef6640;
-  --accent-dim: #3a1d15;
-
-  --ok: #4caf7d;
-  --warn: #e0a030;
-
-  --r-sm: 6px;
-  --r: 9px;
-  --r-lg: 14px;
-
-  --s-1: 4px;
-  --s-2: 8px;
-  --s-3: 12px;
-  --s-4: 16px;
-  --s-5: 24px;
-  --s-6: 32px;
-
-  /* The flag font first: its unicode-range is the regional-indicator letters
-   * only, so it draws flags (Windows has none) and nothing else. */
-  --font: "Twemoji Country Flags", -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
-
-  color-scheme: dark;
-}
-
-/* Light theme.
- *
- * Not an inversion. On a light background the same hierarchy needs different
- * distances: hairlines have to darken rather than lighten, the accent has to
- * come down in luminance to stay readable as button text, and the "faint" tier
- * cannot simply be a paler grey or it drops below the contrast floor. Only the
- * three meaning-carrying colours keep their roles. */
-:root[data-theme="light"] {
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --raised: #f0f2f5;
-  --hover: #e9ecf1;
-  --line: #e2e5ea;
-  --line-strong: #cbd1d9;
-
-  --text: #14171c;
-  --text-dim: #545b66;
-  --text-faint: #767e8a;
-
-  --accent: #c9421c;
-  --accent-hover: #b03716;
-  --accent-dim: #fdeee9;
-
-  --ok: #197a4c;
-  --warn: #8a5a06;
-
-  color-scheme: light;
-}
+/* 颜色、间距、字体与动效令牌在 styles/tokens.css（docs/27a §5），先于本文件加载。
+ * 这里只保留浅色主题下少数需要单独调整的叠加。 */
 
 :root[data-theme="light"] .modal {
   box-shadow: 0 24px 64px rgba(20, 23, 28, 0.18);
 }
 
-:root[data-theme="light"] .scrim {
-  background: rgba(20, 23, 28, 0.28);
-}
-
 :root[data-theme="light"] .verdict.good {
-  background: rgba(25, 122, 76, 0.1);
+  background: rgba(9, 107, 89, 0.1);
 }
 
 :root[data-theme="light"] .verdict.bad {
-  background: rgba(138, 90, 6, 0.1);
-}
-
-:root[data-theme="light"] button.primary {
-  color: #fff;
-}
-
-:root[data-theme="light"] button.danger {
-  border-color: #e0b6ac;
-  background: var(--accent-dim);
-  color: #a8331a;
-}
-
-:root[data-theme="light"] .error {
-  color: #a8331a;
+  background: rgba(130, 82, 8, 0.1);
 }
 
 * {
@@ -124,7 +40,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.5 var(--font);
+  font: var(--fs-body) / var(--lh-body) var(--font);
   -webkit-font-smoothing: antialiased;
   /* The window is the app; nothing behind it scrolls. */
   overflow: hidden;
@@ -139,7 +55,7 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -517,8 +433,8 @@ button.icon:hover:not(:disabled) {
 /* Delete only turns red under the cursor. Red at rest on every row makes a list
    look like a list of problems. */
 button.icon.danger:hover:not(:disabled) {
-  /* The same warm red the danger buttons use, rather than a new one. */
-  color: #f0a08c;
+  /* The same red the danger buttons use, rather than a new one. */
+  color: var(--danger-text);
 }
 
 button.icon:disabled {
@@ -599,15 +515,15 @@ button:disabled {
 }
 
 button.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
   font-weight: 560;
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--action-hover);
+  border-color: var(--action-hover);
 }
 
 button.ghost {
@@ -623,9 +539,9 @@ button.ghost:hover:not(:disabled) {
 }
 
 button.danger {
-  border-color: #6b2a1c;
-  background: var(--accent-dim);
-  color: #f0a08c;
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .linky {
@@ -648,7 +564,8 @@ select,
 textarea {
   width: 100%;
   padding: 7px 10px;
-  border: 1px solid var(--line);
+  /* 可操作边界（≥3:1），与装饰分隔线 --line 分开设色（docs/27a §5）。 */
+  border: 1px solid var(--control-border);
   border-radius: var(--r-sm);
   background: var(--bg);
 }
@@ -666,7 +583,7 @@ input[type="radio"] {
 input:focus,
 select:focus,
 textarea:focus {
-  border-color: var(--line-strong);
+  border-color: var(--focus);
   outline: none;
 }
 
@@ -736,7 +653,7 @@ input::placeholder {
 
 .error {
   margin: 0;
-  color: #f0a08c;
+  color: var(--danger-text);
 }
 
 /* ---- login / first run -------------------------------------------------- */
@@ -745,7 +662,7 @@ input::placeholder {
   display: grid;
   place-items: center;
   height: 100vh;
-  color: var(--accent);
+  color: var(--text);
   font-size: 26px;
   font-weight: 650;
 }
@@ -782,7 +699,7 @@ input::placeholder {
 
 .login h1 {
   margin: 0 0 var(--s-1);
-  color: var(--accent);
+  color: var(--text);
   font-size: 28px;
   font-weight: 650;
   text-align: center;
@@ -804,9 +721,9 @@ input::placeholder {
 
 .login button {
   padding: 9px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
   font-weight: 560;
 }
 
@@ -894,7 +811,7 @@ input::placeholder {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(6, 8, 10, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(3px);
   z-index: 10;
 }
@@ -1249,8 +1166,8 @@ input::placeholder {
 }
 
 .personaCard[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-dim);
+  border-color: var(--action-bg);
+  background: var(--selected);
 }
 
 .personaCard + .personaCard {
@@ -1436,7 +1353,7 @@ input::placeholder {
 }
 
 .grid tbody tr.picked td {
-  background: var(--accent-dim);
+  background: var(--selected);
 }
 
 /* The bulk bar replaces the toolbar's right side rather than appearing above
@@ -1702,7 +1619,7 @@ ol.reportSteps { list-style: none; margin: 0; padding: 0; display: grid; gap: va
 ol.reportSteps li { display: grid; grid-template-columns: 18px 200px 1fr; gap: var(--s-2); align-items: baseline; }
 ol.reportSteps li .hint { grid-column: 3; margin-top: 0; }
 ol.reportSteps li.ok .stepMark { color: var(--ok); }
-ol.reportSteps li.bad .stepMark { color: var(--accent); }
+ol.reportSteps li.bad .stepMark { color: var(--danger-text); }
 ol.reportSteps .stepName { color: var(--text-dim); }
 
 /* The platform badge before a profile's name: two letters on the platform's
@@ -1724,7 +1641,7 @@ ol.reportSteps .stepName { color: var(--text-dim); }
 /* The row's consistency verdict (consistency.ts): amber is a heuristic, red
    disables Open. */
 .mark.verdict.warn { color: var(--warn); }
-.mark.verdict.block { color: var(--accent); }
+.mark.verdict.block { color: var(--danger-text); }
 
 /* The account's stage, under the lock state in the Status column. */
 /* Under the lock's state, not glued to its end: inline, "Free" and the badge
@@ -1801,8 +1718,8 @@ ol.reportSteps .stepName { color: var(--text-dim); }
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--action-bg);
+  color: var(--action-fg);
   font-size: 10.5px;
   line-height: 16px;
   text-align: center;
@@ -1913,7 +1830,7 @@ button.selectBtn {
   min-width: 0;
   min-height: 32px;
   padding: 7px 30px 7px 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: var(--r-sm);
   background-color: var(--bg);
   color: var(--text);
@@ -1958,8 +1875,9 @@ button.selectBtn:active {
 }
 
 button.selectBtn:focus-visible {
-  outline: none;
-  border-color: var(--accent);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-color: var(--focus);
 }
 
 button.selectBtn:disabled {
@@ -2130,9 +2048,9 @@ button.dateDay.today {
 
 button.dateDay.chosen,
 button.dateDay.chosen:hover {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--action-bg);
+  border-color: var(--action-bg);
+  color: var(--action-fg);
 }
 
 .dateFoot {

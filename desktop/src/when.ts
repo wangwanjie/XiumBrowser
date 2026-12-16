@@ -55,13 +55,36 @@ const DAY = 24 * HOUR;
 
 /** Whole units that have passed, the largest that fits. The words and their
  *  plural forms are the web view's own, in the interface's language. */
+// 格式化器按语言缓存：构造 Intl 对象比格式化本身贵一个数量级，
+// 列表每行都要用，原来每行每次渲染新建两个（R3 性能）。
+const relCache = new Map<string, Intl.RelativeTimeFormat>();
+function rel(language: Resolved, numeric: "always" | "auto"): Intl.RelativeTimeFormat {
+  const key = `${language}:${numeric}`;
+  let f = relCache.get(key);
+  if (!f) {
+    f = new Intl.RelativeTimeFormat(languageNames[language].tag, { numeric });
+    relCache.set(key, f);
+  }
+  return f;
+}
+const dateCache = new Map<string, Intl.DateTimeFormat>();
+function dateFormat(): Intl.DateTimeFormat {
+  // toLocaleString() 的默认格式：跟随系统区域，与原实现一致
+  let f = dateCache.get("");
+  if (!f) {
+    f = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+    dateCache.set("", f);
+  }
+  return f;
+}
+
 export function ago(iso: string, language: Resolved, now = Date.now()): string {
-  const rtf = new Intl.RelativeTimeFormat(languageNames[language].tag, { numeric: "always" });
+  const rtf = rel(language, "always");
   // A server whose clock is ahead of this machine's would otherwise say
   // "in 2 minutes" about something that has happened.
   const past = Math.max(0, now - Date.parse(iso));
   if (past < MINUTE) {
-    return new Intl.RelativeTimeFormat(languageNames[language].tag, { numeric: "auto" }).format(0, "second");
+    return rel(language, "auto").format(0, "second");
   }
   if (past < HOUR) return rtf.format(-Math.floor(past / MINUTE), "minute");
   if (past < DAY) return rtf.format(-Math.floor(past / HOUR), "hour");
@@ -72,7 +95,7 @@ export function ago(iso: string, language: Resolved, now = Date.now()): string {
 
 /** What to show, and what to put on hover. */
 export function when(iso: string, style: WhenStyle, language: Resolved): { text: string; title: string } {
-  const date = new Date(iso).toLocaleString();
+  const date = dateFormat().format(new Date(iso));
   const rel = ago(iso, language);
   return style === "ago" ? { text: rel, title: date } : { text: date, title: rel };
 }

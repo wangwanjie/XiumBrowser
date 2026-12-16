@@ -8,7 +8,11 @@ export type View = "profiles" | "sharedWithMe" | "proxies" | "extensions" | "boo
 /** 当前模式下侧栏显示的视图，按显示顺序。
  *  「与我共享」只在连着服务器时出现：只在本机工作时它永远是空的。 */
 export function sidebarViews(local: boolean): readonly View[] {
-  return local
-    ? ["profiles", "proxies", "extensions", "bookmarks", "automations", "assistants", "users", "trash"]
-    : ["profiles", "sharedWithMe", "proxies", "extensions", "bookmarks", "automations", "assistants", "users", "trash"];
+  return [...WORK_VIEWS.filter((v) => v !== "sharedWithMe" || !local), ...TOOL_VIEWS];
 }
+
+/** 侧栏「工作」分组：环境、共享给我的、代理。 */
+export const WORK_VIEWS: readonly View[] = ["profiles", "sharedWithMe", "proxies"];
+
+/** 侧栏「工具与管理」分组。 */
+export const TOOL_VIEWS: readonly View[] = ["extensions", "bookmarks", "automations", "assistants", "users", "trash"];

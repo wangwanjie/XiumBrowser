@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ar } from "./locales/ar";
 import { de } from "./locales/de";
 import { es } from "./locales/es";
@@ -1726,6 +1726,37 @@ const en = {
   "nm.coreMissing": "Browser core: not installed",
   "nm.coreDownloading": "Browser core: downloading {pct}%",
   "nm.signedOut": "Not signed in",
+  // docs/27 R3 工作台骨架
+  "nav.groupWork": "Work",
+  "nav.groupTools": "Tools & admin",
+  "nav.collapse": "Collapse sidebar",
+  "nav.expand": "Expand sidebar",
+  "nav.projectMenu": "Actions for {name}",
+  "ws.allProfiles": "All profiles",
+  "ws.command": "Commands",
+  "ws.newMenu": "More ways to add profiles",
+  "ws.more": "More actions",
+  "ws.actOn": "Act on {n}",
+  "ws.updatedAt": "Updated {time}",
+  "ws.agentOk": "Agent running",
+  "ws.agentDown": "Agent not running",
+  "ws.coreReady": "Browser core ready",
+  "ws.coreMissing": "Browser core missing",
+  "ws.view": "View",
+  "ws.densityCompact": "Compact",
+  "ws.densityDefault": "Default",
+  "ws.densitySpacious": "Spacious",
+  "ws.matches": "{shown} of {total}",
+  "ws.rowMenu": "More for {name}",
+  "ws.details": "Details",
+  "ws.closePanel": "Close",
+  "ws.sourceLocal": "This machine",
+  "ws.sourceTeam": "Team",
+  "ws.network": "Network",
+  "ws.device": "Device",
+  "ws.runAutomation": "Run an automation on the selected profiles",
+  "ws.scope": "Scope",
+  "ws.loading": "Loading…",
 } as const;
 
 export type Key = keyof typeof en;
@@ -3367,6 +3398,37 @@ const ru: Record<Key, string> = {
   "nm.coreMissing": "Ядро браузера: не установлено",
   "nm.coreDownloading": "Ядро браузера: загрузка {pct}%",
   "nm.signedOut": "Вход не выполнен",
+  // docs/27 R3 工作台骨架
+  "nav.groupWork": "Работа",
+  "nav.groupTools": "Инструменты и управление",
+  "nav.collapse": "Свернуть панель",
+  "nav.expand": "Развернуть панель",
+  "nav.projectMenu": "Действия для «{name}»",
+  "ws.allProfiles": "Все профили",
+  "ws.command": "Команды",
+  "ws.newMenu": "Другие способы добавить профили",
+  "ws.more": "Другие действия",
+  "ws.actOn": "Действия с {n}",
+  "ws.updatedAt": "Обновлено в {time}",
+  "ws.agentOk": "Агент работает",
+  "ws.agentDown": "Агент не запущен",
+  "ws.coreReady": "Ядро браузера готово",
+  "ws.coreMissing": "Ядро браузера не установлено",
+  "ws.view": "Вид",
+  "ws.densityCompact": "Компактный",
+  "ws.densityDefault": "Обычный",
+  "ws.densitySpacious": "Просторный",
+  "ws.matches": "{shown} из {total}",
+  "ws.rowMenu": "Ещё для «{name}»",
+  "ws.details": "Подробности",
+  "ws.closePanel": "Закрыть",
+  "ws.sourceLocal": "Этот компьютер",
+  "ws.sourceTeam": "Команда",
+  "ws.network": "Сеть",
+  "ws.device": "Устройство",
+  "ws.runAutomation": "Запустить автоматизацию для выбранных профилей",
+  "ws.scope": "Область",
+  "ws.loading": "Загрузка…",
 };
 
 /** Simplified Chinese. A full record for the same reason as `ru`. */
@@ -4940,6 +5002,37 @@ const zh: Record<Key, string> = {
   "nm.coreMissing": "浏览器内核：未安装",
   "nm.coreDownloading": "浏览器内核：下载中 {pct}%",
   "nm.signedOut": "未登录",
+  // docs/27 R3 工作台骨架
+  "nav.groupWork": "工作",
+  "nav.groupTools": "工具与管理",
+  "nav.collapse": "收起侧栏",
+  "nav.expand": "展开侧栏",
+  "nav.projectMenu": "“{name}”的操作",
+  "ws.allProfiles": "全部环境",
+  "ws.command": "命令",
+  "ws.newMenu": "更多新建方式",
+  "ws.more": "更多操作",
+  "ws.actOn": "处理 {n} 个",
+  "ws.updatedAt": "数据更新于 {time}",
+  "ws.agentOk": "Agent 正常",
+  "ws.agentDown": "Agent 未运行",
+  "ws.coreReady": "内核就绪",
+  "ws.coreMissing": "内核缺失",
+  "ws.view": "视图",
+  "ws.densityCompact": "紧凑",
+  "ws.densityDefault": "默认",
+  "ws.densitySpacious": "舒展",
+  "ws.matches": "匹配 {shown} / {total}",
+  "ws.rowMenu": "“{name}”的更多操作",
+  "ws.details": "详情",
+  "ws.closePanel": "关闭",
+  "ws.sourceLocal": "本机",
+  "ws.sourceTeam": "团队",
+  "ws.network": "网络",
+  "ws.device": "设备",
+  "ws.runAutomation": "对选中的环境运行自动化",
+  "ws.scope": "范围",
+  "ws.loading": "正在加载…",
 };
 
 const KEY = "xiumbrowser.language";
@@ -5017,12 +5110,15 @@ export function useI18n(): {
   const resolved = resolve(language);
   const dict = dictionaries[resolved];
 
-  const t = (key: Key, vars?: Record<string, string | number>) =>
-    format(dict[key] ?? en[key], vars);
+  // 按语言记忆：t 与 say 的引用只在切换语言时变化，记忆化的列表行（R3）
+  // 才能用它们作为稳定依赖，而不是每次父组件渲染都被迫重画。
+  const t = useCallback(
+    (key: Key, vars?: Record<string, string | number>) => format(dict[key] ?? en[key], vars),
+    [dict],
+  );
 
-  return {
-    t,
-    say: (e) => {
+  const say = useCallback(
+    (e: unknown) => {
       const code = (e as { code?: unknown } | null)?.code;
       // `vars` fills a code's sentence with what only the agent knows, such
       // as the checker's own words for pxc.noIp (issue 39).
@@ -5036,6 +5132,12 @@ export function useI18n(): {
       }
       return (e as Error)?.message ?? String(e);
     },
+    [dict, t],
+  );
+
+  return {
+    t,
+    say,
     language,
     resolved: resolve(language),
     setLanguage: (l) => {

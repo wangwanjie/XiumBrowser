@@ -7,7 +7,7 @@
  *  生产构建会把这段代码整体裁掉。数据全部虚构，不连接任何服务。
  *
  *  场景参数：`?mock`（默认混合样本）、`?mock=151`（151 行）、`?mock=shared-fail`、
- *  `?mock=shared-empty`、`?mock=empty`、`?mock=local`（本机模式）。
+ *  `?mock=shared-empty`、`?mock=empty`、`?mock=local`（本机模式）；任意纯数字（如 `?mock=2000`）生成该行数。
  *
  *  代理（docs/27b R2）：本机与团队各有一个同 ID、同名的「同名节点」（px-same），本机节点口令为
  *  虚构标记串。检测按主机给出虚构出口：exit-a → DE，exit-b → FR。`&slow=exit-a&slowMs=4000`
@@ -45,7 +45,8 @@ function makeRows(n: number): Profile[] {
       // 前两行（团队、本机各一）用同 ID 的「同名节点」，验证诊断按来源取值（docs/27b N02）。
       proxy: i <= 2
         ? { id: "px-same", name: "同名节点", kind: "socks5", display: "exit-a.example.test:1080", has_rotation: !team, country: null, last_ip: null, last_timezone: null }
-        : { id: `x${i}`, name: `测试网络 ${i}`, kind: "http", display: `192.0.2.${i}:8080`, has_rotation: false, country: null, last_ip: null, last_timezone: null },
+        // 每 5 行有一行带已检测的出口（国家与文档用 IP），用于检查 RTL 下地址保持从左到右。
+        : { id: `x${i}`, name: `测试网络 ${i}`, kind: "http", display: `192.0.2.${i}:8080`, has_rotation: false, country: i % 5 === 2 ? "DE" : null, last_ip: i % 5 === 2 ? `198.51.100.${i % 250}` : null, last_timezone: null },
       timezone: null,
       languages: null,
       lock: i === 1 && team
@@ -61,7 +62,9 @@ function makeRows(n: number): Profile[] {
   return rows;
 }
 
-const rows: Profile[] = scenario === "empty" ? [] : makeRows(scenario === "151" ? 151 : 12);
+// 纯数字场景（149、150、151、2000……）生成对应行数，供虚拟列表阈值与性能验收使用（docs/27 A06）。
+const rowCount = /^\d+$/.test(scenario) ? Math.min(Number(scenario), 20000) : 12;
+const rows: Profile[] = scenario === "empty" ? [] : makeRows(rowCount);
 const shared: Profile[] = scenario === "shared-empty" || scenario === "shared-fail" ? [] : [
   { ...makeRows(2)[1], id: "s-1", origin: "shared", name: "借用店铺-A", project_name: "lender@example.test", permissions: ["view", "launch"] as Profile["permissions"], lock: null, running: false },
 ];
@@ -359,6 +362,20 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     }
     case "check_update":
       return null;
+    // 其他页面的列表命令：名字不以 s / _list 结尾，单独给空数组，避免切页时页面因 null 崩溃。
+    case "all_extensions_with":
+    case "extension_catalogue":
+    case "trash":
+      return [];
+    case "bookmarks_list":
+      return { sets: [] };
+    case "org_members":
+      return {
+        members: [{ user_id: ME.user_id, email: ME.email, role: "owner", public_key: "", has_key: true, joined_at: "2026-12-01T00:00:00Z", is_you: true }],
+        invited: [],
+      };
+    case "grants":
+      return { granted: [], implicit: [] };
     default:
       if (cmd.startsWith("plugin:")) {
         return null;
