@@ -22,7 +22,16 @@
  *  - `recovery=1`：团队里有一个账号恢复尝试（安全提醒，可取消）；
  *  - `agentDownAt=2000&agentDownMs=8000`：载入后第 2 秒起 Agent 断连 8 秒（模拟重启）。
  *  运行时控制：`window.__mockCtl`（profilesDelay、sharedFail、agentDownUntil），
- *  `login` / `logout` 可切换账号：邮箱以 other 开头的登录为另一个组织的另一个用户。 */
+ *  `login` / `logout` 可切换账号：邮箱以 other 开头的登录为另一个组织的另一个用户。
+ *
+ *  R6（docs/27b §2、N05–N07）样本开关 `&r6`，可组合：
+ *  - 本机多一个项目「本地回归」（回归-B1、回归-B2 用 HK-01），回收站里有引用 HK-01 的环境与引用已删节点的「缺节点-T2」；
+ *    HK-01 上次检测已过期、办公室出口刚测过、住宅 IP 德国有国家但没有时间；US-01 已停用；
+ *  - 团队来源有自己的节点：引用数按服务端全组织口径（含无权查看项目里的 2 个），t-old 来自旧服务端（无引用字段）；
+ *  - `&member`：以受限成员登录（只能改自己添加的团队节点）；`&unreadable=x4`：该本机节点凭据不可读；
+ *  - `&px20`：本机多 20 个「批测」节点，主机名带 timeout / noip 的检测失败，检测耗时 `checkMs`（默认 600）；
+ *  运行时：`__mockCtl.bind(profileId, proxyId)` 模拟期间有人改绑（删除复核 / 分配复核冲突），
+ *  `__mockCtl.checkPeak` 为检测并发峰值。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
 
@@ -84,14 +93,16 @@ const MARKER = "XB-SECRET-MARKER-7f3a";
 const query = new URLSearchParams(location.search);
 /** R2 验收样本开关：`?mock&r2`。 */
 const r2 = query.has("r2");
-const localProxies: LocalProxy[] = [
+const r6 = query.has("r6");
+const r2Local: LocalProxy[] = [
   { id: "px-same", name: "同名节点", kind: "socks5", host: "exit-a.example.test", port: 1080, username: "bob", password: MARKER, last_country: null, last_ip: null, rotate_url: `https://rotate.example.test/r?key=${MARKER}`, checker_url: null },
 ];
-const teamProxies: LocalProxy[] = [
+const r2Team: LocalProxy[] = [
   { id: "px-same", name: "同名节点", kind: "socks5", host: "exit-a.example.test", port: 1080, username: null, password: null, sealed: true, may_change: true, added_by: ME.email, last_country: null, last_ip: null, rotate_url: null, checker_url: null },
 ];
-// 团队节点的凭据只在「后端」里，表单拿不到。
+// 团队节点的凭据只在「后端」里，表单拿不到。R6 团队样本统一用一组虚构凭据。
 const teamSecrets: Record<string, { user: string; pass: string }> = { "px-same": { user: "team-user", pass: MARKER } };
+const TEAM_FAKE = { user: "team-user", pass: "XB-FAKE-TEAM" };
 const records: { id: string; ip: string | null }[] = [];
 const previews: (string | null)[] = [];
 const checks: unknown[] = [];
@@ -117,10 +128,10 @@ function resolveTarget(t: Target): { url: string; record: string | null } {
       if (!p) {
         throw bad("err.proxyTargetInvalid");
       }
-      return { url: `${p.kind}://${p.username}:${p.password}@${p.host}:${p.port}`, record: p.id };
+      return { url: `${p.kind}://${p.username ?? "u"}:${p.password ?? "p"}@${p.host}:${p.port}`, record: p.id };
     }
     const p = teamProxies.find((x) => x.id === t.id);
-    const c = teamSecrets[t.id];
+    const c = teamSecrets[t.id] ?? (p && !r2 ? TEAM_FAKE : undefined);
     if (!p || !c) {
       throw bad("err.proxyTargetInvalid");
     }
@@ -189,12 +200,106 @@ const proxies: LocalProxy[] = scenario === "empty" ? [] : [
   { id: "x4", name: "办公室出口", kind: "socks5", host: "192.0.2.10", port: 1080, username: "office", password: "demo",
     last_country: "DE", last_ip: "192.0.2.10", rotate_url: null, checker_url: null },
   { id: "m-res", name: "住宅 IP 德国", kind: "http", host: "192.0.2.11", port: 8080, username: null, password: null,
+    last_country: r6 ? "DE" : null, last_ip: null, rotate_url: null, checker_url: null },
+  // 20 个批测节点：主机名带 timeout / noip 的检测失败（N06）。
+  ...(query.has("px20") ? Array.from({ length: 20 }, (_, i): LocalProxy => {
+    const n = String(i + 1).padStart(2, "0");
+    const host = i === 2 || i === 9 || i === 15 ? `timeout-${n}.example.test` : i === 6 ? `noip-${n}.example.test` : `batch-${n}.example.test`;
+    return { id: `b${n}`, name: `批测-${n}`, kind: "socks5", host, port: 1080, username: "u", password: "XB-FAKE-BATCH",
+      last_country: null, last_ip: null, rotate_url: null, checker_url: null, group_id: "g-batch", group_name: "批测分组" };
+  }) : []),
+];
+if (r6) {
+  const hour = 3600_000;
+  const at = (id: string, patch: Partial<LocalProxy>) => Object.assign(proxies.find((p) => p.id === id) ?? {}, patch);
+  at("x1", { last_ip: "203.0.113.31", last_country: "HK", last_checked_at: new Date(Date.now() - 72 * hour).toISOString() });
+  at("x4", { last_checked_at: new Date(Date.now() - hour).toISOString() });
+  at("a-us1", { disabled: true });
+}
+// R6 团队样本：引用数按服务端全组织口径（hiddenRefs 是无权查看项目里的引用）。
+const teamSample: LocalProxy[] = [
+  { id: "x3", name: "团队 HK 出口", kind: "socks5", host: "hk.team.example.test", port: 1080, username: null, password: null, sealed: true, may_change: true, added_by: ME.email,
+    last_country: "HK", last_ip: "198.51.100.33", rotate_url: null, checker_url: null, group_id: "g-team", group_name: "团队订阅", last_checked_at: new Date(Date.now() - 600_000).toISOString() },
+  { id: "x5", name: "团队 JP 出口", kind: "socks5", host: "jp.team.example.test", port: 1080, username: null, password: null, sealed: true, may_change: false, added_by: "qa@example.test",
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null, group_id: "g-team", group_name: "团队订阅" },
+  { id: "x7", name: "团队 US 出口", kind: "http", host: "us.team.example.test", port: 8080, username: null, password: null, sealed: true, may_change: true, added_by: ME.email,
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null },
+  { id: "t-idle", name: "团队空闲节点", kind: "http", host: "idle.team.example.test", port: 8080, username: null, password: null, sealed: true, may_change: true, added_by: ME.email,
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null },
+  { id: "t-hidden", name: "其他项目在用", kind: "http", host: "hidden.team.example.test", port: 8080, username: null, password: null, sealed: true, may_change: false, added_by: "qa@example.test",
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null },
+  { id: "t-old", name: "旧服务端节点", kind: "socks5", host: "old.team.example.test", port: 1080, username: null, password: null, sealed: true, may_change: true, added_by: null,
     last_country: null, last_ip: null, rotate_url: null, checker_url: null },
 ];
+const hiddenRefs: Record<string, number> = { x3: 2, "t-hidden": 2 };
+const localProxies: LocalProxy[] = r2 ? r2Local : proxies;
+const teamProxies: LocalProxy[] = r2 ? r2Team : teamSample;
+/** 回收站（R6）：引用 HK-01 的环境，和引用已删节点 x-gone 的「缺节点-T2」。 */
+const trashRows: Profile[] = [];
+/** 已删除的本机节点（删除后引用它的环境显示「网络待修复」）。 */
+const goneLocal = new Set<string>(["x-gone"]);
+const unreadableIds = new Set((query.get("unreadable") ?? "").split(",").filter(Boolean));
+function r6Row(id: string, name: string, project: [string, string], proxyId: string): Profile {
+  return { ...makeRows(2)[1], id, name, project_id: project[0], project_name: project[1], running: false, lock: null,
+    proxy: { id: proxyId, name: proxyId, kind: "mihomo", display: `${proxyId}.example.test:443`, has_rotation: false, country: null, last_ip: null, last_timezone: null } } as Profile;
+}
+if (r6) {
+  // 同一节点 HK-01（x1）被两个本机项目引用：在「本地调试」里打开代理页，也要算上「本地回归」的 2 个（N05）。
+  projects.push({ origin: "local", id: "p-local-b", name: "本地回归", profile_count: 2 });
+  rows.push(r6Row("b-1", "回归-B1", ["p-local-b", "本地回归"], "x1"), r6Row("b-2", "回归-B2", ["p-local-b", "本地回归"], "x1"));
+  const r0 = rows.find((r) => r.id === "id-6");
+  if (r0) {
+    r0.proxy = { id: "x1", name: "HK-01", kind: "mihomo", display: "hk1.sub-a.example.test:443", has_rotation: false, country: null, last_ip: null, last_timezone: null };
+  }
+  trashRows.push(r6Row("t-1", "已删除-T1", ["p-local", "本地调试"], "x1"), r6Row("t-2", "缺节点-T2", ["p-local", "本地调试"], "x-gone"));
+}
+/** 本机引用聚合：与 agent `proxies.references` 同一形状（覆盖全部本机环境，回收站与运行中单独计数）。 */
+function localReferences() {
+  const by: Record<string, { profiles: number; trashed: number; running: number; profile_ids: string[] }> = {};
+  const alive = new Set(localProxies.map((p) => p.id));
+  const slot = (id: string) => (by[id] ??= { profiles: 0, trashed: 0, running: 0, profile_ids: [] });
+  for (const r of rows) {
+    const id = r.proxy?.id;
+    if (r.origin === "local" && id && alive.has(id)) {
+      const e = slot(id);
+      e.profiles++;
+      e.profile_ids.push(r.id);
+      if (r.running) {
+        e.running++;
+      }
+    }
+  }
+  for (const r of trashRows) {
+    const id = r.proxy?.id;
+    if (id && alive.has(id)) {
+      slot(id).trashed++;
+    }
+  }
+  return { scope: "machine", by_proxy: by, unreadable: localProxies.filter((p) => unreadableIds.has(p.id)).map((p) => p.id) };
+}
+/** 团队引用：服务端按整个组织统计（含无权查看项目里的引用）。旧服务端节点不带这个字段。 */
+function teamShared(p: LocalProxy): number | undefined {
+  if (p.id === "t-old") {
+    return undefined;
+  }
+  return rows.filter((r) => r.origin === "team" && r.proxy?.id === p.id).length + (hiddenRefs[p.id] ?? 0);
+}
+/** 本机环境的代理问题：绑定的节点已删除或已停用。 */
+function proxyProblem(r: Profile): "missing" | "disabled" | null {
+  if (r.origin !== "local" || !r.proxy) {
+    return (r as Profile & { proxy_problem?: "missing" | "disabled" | null }).proxy_problem ?? null;
+  }
+  const p = localProxies.find((x) => x.id === r.proxy!.id);
+  if (!p) {
+    // 只有确实删掉的节点才算缺失；其他样本行引用的是样本外的节点，照旧显示。
+    return goneLocal.has(r.proxy.id) ? "missing" : null;
+  }
+  return p.disabled ? "disabled" : null;
+}
 
 /** 写入约定与 agent 相同：缺省 / null 保持原值，空串清除；订阅地址只记主机名。 */
-function saveProxy(input: Partial<LocalProxy>): { id: string } {
-  const old = proxies.find((p) => p.id === input.id);
+function saveProxy(input: Partial<LocalProxy>, list: LocalProxy[] = proxies): { id: string } {
+  const old = list.find((p) => p.id === input.id);
   const pick = (v: string | null | undefined, prev: string | null | undefined) =>
     v === undefined || v === null ? (prev ?? null) : v === "" ? null : v;
   const host = input.source_url ? new URL(input.source_url).hostname : input.source_url === "" ? null : old?.source_host ?? null;
@@ -208,9 +313,9 @@ function saveProxy(input: Partial<LocalProxy>): { id: string } {
   };
   delete next.source_url;
   if (old) {
-    proxies[proxies.indexOf(old)] = next;
+    list[list.indexOf(old)] = next;
   } else {
-    proxies.push(next);
+    list.push(next);
   }
   return { id: next.id };
 }
@@ -236,7 +341,7 @@ function mihomoRead(args: Record<string, unknown>): unknown {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const calls: Record<string, number> = {};
 // ── R4 场景状态 ──
-let me: typeof ME | typeof OTHER = ME;
+let me: typeof ME | typeof OTHER = query.has("member") ? { ...ME, role: "member" as const } as unknown as typeof ME : ME;
 /** 每次启动请求的环境 id，按发出顺序（A10「前两项只打开一次」）。 */
 const launches: string[] = [];
 let signedIn = !local;
@@ -248,6 +353,16 @@ const ctl = {
   agentDownFrom: query.has("agentDownAt") ? t0 + Number(query.get("agentDownAt")) : 0,
   /** 过期响应：请求发出时的用户与返回时不同的次数（只统计，界面应全部丢弃）。 */
   crossUser: 0,
+  /** R6：检测并发（当前、峰值）。 */
+  checkActive: 0,
+  checkPeak: 0,
+  /** R6：模拟期间有人把某个环境改绑到另一个代理。 */
+  bind: (profileId: string, proxyId: string | null) => {
+    const row = rows.find((r) => r.id === profileId);
+    if (row) {
+      row.proxy = proxyId ? { id: proxyId, name: proxyId, kind: "socks5", display: "h:1", has_rotation: false, country: null, last_ip: null, last_timezone: null } : null;
+    }
+  },
 };
 const failing = new Map((query.get("fail") ?? "").split(",").filter(Boolean).map((id) => [id, Number(query.get("failTimes") ?? 1)]));
 const core = {
@@ -276,7 +391,7 @@ function coreDownload() {
   return d ? { running: d.running, downloaded: d.downloaded, total: d.total, installed: d.installed, error: d.error } : null;
 }
 // 暴露给验收脚本：统计调用次数、在确认期间改动锁。
-Object.assign(window, { __mockLaunches: launches, __mockCtl: ctl, __mockCalls: calls, __mockRows: rows, __mockRecords: records, __mockChecks: checks, __mockPreviews: previews, __mockProxies: r2 ? { localProxies, teamProxies } : proxies });
+Object.assign(window, { __mockLaunches: launches, __mockCtl: ctl, __mockCalls: calls, __mockRows: rows, __mockRecords: records, __mockChecks: checks, __mockPreviews: previews, __mockProxies: r2 ? { localProxies, teamProxies } : proxies, __mockTeamProxies: teamProxies, __mockTrash: trashRows });
 
 async function handle(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   calls[cmd] = (calls[cmd] ?? 0) + 1;
@@ -352,7 +467,11 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
           throw { status: 504, message: "项目 A 超时（模拟）", body: null };
         }
       }
-      return out.map((r) => ({ ...r }));
+      return out.map((r) => {
+        const problem = proxyProblem(r);
+        // 绑定的节点已删除：agent 的列表里没有代理对象，只有原因。
+        return problem === "missing" ? { ...r, proxy: null, proxy_problem: problem } : { ...r, proxy_problem: problem };
+      });
     }
     case "shared_with_me":
       if (ctl.sharedFail) {
@@ -367,18 +486,81 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       previews.push((args.spec as { timezone: string | null }).timezone);
       throw { status: 0, body: null, message: "preview not mocked" };
     case "proxies": {
-      // ?r2：R2 验收用的本机/团队同 ID 节点；默认：订阅分组样本。
-      if (!r2) {
-        return proxies.map((p) => ({ ...p }));
-      }
+      // ?r2：R2 验收用的本机/团队同 ID 节点；默认：本机为订阅分组样本，团队为 R6 团队样本。
       const origin = (args.origin as string | null) ?? (local ? "local" : "team");
-      return origin === "local" ? localProxies : teamProxies;
+      if (origin === "local") {
+        return localProxies.map((p) => ({ ...p }));
+      }
+      return teamProxies.map((p) => (r2 ? { ...p } : { ...p, shared_with_profiles: teamShared(p) }));
     }
     case "vault_status":
-      return { available: true, unreadable: [] };
+      return { available: true, unreadable: localProxies.filter((p) => unreadableIds.has(p.id)).map((p) => p.name) };
+    case "proxy_references":
+      return localReferences();
+    case "set_proxy_disabled": {
+      const p = localProxies.find((x) => x.id === args.id);
+      if (!p) {
+        throw { status: 0, body: null, message: "no such proxy" };
+      }
+      p.disabled = !!args.disabled;
+      return { id: p.id, disabled: p.disabled };
+    }
+    case "save_profile": {
+      // 批量分配代理（BulkBar）：新绑定到已停用的节点由「后端」拒绝。
+      const input = args.profile as Profile & { proxy_id?: string };
+      const row = rows.find((r) => r.id === input.id);
+      if (!row) {
+        throw { status: 404, body: null, message: "not found" };
+      }
+      const want = input.proxy_id ?? input.proxy?.id ?? "";
+      const list = row.origin === "local" ? localProxies : teamProxies;
+      const target = list.find((x) => x.id === want);
+      if (want && target?.disabled && row.proxy?.id !== want) {
+        throw { status: 0, body: null, message: "disabled", code: "err.proxyDisabled" };
+      }
+      await sleep(40);
+      row.proxy = target ? { id: target.id, name: target.name, kind: target.kind, display: `${target.host}:${target.port}`, has_rotation: false, country: target.last_country, last_ip: target.last_ip, last_timezone: null } : null;
+      return { id: row.id };
+    }
+    case "trash":
+      return trashRows.map((r) => ({ ...r }));
+    case "restore_profile": {
+      const i = trashRows.findIndex((r) => r.id === args.id);
+      if (i < 0) {
+        throw { status: 404, body: null, message: "not found" };
+      }
+      const [row] = trashRows.splice(i, 1);
+      rows.push(row);
+      return { proxy_problem: proxyProblem(row) };
+    }
     case "check_proxy": {
       checks.push(args.target);
       const { url, record } = resolveTarget(args.target as Target);
+      if (!r2 && (url.includes("timeout-") || url.includes("noip-") || url.includes("batch-") || query.has("px20"))) {
+        // R6 批测：统计并发峰值，按主机名给出超时 / 检测服务无 IP / 成功。
+        ctl.checkActive++;
+        ctl.checkPeak = Math.max(ctl.checkPeak, ctl.checkActive);
+        try {
+          await sleep(Number(query.get("checkMs") ?? 600));
+        } finally {
+          ctl.checkActive--;
+        }
+        if (url.includes("timeout-")) {
+          return { ok: false, error: "timed out", error_code: "timeout" };
+        }
+        if (url.includes("noip-")) {
+          return { ok: false, error: "no ip", error_code: "noIp", error_detail: "rate limited" };
+        }
+        if (record) {
+          const p = localProxies.find((x) => x.id === record);
+          if (p) {
+            p.last_ip = "198.51.100.77";
+            p.last_country = "SG";
+            p.last_checked_at = new Date().toISOString();
+          }
+        }
+        return { ok: true, ip: "198.51.100.77", country: "SG", city: "Singapore", timezone: "Asia/Singapore", ms: 180 };
+      }
       const recheckFails = rotated && query.get("rotate") === "fail";
       const exit = await exitFor(url, recheckFails);
       if (!exit) {
@@ -389,6 +571,7 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
         const p = localProxies.find((x) => x.id === record)!;
         p.last_ip = exit.ip;
         p.last_country = exit.country;
+        p.last_checked_at = new Date().toISOString();
       }
       return { ok: true, ...exit, ms: 120 };
     }
@@ -421,7 +604,14 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     case "save_proxy": {
       if (!r2) {
         await sleep(60);
-        return saveProxy(args.proxy as Partial<LocalProxy>);
+        const origin = (args.origin as string | null) ?? (local ? "local" : "team");
+        const input = args.proxy as Partial<LocalProxy>;
+        // 团队节点：无变更权的由「服务端」拒绝（受限成员改别人添加的节点）。
+        const old = teamProxies.find((x) => x.id === input.id);
+        if (origin === "team" && old && old.may_change === false && query.has("member")) {
+          throw { status: 403, body: { error: "refused", reason: "proxy_not_yours" }, message: "refused", code: "err.proxyNotYours" };
+        }
+        return saveProxy(input, origin === "local" ? localProxies : teamProxies);
       }
       const proxy = args.proxy as LocalProxy;
       const list = (args.origin ?? (local ? "local" : "team")) === "local" ? localProxies : teamProxies;
@@ -437,10 +627,21 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     }
     case "delete_proxy": {
       await sleep(60);
-      const i = proxies.findIndex((p) => p.id === args.id);
-      if (i >= 0) {
-        proxies.splice(i, 1);
+      const origin = (args.origin as string | null) ?? (local ? "local" : "team");
+      const list = origin === "local" ? localProxies : teamProxies;
+      const i = list.findIndex((p) => p.id === args.id);
+      if (i < 0) {
+        return null;
       }
+      // 删除复核（N07）：确认框预览时的引用数与此刻不同就拒绝，什么都不删。
+      const used = origin === "local" ? (localReferences().by_proxy[String(args.id)]?.profiles ?? 0) : teamShared(list[i]) ?? 0;
+      if (typeof args.expectRefs === "number" && args.expectRefs !== used) {
+        throw { status: 409, body: { error: "conflict", message: "proxy_refs_changed" }, message: "conflict", code: "err.proxyRefsChanged" };
+      }
+      if (origin === "local") {
+        goneLocal.add(list[i].id);
+      }
+      list.splice(i, 1);
       return null;
     }
     case "mihomo_read":
@@ -480,7 +681,6 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     // 其他页面的列表命令：名字不以 s / _list 结尾，单独给空数组，避免切页时页面因 null 崩溃。
     case "all_extensions_with":
     case "extension_catalogue":
-    case "trash":
       return [];
     case "bookmarks_list":
       return { sets: [] };
