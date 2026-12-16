@@ -129,6 +129,11 @@ fn is_label_separator(c: char) -> bool {
 /// Dock 名称不经过这里：Dock 显示的是副本目录名（`display_name`），悬停时完整可见。
 pub fn window_label(name: &str) -> Option<String> {
     let name = display_name(name)?;
+    // 只有 macOS 的标签页条徽标有宽度上限；Windows 上同一个值还用作窗口标题和
+    // 任务栏分组名，那里放得下全名，省略反而丢信息，所以原样交给内核。
+    if !cfg!(target_os = "macos") {
+        return Some(name);
+    }
     let total: usize = name.chars().map(label_width).sum();
     if total <= WINDOW_LABEL_BUDGET {
         return Some(name);
@@ -378,6 +383,8 @@ mod tests {
         assert_eq!(display_name("Профиль 1").as_deref(), Some("Профиль 1"));
     }
 
+    // 省略只在 macOS 上发生（见 window_label），其他平台原样返回全名。
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_long_name_keeps_its_end_in_the_window_label() {
         // 放得下的名称原样交给内核。
