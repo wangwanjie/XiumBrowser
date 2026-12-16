@@ -178,10 +178,10 @@ pub async fn https_proxy(
 }
 
 /// 一个纯 HTTP 的检测服务：任何 GET 都回答一段 ipinfo 形状的 JSON（地址取自
-/// TEST-NET-3，虚构），并把请求行写进日志。Drop 时停止。
+/// TEST-NET-3，虚构），并把请求行写进日志。`status` 不是 200 时回答「服务不可用」。
+/// Drop 时停止。
 pub struct Checker {
     pub port: u16,
-    pub hits: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -194,15 +194,11 @@ impl Drop for Checker {
 pub async fn checker(log: Log, status: u16) -> Checker {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&hits);
     let task = tokio::spawn(async move {
         while let Ok((mut s, _)) = listener.accept().await {
             let log = Arc::clone(&log);
-            let counter = Arc::clone(&counter);
             tokio::spawn(async move {
                 let Some(head) = read_head(&mut s).await else { return };
-                counter.fetch_add(1, Ordering::SeqCst);
                 let line = head.lines().next().unwrap_or_default().to_string();
                 log.lock().unwrap().push(format!("checker: {line}"));
                 let body = if status == 200 {
@@ -223,7 +219,7 @@ pub async fn checker(log: Log, status: u16) -> Checker {
             });
         }
     });
-    Checker { port, hits, task }
+    Checker { port, task }
 }
 
 /// 一个回显服务，代表「目标网站」。`hits` 记录被连接的次数。

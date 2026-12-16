@@ -272,6 +272,9 @@ struct Running {
     /// 已请求关闭的时刻；None 表示正常运行。关闭中的条目仍留在表里（目录还被
     /// 浏览器占着），只是列表不再报告它为打开。见 `Agent::stop_detached`。
     closing: Option<std::time::Instant>,
+    /// 经双跳线路启动时的运行快照：实际采用的线路版本与节点配置代次（R9）。
+    /// 中继持有启动时构造的计划，编辑线路或节点不影响这个会话。
+    network: Option<crate::routes::RunSnapshot>,
     /// Must be aborted explicitly when the profile closes.
     ///
     /// Dropping a JoinHandle does not stop the task — tokio detaches it — so
@@ -916,6 +919,13 @@ impl Agent {
         // 只有「本机已保存节点」按 ID 读取（docs/27b §1.2）：草稿或团队节点带来的 ID
         // 一律不用，免得同 ID 的本机节点被读到或被写入。
         let record = local_record(&params).map(str::to_string);
+        // R9：线路占位按整线检测处理（同一份网络计划），返回与单节点检测兼容的形状。
+        if let Some(route_id) = record.as_deref().and_then(crate::store::routes::route_of_placeholder) {
+            return Box::pin(self.route_check_compat(route_id, false)).await;
+        }
+        if url.starts_with(&format!("{}://", crate::store::routes::ROUTE_KIND)) {
+            return Err(Coded { code: "err.routePlaceholderLocked", message: "A route placeholder is checked as a route.".into() }.into());
+        }
         let stored = match (&record, url.is_empty()) {
             (Some(id), _) => Some(self.store.proxy(id).await?.ok_or_else(|| anyhow::anyhow!("no such proxy"))?),
             (None, true) => anyhow::bail!("missing parameter \"url\" (or an \"id\" of a proxy saved here)"),
@@ -1066,6 +1076,10 @@ impl Agent {
         // the password belongs here, not in the interface.
         // 与 check 相同：只有本机已保存节点按 ID 读取、记录。
         let record = local_record(&params).map(str::to_string);
+        // R9：线路占位的诊断就是整线检测，按阶段给出步骤。
+        if let Some(route_id) = record.as_deref().and_then(crate::store::routes::route_of_placeholder) {
+            return Box::pin(self.route_check_compat(route_id, true)).await;
+        }
         let stored = match &record {
             Some(id) => self.store.proxies().await?.into_iter().find(|p| &p.id == id),
             None => None,
@@ -1918,6 +1932,12 @@ impl Agent {
             // XIUMBROWSER_IP_CHECK at their own.
             "proxies.check" => Box::pin(self.proxies_check(params)).await,
 
+            // R9 双跳线路：能力清单、线路的增删改查、整线检测、发布与环境绑定。
+            "routes.capabilities" | "routes.list" | "routes.checks" | "routes.save" | "routes.delete"
+            | "routes.check" | "routes.publish" | "profiles.bindNetwork" => {
+                Box::pin(self.routes_call(method, params)).await
+            }
+
             // The check, step by step, with the first failure named. See
             // diagnose.rs for why "could not connect" was not enough.
             // 单独的方法并装箱：dispatch 的 future 很大，调试构建下内联这两段会让
@@ -2016,6 +2036,13 @@ impl Agent {
                     })
                     .collect();
                 let rotating = self.store.rotating_proxy_ids().await?;
+                let snapshots: HashMap<String, crate::routes::RunSnapshot> = self
+                    .running
+                    .lock()
+                    .await
+                    .iter()
+                    .filter_map(|(id, r)| r.network.clone().map(|n| (id.clone(), n)))
+                    .collect();
                 // The list is the only place the shell learns what is open, so
                 // the answer has to come from the supervisor rather than from a
                 // flag in the database that a crash would leave stale.
@@ -2024,6 +2051,9 @@ impl Agent {
                     .map(|p| {
                         let mut v = serde_json::to_value(&p).unwrap_or_default();
                         v["running"] = json!(running.contains(&p.id));
+                        // R9：四态网络绑定，以及运行中会话实际采用的线路版本。
+                        v["network"] = json!(crate::store::routes::NetworkBinding::of(p.proxy_id.as_deref(), p.allow_no_proxy));
+                        v["network_run"] = json!(snapshots.get(&p.id));
                         if let Some(proxy) = &p.proxy {
                             v["proxy"]["has_rotation"] = json!(rotating.contains(&proxy.id));
                         }
@@ -2073,6 +2103,12 @@ impl Agent {
                     );
                 }
 
+                // R9：新环境直接写入线路占位等于一次新绑定，按绑定规则核对（开关打开、
+                // 线路有已验证的启动版本）。已有环境改绑由触发器拒绝，只能走
+                // profiles.bindNetwork；原样保存不受影响。
+                if profile.id.is_empty() {
+                    Box::pin(check_new_route_binding(&self.store, &profile)).await?;
+                }
                 Ok(json!({ "id": self.store.upsert_profile(&profile).await? }))
             }
             // Make many at once. The one-at-a-time dialog is fine for a first
@@ -2135,6 +2171,8 @@ impl Agent {
                     Some(o) => anyhow::bail!("os {o:?}: say windows, macos or android"),
                 };
 
+                // 模板带线路：批量新建等于批量绑定，先按绑定规则核对一次。
+                Box::pin(check_new_route_binding(&self.store, &template)).await?;
                 let mut made = Vec::new();
                 let mut machines = Vec::new();
                 let mut failed = Vec::new();
@@ -3179,6 +3217,170 @@ impl Agent {
         }
     }
 
+    /// 经给定上游查询出口，结果只含允许公开的字段。整线检测的最终验证用它，
+    /// 与启动时的出口查询是同一个函数。
+    pub(crate) async fn exit_through(
+        upstream: crate::relay::Upstream,
+        checker_url: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let facts = Self::resolve_exit(Some(upstream), checker_url).await?;
+        Ok(serde_json::json!({
+            "ip": facts.ip,
+            "country": facts.country,
+            "timezone": facts.timezone,
+            "location": facts.location,
+        }))
+    }
+
+    /// 旧检测 / 诊断入口遇到线路占位时：对线路的启动版本（没有时为最新版本）做整线
+    /// 检测，结果转成单节点检测（`diagnosis = false`）或诊断报告（`true`）的形状。
+    /// 失败时错误码为 `route.<阶段代码>`，只含阶段与代码，不含地址与凭据。
+    async fn route_check_compat(&self, route_id: &str, diagnosis: bool) -> anyhow::Result<serde_json::Value> {
+        use serde_json::json;
+        let route = self.store.route(route_id).await?.filter(|r| r.deleted_at.is_none()).ok_or_else(|| Coded {
+            code: "err.routeMissing",
+            message: "The route this profile is bound to no longer exists.".into(),
+        })?;
+        let revision = route.active_revision.unwrap_or(route.head_revision);
+        let report = crate::routes::check(&self.store, route_id, Some(revision), None).await?;
+        if diagnosis {
+            let steps: Vec<serde_json::Value> = report
+                .stages
+                .iter()
+                .map(|s| {
+                    json!({
+                        "step": s.stage,
+                        "ok": s.status == "ok",
+                        "ms": s.duration_ms,
+                        "detail": s.status,
+                        "code": s.code.map(|c| format!("route.{c}")),
+                    })
+                })
+                .collect();
+            let exit = report.exit.clone().unwrap_or_default();
+            return Ok(json!({
+                "ok": report.outcome == "passed",
+                "steps": steps,
+                "exit": { "ip": exit.get("ip"), "country": exit.get("country"), "timezone": exit.get("timezone") },
+                "notes": [],
+                "route": report,
+            }));
+        }
+        if report.outcome == "passed" {
+            let exit = report.exit.clone().unwrap_or_default();
+            return Ok(json!({
+                "ok": true,
+                "ip": exit.get("ip"),
+                "country": exit.get("country"),
+                "timezone": exit.get("timezone"),
+                "ms": report.total_ms,
+                "route": report,
+            }));
+        }
+        Ok(json!({
+            "ok": false,
+            "error_code": report.code.map(|c| format!("route.{c}")),
+            "error": format!(
+                "The route stopped at {} ({}).",
+                report.failed_stage.unwrap_or("?"),
+                report.code.unwrap_or("?")
+            ),
+            "suggested_kind": serde_json::Value::Null,
+            "route": report,
+        }))
+    }
+
+    /// R9 线路相关的 IPC（`routes.*` 与 `profiles.bindNetwork`）。单独成方法并装箱：
+    /// dispatch 的 future 已贴着测试线程的栈上限。
+    async fn routes_call(&self, method: &str, params: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        use serde_json::json;
+        // 只接受本机来源；缺省视为本机（旧调用方），其他来源明确拒绝。
+        match params.get("origin").and_then(|v| v.as_str()) {
+            None | Some("local") => {}
+            Some(_) => {
+                return Err(Coded {
+                    code: "err.routeOrigin",
+                    message: "Two-hop routes are only available for data saved on this machine.".into(),
+                }
+                .into());
+            }
+        }
+        let running: Vec<crate::routes::RunSnapshot> =
+            self.running.lock().await.values().filter_map(|r| r.network.clone()).collect();
+        match method {
+            "routes.capabilities" => Ok(crate::routes::capabilities()),
+            // 查看不受开关限制：关闭时现存线路与绑定仍可识别。
+            "routes.list" => {
+                let include_deleted = params.get("include_deleted").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut out = Vec::new();
+                for r in self.store.routes(include_deleted).await? {
+                    out.push(crate::routes::describe(&self.store, &r, &running).await?);
+                }
+                Ok(json!({ "experiment": crate::routes::enabled(), "routes": out }))
+            }
+            "routes.checks" => {
+                let id = str_param(&params, "id")?;
+                let limit = params.get("limit").and_then(|v| v.as_i64()).unwrap_or(60).clamp(1, 300);
+                Ok(serde_json::to_value(self.store.route_checks(&id, limit).await?)?)
+            }
+            "routes.save" => {
+                crate::routes::require_enabled()?;
+                let name = params.get("name").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+                if name.is_empty() {
+                    anyhow::bail!("a route needs a name");
+                }
+                let entry = str_param(&params, "entry_id")?;
+                let exit = str_param(&params, "exit_id")?;
+                let checker = params
+                    .get("checker_url")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty());
+                crate::routes::validate_hops(&self.store, &entry, &exit).await?;
+                let route = match params.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) {
+                    Some(id) => self.store.revise_route(id, name, &entry, &exit, checker).await?,
+                    None => self.store.create_route(name, &entry, &exit, checker).await?,
+                };
+                crate::routes::describe(&self.store, &route, &running).await
+            }
+            "routes.delete" => {
+                let id = str_param(&params, "id")?;
+                // 运行中的会话仍在用它时同样拒绝（绑定检查已覆盖未删除的环境）。
+                if running.iter().any(|s| s.route_id == id) {
+                    return Err(Coded { code: "err.routeInUse", message: "A profile on this route is open.".into() }.into());
+                }
+                self.store.delete_route(&id).await?;
+                Ok(json!({}))
+            }
+            "routes.check" => {
+                let id = str_param(&params, "id")?;
+                let revision = params.get("revision").and_then(|v| v.as_i64());
+                let checker = params.get("checker_url").and_then(|v| v.as_str()).filter(|v| !v.trim().is_empty());
+                let report = Box::pin(crate::routes::check(&self.store, &id, revision, checker)).await?;
+                Ok(serde_json::to_value(report)?)
+            }
+            "routes.publish" => {
+                let id = str_param(&params, "id")?;
+                let revision = params
+                    .get("revision")
+                    .and_then(|v| v.as_i64())
+                    .ok_or_else(|| anyhow::anyhow!("missing parameter \"revision\""))?;
+                crate::routes::publish(&self.store, &id, revision).await?;
+                Ok(json!({}))
+            }
+            "profiles.bindNetwork" => {
+                let id = str_param(&params, "profile_id")?;
+                let binding: crate::store::routes::NetworkBinding = serde_json::from_value(
+                    params.get("binding").cloned().unwrap_or(serde_json::Value::Null),
+                )
+                .map_err(|_| Coded { code: "err.routeBindingInvalid", message: "The network binding is malformed.".into() })?;
+                crate::routes::bind(&self.store, &id, &binding).await?;
+                Ok(json!({ "network": self.store.profile_binding(&id).await? }))
+            }
+            other => anyhow::bail!("unknown method {other:?}"),
+        }
+    }
+
     /// Ask a proxy where its traffic comes out.
     ///
     /// The same request the operator's "where does it come out?" button makes,
@@ -3374,6 +3576,30 @@ impl Agent {
             .into());
         }
 
+        // R9 双跳线路：环境绑定的是线路占位节点时，按同一份校验构造网络计划；
+        // 任何一条不满足（开关关闭、线路缺失、未验证、节点改过、协议不支持）都拒绝
+        // 启动，不改用其中一跳，也不直连。团队环境不支持线路。
+        let route_plan = match proxy {
+            Some(p) if p.kind == crate::store::routes::ROUTE_KIND || crate::store::routes::route_of_placeholder(&p.id).is_some() => {
+                if from_server {
+                    return Err(Coded {
+                        code: "err.routeTeam",
+                        message: "Two-hop routes are only available for profiles saved on this machine.".into(),
+                    }
+                    .into());
+                }
+                let Some(route_id) = crate::store::routes::route_of_placeholder(&p.id) else {
+                    return Err(Coded {
+                        code: "err.routeMissing",
+                        message: "This profile points at a route placeholder that belongs to no route.".into(),
+                    }
+                    .into());
+                };
+                Some(Box::pin(crate::routes::plan(&self.store, route_id, crate::routes::Purpose::Launch)).await?)
+            }
+            _ => None,
+        };
+
         let core = self.core().ok_or_else(|| {
             // The reason matters more than the fact. "No core" with a stale
             // XIUMBROWSER_CORE set reads as "you never installed one", and the person
@@ -3415,6 +3641,8 @@ impl Agent {
             // The persona's OS goes with it: through WireGuard the site's view
             // of this machine's TCP is ours to make, and it has to be the same
             // machine the User-Agent describes (`syn_shape`).
+            // 线路：已校验的计划（启动、检测、出口查询共用）。
+            Some(_) if route_plan.is_some() => route_plan.as_ref().map(|p| p.upstream.clone()).expect("checked above"),
             Some(p) => crate::parse_upstream(&p.url())?
                 .for_os(crate::syn_shape::Os::from_persona(&persona.os.name)),
             // Still through the relay: the blocklist, the start page and the
@@ -3517,7 +3745,11 @@ impl Agent {
             let exit_started = std::time::Instant::now();
             let resolved = Self::resolve_exit(
                 exit_upstream.clone(),
-                proxy.and_then(|p| p.checker_url.as_deref()),
+                // 线路用修订版上的检测服务。
+                match &route_plan {
+                    Some(plan) => plan.checker_url.as_deref(),
+                    None => proxy.and_then(|p| p.checker_url.as_deref()),
+                },
             )
             .await;
             Some((resolved, exit_started.elapsed().as_millis() as u64))
@@ -3899,6 +4131,7 @@ impl Agent {
                 lock_token,
                 heartbeat,
                 closing: None,
+                network: route_plan.as_ref().map(|p| p.snapshot.clone()),
             },
         );
 
@@ -4576,6 +4809,19 @@ fn prune_stash(templates: &[serde_json::Value]) {
     }
 }
 
+/// 新建的环境（含批量模板）若指向线路占位，按绑定规则核对；否则不做任何事。
+async fn check_new_route_binding(store: &Store, profile: &Profile) -> anyhow::Result<()> {
+    let target = profile
+        .proxy_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .or(profile.proxy.as_ref().map(|p| p.id.as_str()));
+    if let Some(route_id) = target.and_then(crate::store::routes::route_of_placeholder) {
+        crate::routes::plan(store, route_id, crate::routes::Purpose::Launch).await?;
+    }
+    Ok(())
+}
+
 fn str_param(params: &serde_json::Value, name: &str) -> anyhow::Result<String> {
     params
         .get(name)
@@ -4831,6 +5077,7 @@ mod exit_check_tests {
                 ws_endpoint: None,
                 background: false,
                 closing: None,
+                network: None,
                 relay: tokio::spawn(async {}),
             },
         );
@@ -4884,6 +5131,7 @@ mod exit_check_tests {
                 ws_endpoint: None,
                 background: false,
                 closing: None,
+                network: None,
                 relay: tokio::spawn(async {}),
             },
         );
