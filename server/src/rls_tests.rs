@@ -110,6 +110,16 @@ async fn count_projects(c: &mut PgConnection) -> i64 {
         .expect("count")
 }
 
+/// 列表查询里每个代理的分组两列是否都为空。
+async fn rows_group_free(c: &mut PgConnection, org: uuid::Uuid) -> bool {
+    let rows: Vec<crate::api::ProxyRow> = sqlx::query_as(&crate::api::list_proxies_sql())
+        .bind(org)
+        .fetch_all(&mut *c)
+        .await
+        .expect("the list query runs");
+    rows.iter().all(|r| r.11.is_none() && r.12.is_none())
+}
+
 macro_rules! db_test {
     ($name:ident, $conn:ident, $body:block) => {
         #[tokio::test]
@@ -901,6 +911,19 @@ db_test!(a_proxy_older_than_its_author_column_is_claimed_by_the_log, c, {
     assert!(by.contains(&("theirs".into(), Some("m3@example.com".into()))));
     assert!(by.contains(&("owners".into(), Some("a@example.com".into()))));
     assert!(by.contains(&("unknown".into(), None)));
+    // 分组两列（0026）：没设过的代理读作未分组。
+    assert!(rows_group_free(&mut c, org).await, "未分组的代理 group_id / group_name 都为 NULL");
+    sqlx::query("UPDATE proxies SET group_id = 'g-a', group_name = '订阅 A' WHERE name = 'theirs'")
+        .execute(&mut c)
+        .await
+        .unwrap();
+    let rows: Vec<crate::api::ProxyRow> = sqlx::query_as(&crate::api::list_proxies_sql())
+        .bind(org)
+        .fetch_all(&mut c)
+        .await
+        .unwrap();
+    let theirs = rows.iter().find(|r| r.1 == "theirs").unwrap();
+    assert_eq!((theirs.11.as_deref(), theirs.12.as_deref()), (Some("g-a"), Some("订阅 A")));
 
     // FORCE is back on: unbound, the table is empty again.
     sqlx::query("SELECT set_config('app.user_id', '', false)").execute(&mut c).await.unwrap();

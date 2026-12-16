@@ -1330,6 +1330,8 @@ pub(crate) async fn profiles_in(
                         shared_with_profiles: 0,
                         added_by: None,
                         may_change: None,
+                        group_id: None,
+                        group_name: None,
                     }),
                     lock: lock_user.map(|uid| LockInfo {
                         user_id: uid,
@@ -2133,6 +2135,22 @@ pub struct ProxyRequest {
     wrapped_dek: String,
     #[serde(default)]
     rotate_url_enc: Option<String>,
+    /// 所属分组（订阅导入 / 粘贴导入），明文，只用于在列表里归组显示。
+    /// 订阅地址带 token，不上服务端。
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(default)]
+    group_name: Option<String>,
+}
+
+/// 分组字段的写入约定：`None`（旧客户端不发）表示保持原值，空字符串表示清除。
+/// 长度设上限，免得一个字段塞进整份订阅内容。
+fn proxy_group_field(what: &str, v: Option<&str>, max: usize) -> Result<Option<String>, ApiError> {
+    match v.map(str::trim) {
+        None => Ok(None),
+        Some(v) if v.chars().count() > max => Err(ApiError::BadRequest(format!("{what} is longer than {max} characters"))),
+        Some(v) => Ok(Some(v.to_string())),
+    }
 }
 
 /// Add a proxy the team can use.
@@ -2196,11 +2214,15 @@ async fn create_proxy(
         }
     }
 
+    let group_id = proxy_group_field("group_id", req.group_id.as_deref(), 64)?;
+    let group_name = proxy_group_field("group_name", req.group_name.as_deref(), 200)?;
+
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO proxies (id, org_id, project_id, name, kind, host, port, \
-                              credentials_enc, wrapped_dek, rotate_url_enc, created_by) \
-         VALUES ($1, $2, $3, $4, $5::proxy_kind, $6, $7, $8, $9, $10, $11)",
+                              credentials_enc, wrapped_dek, rotate_url_enc, created_by, \
+                              group_id, group_name) \
+         VALUES ($1, $2, $3, $4, $5::proxy_kind, $6, $7, $8, $9, $10, $11, NULLIF($12::text, ''), NULLIF($13::text, ''))",
     )
     .bind(id)
     .bind(caller.org_id)
@@ -2213,6 +2235,8 @@ async fn create_proxy(
     .bind(&wrapped_dek)
     .bind(&rotate_url_enc)
     .bind(caller.user_id)
+    .bind(&group_id)
+    .bind(&group_name)
     .execute(db.as_mut())
     .await?;
 
@@ -2347,7 +2371,7 @@ struct AuditEntry {
 /// One row of `list_proxies_sql`.
 pub(crate) type ProxyRow = (
     Uuid, String, String, String, i32, Option<String>, Option<String>, Option<String>, i64,
-    Option<Uuid>, Option<String>,
+    Option<Uuid>, Option<String>, Option<String>, Option<String>,
 );
 
 /// The organisation's proxies, with who added each, as SQL. A function so a
@@ -2357,7 +2381,7 @@ pub(crate) fn list_proxies_sql() -> String {
         "SELECT x.id, x.name, x.kind::text, x.host, x.port, x.last_country, \
                 x.last_kind_detected, {}, \
                 (SELECT count(*) FROM profiles f WHERE f.proxy_id = x.id AND f.deleted_at IS NULL), \
-                x.created_by, u.email \
+                x.created_by, u.email, x.group_id, x.group_name \
          FROM proxies x LEFT JOIN users u ON u.id = x.created_by \
          WHERE x.org_id = $1 AND x.deleted_at IS NULL \
          ORDER BY x.name",
@@ -2392,7 +2416,7 @@ async fn list_proxies(
 
     Ok(Json(
         rows.into_iter()
-            .map(|(id, name, kind, host, port, country, detected, checked, used, author, author_email)| ProxySummary {
+            .map(|(id, name, kind, host, port, country, detected, checked, used, author, author_email, group_id, group_name)| ProxySummary {
                 id,
                 name,
                 kind,
@@ -2414,6 +2438,8 @@ async fn list_proxies(
                     rbac_guard::proxy_change(implicit, author == Some(caller.user_id), may_add)
                         == rbac_guard::ProxyChange::Allowed,
                 ),
+                group_id,
+                group_name,
             })
             .collect(),
     ))
@@ -2743,6 +2769,11 @@ pub struct EditProxyRequest {
     credentials_enc: Option<String>,
     #[serde(default)]
     wrapped_dek: Option<String>,
+    /// 缺省保持原值（旧客户端不发这两个字段），空字符串清除。
+    #[serde(default)]
+    group_id: Option<String>,
+    #[serde(default)]
+    group_name: Option<String>,
 }
 
 /// Change a proxy.
@@ -2808,11 +2839,16 @@ async fn edit_proxy(
         }
     };
 
+    let group_id = proxy_group_field("group_id", req.group_id.as_deref(), 64)?;
+    let group_name = proxy_group_field("group_name", req.group_name.as_deref(), 200)?;
+
     let updated = match credentials {
         Some((c, d)) => {
             sqlx::query(
                 "UPDATE proxies SET name = $1, kind = $2::proxy_kind, host = $3, port = $4, \
-                        credentials_enc = $5, wrapped_dek = $6 \
+                        credentials_enc = $5, wrapped_dek = $6, \
+                        group_id = CASE WHEN $9::text IS NULL THEN group_id ELSE NULLIF($9, '') END, \
+                        group_name = CASE WHEN $10::text IS NULL THEN group_name ELSE NULLIF($10, '') END \
                  WHERE id = $7 AND org_id = $8 AND deleted_at IS NULL",
             )
             .bind(req.name.trim())
@@ -2823,12 +2859,16 @@ async fn edit_proxy(
             .bind(&d)
             .bind(proxy_id)
             .bind(caller.org_id)
+            .bind(&group_id)
+            .bind(&group_name)
             .execute(db.as_mut())
             .await?
         }
         None => {
             sqlx::query(
-                "UPDATE proxies SET name = $1, kind = $2::proxy_kind, host = $3, port = $4 \
+                "UPDATE proxies SET name = $1, kind = $2::proxy_kind, host = $3, port = $4, \
+                        group_id = CASE WHEN $7::text IS NULL THEN group_id ELSE NULLIF($7, '') END, \
+                        group_name = CASE WHEN $8::text IS NULL THEN group_name ELSE NULLIF($8, '') END \
                  WHERE id = $5 AND org_id = $6 AND deleted_at IS NULL",
             )
             .bind(req.name.trim())
@@ -2837,6 +2877,8 @@ async fn edit_proxy(
             .bind(req.port)
             .bind(proxy_id)
             .bind(caller.org_id)
+            .bind(&group_id)
+            .bind(&group_name)
             .execute(db.as_mut())
             .await?
         }

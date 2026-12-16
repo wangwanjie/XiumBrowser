@@ -106,6 +106,12 @@ pub struct ProxySummary {
     /// `None` from a server before 0.4.7, which does not say.
     #[serde(default)]
     pub may_change: Option<bool>,
+    /// 所属分组（订阅导入 / 粘贴导入）的稳定标识与显示名。`None` 为未分组：
+    /// 手动添加的代理，或来自不认识分组的旧服务端。订阅地址不上服务端。
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
