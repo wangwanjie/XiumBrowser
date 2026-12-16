@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { api, type DomainList, type KeptPersona, type LocalApiStatus, type Shell } from "../api";
 import { RecoveryKey } from "./RecoveryKey";
 import { SecondFactor } from "./SecondFactor";
-import { languageNames, languages, useI18n, type Language } from "../i18n";
+import { languageNames, languages, useI18n, type Key, type Language } from "../i18n";
+import type { useUpdates } from "../hooks/useUpdates";
 import { type Theme, themes, useTheme } from "../theme";
 import { useWhenStyle, when, whenStyles } from "../when";
 import { Select } from "./Select";
@@ -39,8 +40,11 @@ export function Settings({
   onSignup,
   onClose,
   initialTab,
+  updates,
 }: {
   shell: Shell;
+  /** 应用更新的同一份状态（hooks/useUpdates），关于页与活动中心共用：同一个版本、同一个失败原因、同一个重试。 */
+  updates?: ReturnType<typeof useUpdates>;
   hasProject: boolean;
   onExport: () => void;
   onImport: () => void;
@@ -311,7 +315,7 @@ export function Settings({
             </>
           )}
 
-          {tab === "about" && <About shell={shell} />}
+          {tab === "about" && <About shell={shell} updates={updates} />}
         </div>
 
         <div className="modalFoot">
@@ -471,7 +475,7 @@ function SelfHosting() {
 
 type Check = Awaited<ReturnType<typeof api.checkUpdate>>;
 
-function About({ shell }: { shell: Shell }) {
+function About({ shell, updates }: { shell: Shell; updates?: ReturnType<typeof useUpdates> }) {
   const { t } = useI18n();
   const [check, setCheck] = useState<Check | null>(null);
   const [autoCheck, setAutoCheck] = useState(() => {
@@ -515,6 +519,36 @@ function About({ shell }: { shell: Shell }) {
             {busy ? t("about.checking") : t("about.checkUpdates")}
           </button>
         </div>
+
+        {/* 已知有新版本时直接在这里安装，复用活动中心那份状态：进度、失败原因与重试一致（docs/27 A18）。
+            安装仍走 src-tauri/update.rs 的下载、签名校验与安装，这里只是另一个入口。 */}
+        {updates?.update?.status === "available" && (
+          <div className="updateBox" data-update="about">
+            <p style={{ margin: 0 }}>
+              {t("app.updateAvailable", { version: (updates.update.latest ?? "").replace(/^v/, ""), current: updates.update.current })}
+            </p>
+            {updates.installing && (
+              <p className="hint" style={{ margin: 0 }}>
+                {updates.installing.stage === "downloading" && updates.installing.total
+                  ? t("app.updateStage.downloading", { percent: Math.min(100, Math.round((updates.installing.received / updates.installing.total) * 100)) })
+                  : t(`app.updateStage.${updates.installing.stage === "downloading" ? "downloadingNoSize" : updates.installing.stage}` as Key)}
+              </p>
+            )}
+            {updates.installError && <p className="error" role="alert" style={{ margin: 0 }}>{updates.installError}</p>}
+            <div className="row">
+              {updates.failure !== "signature" && (
+                <button className="primary" disabled={!!updates.installing} onClick={() => void updates.installUpdate()}>
+                  {updates.installError ? t("upd.retry") : t("app.updateInstall")}
+                </button>
+              )}
+              {updates.installError && (updates.update.download ?? updates.update.url) && (
+                <button className="ghost" onClick={() => void api.openUrl(updates.update!.download ?? updates.update!.url!)}>
+                  {t("app.updateDownload")}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {check && (
           <p className={check.status === "available" ? "" : "hint"}>

@@ -11,10 +11,11 @@ import type { InspectorPlacement } from "../../workspace/layout";
 import type { useUpdates } from "../../hooks/useUpdates";
 import { Icon } from "../Icon";
 import { SystemCard, type SystemActivity } from "./SystemActivity";
+import { requestRunFocus } from "../../workspace/automationRuns";
 
 const PHASES: BatchPhase[] = ["running", "attention", "finished"];
 const PHASE_LABEL: Record<BatchPhase, Key> = { running: "act.running", attention: "act.attention", finished: "act.finished" };
-const KIND_LABEL: Record<Batch["kind"], Key> = { open: "act.kindOpen", close: "act.kindClose", proxyCheck: "act.kindProxyCheck" };
+const KIND_LABEL: Record<Batch["kind"], Key> = { open: "act.kindOpen", close: "act.kindClose", proxyCheck: "act.kindProxyCheck", automation: "act.kindAutomation" };
 const STATUS_LABEL: Record<ItemStatus, Key> = {
   pending: "act.stPending",
   running: "act.stRunning",
@@ -45,6 +46,7 @@ export function ActivityPanel({
   onDismiss,
   onLocate,
   onClose,
+  onOpenRun,
 }: {
   placement: InspectorPlacement;
   batches: Batch[];
@@ -61,6 +63,8 @@ export function ActivityPanel({
   /** 点失败项的名字：定位到那一行（打开检查器）。 */
   onLocate?: (key: string) => void;
   onClose: () => void;
+  /** 自动化批次「查看运行记录」：切到自动化页（要打开的任务 ID 已记在 automationRuns）。 */
+  onOpenRun?: () => void;
 }) {
   const { t } = useI18n();
   const ref = useRef<HTMLElement>(null);
@@ -79,7 +83,7 @@ export function ActivityPanel({
   const live = batches.find((b) => batchPhase(b) === "running");
   const liveText = live ? (() => {
     const c = countItems(live);
-    return `${t(KIND_LABEL[live.kind], { n: c.total })} · ${t("act.counts", { done: c.done, failed: c.failed, pending: c.pending + c.running })}`;
+    return `${t(KIND_LABEL[live.kind], { n: c.total, title: live.meta?.title ?? "" })} · ${t("act.counts", { done: c.done, failed: c.failed, pending: c.pending + c.running })}`;
   })() : "";
 
   const panel = (
@@ -118,6 +122,7 @@ export function ActivityPanel({
                 onCancel={() => onCancel(b.id)}
                 onDismiss={() => onDismiss(b.id)}
                 onLocate={b.kind === "proxyCheck" ? undefined : onLocate}
+                onOpenRun={onOpenRun}
               />
             ))}
           </section>
@@ -144,6 +149,7 @@ function BatchCard({
   onCancel,
   onDismiss,
   onLocate,
+  onOpenRun,
 }: {
   batch: Batch;
   onRetry: () => void;
@@ -151,6 +157,7 @@ function BatchCard({
   onCancel: () => void;
   onDismiss: () => void;
   onLocate?: (key: string) => void;
+  onOpenRun?: () => void;
 }) {
   const { t, resolved } = useI18n();
   const [all, setAll] = useState(false);
@@ -163,7 +170,7 @@ function BatchCard({
   return (
     <div className="actCard batchCard" data-batch={b.id} data-kind={b.kind} data-done={c.done} data-failed={c.failed} data-pending={c.pending + c.running} data-skipped={c.skipped} data-cancelled={c.cancelled}>
       <div className="batchHead">
-        <strong className="ellipsis">{t(KIND_LABEL[b.kind], { n: c.total })}</strong>
+        <strong className="ellipsis">{t(KIND_LABEL[b.kind], { n: c.total, title: b.meta?.title ?? "" })}</strong>
         <span className="muted small">{time}</span>
       </div>
       <div className="small batchCounts">
@@ -191,12 +198,26 @@ function BatchCard({
         </ul>
       )}
       <div className="sysActions">
-        {!b.active && c.failed > 0 && (
+        {/* 自动化批次回到对应运行记录；它由 Agent 整体执行，不能逐项重试。 */}
+        {b.kind === "automation" && b.meta?.jobId && onOpenRun && (
+          <button
+            type="button"
+            data-act="openRun"
+            className="ghost"
+            onClick={() => {
+              requestRunFocus(b.meta!.jobId!);
+              onOpenRun();
+            }}
+          >
+            {t("act.openRun")}
+          </button>
+        )}
+        {b.kind !== "automation" && !b.active && c.failed > 0 && (
           <button type="button" data-act="retry" onClick={onRetry}>
             {t("act.retryFailed")}
           </button>
         )}
-        {!b.active && c.pending > 0 && (
+        {b.kind !== "automation" && !b.active && c.pending > 0 && (
           <button type="button" data-act="resume" className={c.failed > 0 ? "ghost" : undefined} onClick={onResume}>
             {t("act.resume")}
           </button>

@@ -486,7 +486,7 @@ export function App() {
       placement={view === "profiles" ? inspectorPlacement(bodySize.width, windowWidth) : inspectorPlacement(0, windowWidth)}
       batches={center.batches} system={sys.entries} sys={sys} shell={shell} updates={updates} setError={setError}
       onRecheck={refreshAll} onRetry={(id) => void center.retryFailed(id)} onResume={(id) => void center.resume(id)}
-      onCancel={center.cancel} onDismiss={center.dismiss} onClose={() => setActivityOpen(false)}
+      onCancel={center.cancel} onDismiss={center.dismiss} onClose={() => setActivityOpen(false)} onOpenRun={() => setView("automations")}
       onLocate={(key) => { setView("profiles"); setInspectedKey(key); setActivityOpen(false); }}
     />
   ) : null;
@@ -874,7 +874,7 @@ export function App() {
         )}
         {view === "automations" && (
           <Lazy>
-            <AutomationsView profiles={profiles} initialProfileIds={automationTargetProfiles} />
+            <AutomationsView profiles={profiles} initialProfileIds={automationTargetProfiles} activity={center} />
           </Lazy>
         )}
         {view === "assistants" && (
@@ -966,7 +966,7 @@ export function App() {
 
         {settingsOpen && (
           <Settings
-            shell={shell}
+            shell={shell} updates={updates}
             initialTab={settingsTab}
             hasProject={active !== null}
             onExport={exportProject}

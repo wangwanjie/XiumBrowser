@@ -27,6 +27,12 @@ const noManage = new Set((query.get("noManage") ?? "").split(",").filter(Boolean
 const noEdit = new Set((query.get("noEdit") ?? "").split(",").filter(Boolean));
 /** `ext=1`：扩展页与书签页的样本数据（A17）。 */
 const ext = query.has("ext");
+/** `auto=1`：自动化脚本与任务（A17）。运行 `runMs` 毫秒后以失败结束，日志与错误里故意带代理凭据与密钥参数。 */
+const autoOn = query.has("auto");
+/** `updfail=download`：应用更新第一次下载中断，第二次成功（A18）；`updfail=signature`：签名未通过。 */
+const updfail = query.get("updfail");
+/** `assist=1`：AI 助手两个客户端与团队开关（A18）。 */
+const assist = query.has("assist");
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const refuse = (status: number, message: string, code?: string) => ({ status, body: null, message, code: code ?? null });
@@ -276,15 +282,142 @@ async function teamCommand(cmd: string, args: Record<string, unknown>, base: Han
   }
 }
 
+// ── 自动化（A17） ──
+const MARK = "XB-SECRET-MARKER-7f3a";
+type Job = { id: string; automation_id: string; automation_name: string; profile_ids: string[]; started_at_ms: number; status: "running" | "finished" | "failed" | "stopped"; logs: string[]; error?: string };
+const jobs: Job[] = [];
+const MANIFEST = {
+  id: "site-check", name: "站点巡检", summary: "依次打开站点并截图", description: "", version: "1.0.0", author: "XiumBrowser",
+  requires: [], entry: "main.js", licence: "MIT", xiumbrowser: ">=0.1.0", path: "/builtin/site-check", is_builtin: true, inputs: [],
+};
+function jobView(j: Job): Job {
+  const runMs = Number(query.get("runMs") ?? 5000);
+  if (j.status === "running" && Date.now() - j.started_at_ms > runMs) {
+    j.status = "failed";
+    j.logs.push(`[err] proxy socks5://bob:${MARK}@exit-a.example.test:1080 refused`);
+    j.error = `could not connect via socks5://bob:${MARK}@exit-a.example.test:1080 (https://checker.example.test/ip?token=${MARK})`;
+  }
+  return { ...j, logs: [...j.logs] };
+}
+async function autoCommand(cmd: string, args: Record<string, unknown>, base: Handler): Promise<unknown> {
+  switch (cmd) {
+    case "automations_list":
+      return [MANIFEST];
+    case "automations_review":
+      return { source: "builtin", digest: "d1", files: [] };
+    case "automations_status":
+      return jobs.map(jobView);
+    case "automations_run": {
+      const req = args.req as { profile_ids: string[]; automation_id: string };
+      const j: Job = {
+        id: `job-${jobs.length + 1}-${Date.now().toString(36)}`,
+        automation_id: req.automation_id, automation_name: MANIFEST.name, profile_ids: req.profile_ids,
+        started_at_ms: Date.now(), status: "running",
+        logs: ["Connected to browser", `Navigating to https://shop.example.test/login?session=${MARK}`, `proxy http://office:${MARK}@192.0.2.10:8080 ok`],
+      };
+      jobs.push(j);
+      return jobView(j);
+    }
+    case "automations_stop": {
+      const j = jobs.find((x) => x.id === args.jobId);
+      if (j) {
+        j.status = "stopped";
+      }
+      return null;
+    }
+    default:
+      return base(cmd, args);
+  }
+}
+
+// ── 应用更新（A18） ──
+let installs = 0;
+let installing: { startedAt: number; fail: string | null } | null = null;
+async function updateCommand(cmd: string, args: Record<string, unknown>, base: Handler): Promise<unknown> {
+  switch (cmd) {
+    case "check_update":
+      return { current: "0.1.0", latest: "v0.2.0", url: "https://example.test/release", download: "https://example.test/release/XiumBrowser.dmg", notes: null, status: "available", message: null };
+    case "install_update": {
+      installs += 1;
+      const fail = updfail === "signature" ? "signature verification failed: the archive is not signed by the release key" : installs === 1 ? "error sending request for url (https://example.test/release/XiumBrowser.app.tar.gz): connection reset by peer" : null;
+      installing = { startedAt: Date.now(), fail };
+      await sleep(2500);
+      installing = null;
+      if (fail) {
+        throw { status: 0, body: null, message: fail, code: "update_failed" };
+      }
+      // 第二次成功：真实壳会在这里重启进入新版本；模拟层只返回。
+      return null;
+    }
+    case "update_progress": {
+      const u = installing;
+      const total = 90_000_000;
+      return u
+        ? { stage: "downloading", received: Math.min(total, Math.round(((Date.now() - u.startedAt) / 2500) * total * 0.6)), total, error: null }
+        : { stage: "idle", received: 0, total: null, error: null };
+    }
+    default:
+      return base(cmd, args);
+  }
+}
+
+// ── AI 助手（A18） ──
+const assistState = {
+  agent: "/Applications/XiumBrowser.app/Contents/MacOS/xiumbrowser-agent", agent_problem: null,
+  clients: [
+    { id: "claude_desktop", installed: true, connected: false, stale: false, config: "~/Library/Application Support/Claude/claude_desktop_config.json" },
+    { id: "cursor", installed: true, connected: true, stale: false, config: "~/.cursor/mcp.json" },
+  ],
+  claude_code: 'claude mcp add --scope user xiumbrowser -- "/Applications/XiumBrowser.app/Contents/MacOS/xiumbrowser-agent" mcp',
+  snippet: '{\n  "mcpServers": { "xiumbrowser": { "command": "/Applications/XiumBrowser.app/Contents/MacOS/xiumbrowser-agent", "args": ["mcp"] } }\n}',
+  skill_installed: false, skill_path: "~/.claude/skills/xiumbrowser/SKILL.md",
+};
+let assistTeam = false;
+async function assistCommand(cmd: string, args: Record<string, unknown>, base: Handler): Promise<unknown> {
+  switch (cmd) {
+    case "assistants_state":
+      return structuredClone(assistState);
+    case "assistants_connect":
+    case "assistants_disconnect": {
+      await sleep(200);
+      const c = assistState.clients.find((x) => x.id === args.client);
+      if (c) {
+        c.connected = cmd === "assistants_connect";
+      }
+      return structuredClone(assistState);
+    }
+    case "assistants_team":
+      if (typeof args.on === "boolean") {
+        assistTeam = args.on;
+      }
+      return { on: assistTeam, team: true };
+    default:
+      return base(cmd, args);
+  }
+}
+
 /** 把 R7 场景包在原处理外面；没有任何 R7 参数时原样返回 `base`。 */
 export function withR7(base: Handler): Handler {
-  if (!auth && !role && !xfer && noManage.size === 0 && noEdit.size === 0 && !ext) {
+  if (!auth && !role && !xfer && noManage.size === 0 && noEdit.size === 0 && !ext && !autoOn && !updfail && !assist) {
     return base;
   }
-  return async (cmd, args) => {
-    if (auth) {
-      return authCommand(cmd, args, (c, a) => teamCommand(c, a, base));
-    }
-    return teamCommand(cmd, args, base);
-  };
+  // 由内到外：团队 → 自动化 → 更新 → 助手 → 登录前。未开启的层直接交给下一层。
+  let inner: Handler = (c, a) => teamCommand(c, a, base);
+  if (autoOn) {
+    const next = inner;
+    inner = (c, a) => autoCommand(c, a, next);
+  }
+  if (updfail) {
+    const next = inner;
+    inner = (c, a) => updateCommand(c, a, next);
+  }
+  if (assist) {
+    const next = inner;
+    inner = (c, a) => assistCommand(c, a, next);
+  }
+  if (auth) {
+    const next = inner;
+    return (c, a) => authCommand(c, a, next);
+  }
+  return inner;
 }

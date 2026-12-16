@@ -12,7 +12,8 @@
  *
  *  纯逻辑：状态推进是不可变更新，执行器由调用方注入，Node 测试直接重放 A10。 */
 
-export type BatchKind = "open" | "close" | "proxyCheck";
+/** automation：自动化运行（R7）。由 Agent 作为一个任务执行，界面只跟随任务状态，不由本模块派发。 */
+export type BatchKind = "open" | "close" | "proxyCheck" | "automation";
 
 export type ItemStatus = "pending" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
@@ -38,6 +39,8 @@ export interface Batch {
   active: boolean;
   /** 首错暂停后等待用户决定。 */
   paused: boolean;
+  /** 附加信息：自动化批次关联的 Agent 任务 ID 与脚本名（R7，docs/27 A17「运行历史关联批次」）。 */
+  meta?: { jobId?: string; title?: string };
 }
 
 export interface BatchCounts {

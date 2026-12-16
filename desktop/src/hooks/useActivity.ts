@@ -114,6 +114,36 @@ export function useActivity(session: string) {
     [commit, run],
   );
 
+  /** 登记一个由外部执行的批次（自动化任务）：各项初始为「进行中」，之后由 `sync` 按任务状态推进。
+   *  不登记执行器，所以不会被「重试」「继续」派发。返回批次 id。 */
+  const track = useCallback(
+    (kind: BatchKind, targets: { key: string; label: string }[], meta: Batch["meta"]): string | null => {
+      if (targets.length === 0) {
+        return null;
+      }
+      const now = Date.now();
+      const created = createBatch(kind, targets, now);
+      const b: Batch = { ...created, meta, active: true, items: created.items.map((it) => ({ ...it, status: "running", runs: 1 })) };
+      commit(trimHistory([b, ...batchesRef.current], MAX_BATCHES));
+      return b.id;
+    },
+    [commit],
+  );
+  /** 更新外部批次：`fn` 返回新批次；批次已不在（换账号后清空、被移除）时什么都不做。 */
+  const sync = useCallback(
+    (id: string, fn: (b: Batch) => Batch) => {
+      const b = batchesRef.current.find((x) => x.id === id);
+      if (!b) {
+        return;
+      }
+      const next = fn(b);
+      if (next !== b) {
+        commit(batchesRef.current.map((x) => (x.id === id ? next : x)));
+      }
+    },
+    [commit],
+  );
+
   /** 只重试失败项。 */
   const retryFailed = useCallback((id: string) => run(id, "failed"), [run]);
   /** 继续剩余（待处理）项。 */
@@ -168,8 +198,10 @@ export function useActivity(session: string) {
       cancel,
       dismiss,
       setRowError,
+      track,
+      sync,
     }),
-    [visible, batches, rowErrors, start, retryFailed, resume, cancel, dismiss, setRowError],
+    [visible, batches, rowErrors, start, retryFailed, resume, cancel, dismiss, setRowError, track, sync],
   );
 }
 
