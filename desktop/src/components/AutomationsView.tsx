@@ -125,7 +125,7 @@ export function AutomationsView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${auto.id}.fury`;
+      a.download = `${auto.id}.xiumbrowser`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -153,11 +153,11 @@ export function AutomationsView({
 
   return (
     <div className="settings" style={{ overflowY: "auto", paddingBottom: "var(--s-6)" }}>
-      {/* Hidden file input for .fury import */}
+      {/* Hidden file input for .xiumbrowser import */}
       <input
         ref={fileInputRef}
         type="file"
-        accept=".fury,.zip"
+        accept=".xiumbrowser,.zip"
         style={{ display: "none" }}
         onChange={handleImport}
       />

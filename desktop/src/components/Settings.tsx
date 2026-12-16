@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type DomainList, type KeptPersona, type LocalApiStatus, type Shell } from "../api";
 import { RecoveryKey } from "./RecoveryKey";
 import { SecondFactor } from "./SecondFactor";
@@ -10,11 +10,9 @@ import { type Theme, themes, useTheme } from "../theme";
 import { useWhenStyle, when, whenStyles } from "../when";
 import { Select } from "./Select";
 import { DEFAULT_SERVER } from "../defaults";
-import { Icon, type IconName } from "./Icon";
-import { PartnerCard } from "./Partner";
-import { USDT_TRC20 } from "../donate";
 
-const TABS = ["general", "team", "data", "about", "products", "partners"] as const;
+// XiumBrowser：移除了上游的「其他产品」与「合作伙伴」标签页
+const TABS = ["general", "team", "data", "about"] as const;
 type Tab = (typeof TABS)[number];
 
 /** Everything that is a preference rather than a property of a profile.
@@ -29,7 +27,7 @@ type Tab = (typeof TABS)[number];
  *  fit. */
 /** The issue form that turns a saved capture into a pull request
  *  (.github/workflows/persona-issue.yml). Drop the file in; a robot does the rest. */
-const PERSONA_FORM = "https://github.com/furyteamtop/fury-antidetect-browser/issues/new?template=persona.yml";
+const PERSONA_FORM = "https://github.com/wangwanjie/XiumBrowser/issues/new?template=persona.yml";
 
 export function Settings({
   shell,
@@ -313,15 +311,7 @@ export function Settings({
             </>
           )}
 
-          {tab === "about" && <About shell={shell} support={initialTab === "about"} />}
-          {tab === "products" && <Products />}
-          {tab === "partners" && (
-            <div className="settingsGroup">
-              <h2>{t("set.tab.partners")}</h2>
-              <p>{t("partner.intro")}</p>
-              <PartnerCard />
-            </div>
-          )}
+          {tab === "about" && <About shell={shell} />}
         </div>
 
         <div className="modalFoot">
@@ -413,7 +403,7 @@ function LocalApi() {
 function SelfHosting() {
   const { t, say } = useI18n();
   const [open, setOpen] = useState(false);
-  const [dir, setDir] = useState("~/fury-server");
+  const [dir, setDir] = useState("~/xiumbrowser-server");
   const [saved, setSaved] = useState<{ path: string; files: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -468,7 +458,7 @@ function SelfHosting() {
             </li>
             <li>
               {t("host.step3")}
-              <pre className="mono snippet">fury-server invite --email you@example.com --org "My team"</pre>
+              <pre className="mono snippet">xiumbrowser-server invite --email you@example.com --org "My team"</pre>
             </li>
             <li>{t("host.step4")}</li>
           </ol>
@@ -481,59 +471,12 @@ function SelfHosting() {
 
 type Check = Awaited<ReturnType<typeof api.checkUpdate>>;
 
-/** The donation address, with a copy button and the two warnings that keep
- *  money from being lost: the network, and checking the address against the
- *  published one (donate.ts says why). */
-function Support({ focus }: { focus: boolean }) {
-  const { t } = useI18n();
-  const ref = useRef<HTMLDivElement>(null);
-  const code = useRef<HTMLElement>(null);
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (focus) ref.current?.scrollIntoView({ block: "start" });
-  }, [focus]);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(USDT_TRC20);
-      setState("copied");
-      window.setTimeout(() => setState((s) => (s === "copied" ? "idle" : s)), 2000);
-    } catch {
-      // A refusing clipboard leaves the address selected, so the next key
-      // press copies it, and the line under it says so.
-      const range = document.createRange();
-      if (code.current) {
-        range.selectNodeContents(code.current);
-        const sel = window.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-      }
-      setState("failed");
-    }
-  };
-  return (
-    <div className="settingsGroup" ref={ref} id="support">
-      <h2>{t("support.h")}</h2>
-      <p>{t("support.body")}</p>
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        <code className="mono" ref={code} style={{ userSelect: "all", wordBreak: "break-all" }}>
-          {USDT_TRC20}
-        </code>
-        <button onClick={() => void copy()}>
-          <Icon name="copy" size={13} /> {state === "copied" ? t("support.copied") : t("support.copy")}
-        </button>
-      </div>
-      <p className="hint">{state === "failed" ? t("support.copyFailed") : t("support.network")}</p>
-      <p className="hint">{t("support.verify")}</p>
-    </div>
-  );
-}
-
-function About({ shell, support }: { shell: Shell; support: boolean }) {
+function About({ shell }: { shell: Shell }) {
   const { t } = useI18n();
   const [check, setCheck] = useState<Check | null>(null);
   const [autoCheck, setAutoCheck] = useState(() => {
     try {
-      return localStorage.getItem("fury.update.auto") !== "off";
+      return localStorage.getItem("xiumbrowser.update.auto") !== "off";
     } catch {
       return true;
     }
@@ -543,7 +486,7 @@ function About({ shell, support }: { shell: Shell; support: boolean }) {
   return (
     <>
       <div className="settingsGroup">
-        <h2>Fury</h2>
+        <h2>XiumBrowser</h2>
         <p>{t("about.what")}</p>
         <dl className="kv">
           <dt>{t("about.version")}</dt>
@@ -614,7 +557,7 @@ function About({ shell, support }: { shell: Shell; support: boolean }) {
             onChange={(e) => {
               setAutoCheck(e.target.checked);
               try {
-                localStorage.setItem("fury.update.auto", e.target.checked ? "on" : "off");
+                localStorage.setItem("xiumbrowser.update.auto", e.target.checked ? "on" : "off");
               } catch {
                 /* a private window: the choice lasts this session */
               }
@@ -629,7 +572,6 @@ function About({ shell, support }: { shell: Shell; support: boolean }) {
         <p className="hint">{t("about.noAutoInstall")}</p>
       </div>
 
-      <Support focus={support} />
 
       <div className="settingsGroup">
         <h2>{t("about.licence")}</h2>
@@ -657,22 +599,6 @@ function About({ shell, support }: { shell: Shell; support: boolean }) {
       <div className="settingsGroup">
         <h2>{t("about.author")}</h2>
         <dl className="kv">
-          <dt>{t("about.madeBy")}</dt>
-          <dd>Bogdan Shapovalov</dd>
-          <dt>{t("about.contact")}</dt>
-          <dd>
-            <a
-              href="https://t.me/shapovalovbogdan"
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => {
-                e.preventDefault();
-                void api.openUrl("https://t.me/shapovalovbogdan");
-              }}
-            >
-              @shapovalovbogdan
-            </a>
-          </dd>
           <dt>{t("about.source")}</dt>
           <dd>
             {/* target="_blank" alone does nothing here, and this link was proof
@@ -681,15 +607,15 @@ function About({ shell, support }: { shell: Shell; support: boolean }) {
                 above -- the href stays for the address on hover and for a
                 right-click copy, and the click is handed to the system. */}
             <a
-              href="https://github.com/furyteamtop/fury-antidetect-browser"
+              href="https://github.com/wangwanjie/XiumBrowser"
               target="_blank"
               rel="noreferrer"
               onClick={(e) => {
                 e.preventDefault();
-                void api.openUrl("https://github.com/furyteamtop/fury-antidetect-browser");
+                void api.openUrl("https://github.com/wangwanjie/XiumBrowser");
               }}
             >
-              github.com/furyteamtop/fury-antidetect-browser
+              github.com/wangwanjie/XiumBrowser
             </a>
           </dd>
         </dl>
@@ -1074,69 +1000,3 @@ function windowsRelease(v: string): string {
   return v;
 }
 
-/** The developer's other products, the same list FuryMail's About shows.
- *
- *  Fury is free, and the people who use it are the audience for the rest:
- *  agencies running accounts, SEO people. Asked for on 14.10.2026 so that
- *  somebody using the antidetect sees what else there is. Plain links, opened
- *  in the system browser; nothing here is fetched or reported. */
-const DEVELOPER_TELEGRAM = "https://t.me/mrbogdan";
-
-const PRODUCTS: { name: string; detail: "prod.crm" | "prod.seoPlugin" | "prod.seoExtension" | "prod.mail"; icon: IconName; url: string | null }[] = [
-  { name: "FuryCRM", detail: "prod.crm", icon: "people", url: "https://furycrm.ru" },
-  { name: "SEO Fury", detail: "prod.seoPlugin", icon: "puzzle", url: "https://seo-fury.com" },
-  {
-    name: "SEO Fury — SEO Auditor",
-    detail: "prod.seoExtension",
-    icon: "globe",
-    url: "https://chromewebstore.google.com/detail/seo-fury-%E2%80%94-seo-auditor/omkoncaffmikgcdndbnnokjggdmkfkce",
-  },
-  // The Mac App Store page without a storefront or a language in it, so it
-  // opens in the reader's own store and language.
-  { name: "FuryMail", detail: "prod.mail", icon: "mail", url: "https://apps.apple.com/app/furymail/id6814842270?mt=12" },
-];
-
-function Products() {
-  const { t } = useI18n();
-  const open = (url: string) => void api.openUrl(url);
-  return (
-    <>
-      <div className="settingsGroup">
-        <div className="devCard">
-          <div className="devAvatar" aria-hidden="true">БШ</div>
-          <div className="devWho">
-            <div className="devName">Bogdan Shapovalov</div>
-            <div className="muted small">{t("prod.role")}</div>
-          </div>
-          <button className="primary" onClick={() => open(DEVELOPER_TELEGRAM)}>
-            <Icon name="send" /> {t("prod.telegram")}
-          </button>
-        </div>
-      </div>
-      <div className="settingsGroup">
-        <h2>{t("set.tab.products")}</h2>
-        <p>{t("prod.intro")}</p>
-        <div className="productList">
-          {PRODUCTS.map((p) => (
-            <div key={p.name} className="productRow">
-              <span className="productIcon">
-                <Icon name={p.icon} size={18} />
-              </span>
-              <div className="productText">
-                <div className="productName">{p.name}</div>
-                <div className="muted small">{t(p.detail)}</div>
-              </div>
-              {p.url ? (
-                <button className="ghost" onClick={() => open(p.url!)}>
-                  {t("prod.open")} <Icon name="external" size={13} />
-                </button>
-              ) : (
-                <span className="muted small">{t("prod.soon")}</span>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}

@@ -17,7 +17,7 @@ export interface RememberedForm {
   customValues?: Record<string, unknown>;
 }
 
-const key = (automationId: string) => `fury.automation.form.${automationId}`;
+const key = (automationId: string) => `xiumbrowser.automation.form.${automationId}`;
 
 export function loadForm(automationId: string): RememberedForm {
   try {

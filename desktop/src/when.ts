@@ -15,7 +15,7 @@ import { languageNames, type Resolved } from "./i18n";
 export const whenStyles = ["ago", "date"] as const;
 export type WhenStyle = (typeof whenStyles)[number];
 
-const KEY = "fury.when";
+const KEY = "xiumbrowser.when";
 
 function stored(): WhenStyle {
   try {

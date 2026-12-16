@@ -3,7 +3,7 @@
 
 //! Where the password becomes keys.
 //!
-//! Thin: the primitives live in `fury_shared::keys`, so the agent and the shell
+//! Thin: the primitives live in `xiumbrowser_shared::keys`, so the agent and the shell
 //! cannot drift into two incompatible notions of what a wrapped key is. What
 //! this file adds is the base64 boundary with the server and the rule about
 //! where the results are allowed to live.
@@ -14,7 +14,7 @@
 //! the ORK opens every proxy credential in the organisation. The webview asks
 //! for *effects* — decrypt this proxy, seal this bundle — and gets results.
 
-use fury_shared::keys;
+use xiumbrowser_shared::keys;
 
 use base64::Engine;
 
@@ -95,7 +95,7 @@ pub fn verify_code(public_key: &str) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
     let pk = key32("the public key", unb64("public_key", public_key)?)?;
     let mut h = Sha256::new();
-    h.update(b"fury verify code v1\0");
+    h.update(b"xiumbrowser verify code v1\0");
     h.update(pk);
     let d = h.finalize();
     let n = u64::from_be_bytes(d[..8].try_into().expect("eight bytes")) % 100_000_000;
@@ -151,7 +151,7 @@ pub fn open_proxy_credentials(
     org_key: &[u8; 32],
     credentials_enc: &[u8],
     wrapped_dek: &[u8],
-) -> anyhow::Result<fury_shared::api::ProxyCredentials> {
+) -> anyhow::Result<xiumbrowser_shared::api::ProxyCredentials> {
     let dek = key32("the proxy data key", keys::unwrap(org_key, wrapped_dek)?)?;
     let plain = keys::unwrap(&dek, credentials_enc)?;
     Ok(serde_json::from_slice(&plain)?)
@@ -161,7 +161,7 @@ pub fn open_proxy_credentials(
 #[allow(dead_code)] // Reached once the team-mode proxy form lands.
 pub fn seal_proxy_credentials(
     org_key: &[u8; 32],
-    credentials: &fury_shared::api::ProxyCredentials,
+    credentials: &xiumbrowser_shared::api::ProxyCredentials,
 ) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     // A fresh data key per proxy, so two proxies sharing a password do not
     // produce related ciphertext, and revoking one reveals nothing about
@@ -203,9 +203,9 @@ pub fn open_credential(
 
 /// The key the agent is given for one profile's bundle.
 ///
-/// Not the organisation key. See `fury_shared::keys::subkey`.
+/// Not the organisation key. See `xiumbrowser_shared::keys::subkey`.
 pub fn profile_key(org_key: &[u8; 32], profile_id: &str) -> [u8; 32] {
-    keys::subkey(org_key, "fury-profile-v1", profile_id)
+    keys::subkey(org_key, "xiumbrowser-profile-v1", profile_id)
 }
 
 /// Move a data key from one organisation key to another.
@@ -398,8 +398,8 @@ mod tests {
 
     #[test]
     fn proxy_credentials_survive_the_round_trip_and_travel_sealed() {
-        let ork = fury_shared::keys::new_org_key();
-        let creds = fury_shared::api::ProxyCredentials {
+        let ork = xiumbrowser_shared::keys::new_org_key();
+        let creds = xiumbrowser_shared::api::ProxyCredentials {
             username: Some("bob".into()),
             password: Some("s3cr3t-proxy-password".into()),
         };
@@ -418,7 +418,7 @@ mod tests {
 
         // Another organisation gets nothing.
         assert!(open_proxy_credentials(
-            &fury_shared::keys::new_org_key(),
+            &xiumbrowser_shared::keys::new_org_key(),
             &credentials_enc,
             &wrapped_dek
         )
@@ -427,9 +427,9 @@ mod tests {
 
     #[test]
     fn rotating_moves_a_data_key_without_touching_what_it_protects() {
-        let old = fury_shared::keys::new_org_key();
-        let new = fury_shared::keys::new_org_key();
-        let creds = fury_shared::api::ProxyCredentials {
+        let old = xiumbrowser_shared::keys::new_org_key();
+        let new = xiumbrowser_shared::keys::new_org_key();
+        let creds = xiumbrowser_shared::api::ProxyCredentials {
             username: Some("bob".into()),
             password: Some("s3cr3t".into()),
         };
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn one_profiles_key_does_not_open_another() {
-        let ork = fury_shared::keys::new_org_key();
+        let ork = xiumbrowser_shared::keys::new_org_key();
         assert_ne!(profile_key(&ork, "profile-a"), profile_key(&ork, "profile-b"));
         assert_ne!(profile_key(&ork, "profile-a"), ork);
     }
@@ -512,7 +512,7 @@ mod credential_tests {
         // implementation rather than by running this one and writing down what
         // it said, which would assert only that the code has not changed.
         let totp =
-            fury_shared::totp::Totp::parse(back.get("totp").unwrap().as_str().unwrap()).unwrap();
+            xiumbrowser_shared::totp::Totp::parse(back.get("totp").unwrap().as_str().unwrap()).unwrap();
         assert_eq!(totp.code_at(59), "996554");
         assert_eq!(totp.code_at(1234567890), "742275");
 
@@ -538,7 +538,7 @@ mod credential_tests {
     }
 }
 
-// ---- account recovery (docs/25, fury_shared::recovery) ----------------------
+// ---- account recovery (docs/25, xiumbrowser_shared::recovery) ----------------------
 
 /// The private key, opened with the password, and refused unless it is the one
 /// the server publishes for this account.
@@ -562,8 +562,8 @@ pub fn open_own_private_key(
 /// A new recovery code for `secret`: the printed code, shown once, and what the
 /// server keeps (`salt`, `wrapped_key`, `auth`, base64).
 pub fn new_recovery(secret: &[u8; 32]) -> anyhow::Result<(String, serde_json::Value)> {
-    let (raw, printed) = fury_shared::recovery::new_code();
-    let m = fury_shared::recovery::seal(&raw, secret)?;
+    let (raw, printed) = xiumbrowser_shared::recovery::new_code();
+    let m = xiumbrowser_shared::recovery::seal(&raw, secret)?;
     Ok((
         printed,
         serde_json::json!({ "salt": b64(&m.salt), "wrapped_key": b64(&m.wrapped_private_key), "auth": b64(&m.auth) }),
@@ -578,9 +578,9 @@ pub fn open_with_recovery(
     wrapped_key: &str,
     public_key: &str,
 ) -> anyhow::Result<[u8; 32]> {
-    let d = fury_shared::recovery::derive(raw, &unb64("salt", salt)?)?;
+    let d = xiumbrowser_shared::recovery::derive(raw, &unb64("salt", salt)?)?;
     let public = key32("the public key", unb64("public_key", public_key)?)?;
-    Ok(fury_shared::recovery::open(&d, &unb64("wrapped_key", wrapped_key)?, &public)?)
+    Ok(xiumbrowser_shared::recovery::open(&d, &unb64("wrapped_key", wrapped_key)?, &public)?)
 }
 
 /// The server's challenge, opened: the proof that this client holds the key.

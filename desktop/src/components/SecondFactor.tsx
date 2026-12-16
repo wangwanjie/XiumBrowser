@@ -36,7 +36,7 @@ export function SecondFactor() {
     void load();
   }, [load]);
 
-  const mustEnrol = sessionStorage.getItem("fury.mustEnrolTotp") === "1";
+  const mustEnrol = sessionStorage.getItem("xiumbrowser.mustEnrolTotp") === "1";
 
   return (
     <div className="settingsGroup">
@@ -95,7 +95,7 @@ export function SecondFactor() {
                     setError(null);
                     try {
                       await api.totpConfirm(code);
-                      sessionStorage.removeItem("fury.mustEnrolTotp");
+                      sessionStorage.removeItem("xiumbrowser.mustEnrolTotp");
                       setSetup(null);
                       await load();
                     } catch (e) {

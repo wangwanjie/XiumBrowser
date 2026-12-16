@@ -16,8 +16,8 @@ pub(super) const FILES: &[(&str, &str)] = &[
         include_str!("../../../../automations/interactive-warmup/cdp.py"),
     ),
     (
-        "fury.py",
-        include_str!("../../../../automations/interactive-warmup/fury.py"),
+        "xiumbrowser.py",
+        include_str!("../../../../automations/interactive-warmup/xiumbrowser.py"),
     ),
     (
         "human.py",

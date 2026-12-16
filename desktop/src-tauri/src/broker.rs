@@ -3,16 +3,16 @@
 
 //! Team profiles for an AI assistant.
 //!
-//! `fury-agent mcp` talks to the agent, and the agent has no team: the session
+//! `xiumbrowser-agent mcp` talks to the agent, and the agent has no team: the session
 //! token and the organisation key live in this process and in a keychain entry
 //! only this binary can read (session.rs), and the agent is handed one profile
 //! at a time, at launch. So an assistant asked about team profiles found none
 //! and said so -- a tester read that as the assistant being confused
-//! (01.12.2026: "does Fury's MCP not do team profiles, or is my Claude
+//! (01.12.2026: "does XiumBrowser's MCP not do team profiles, or is my Claude
 //! dumb?").
 //!
 //! This is the missing half: a socket beside the agent's, owner-only like it
-//! (fury_platform::Listener), answering four requests with the same code the
+//! (xiumbrowser_platform::Listener), answering four requests with the same code the
 //! window's buttons run. Nothing here hands out a key, a token or a proxy
 //! credential; the most it does is open a profile the person could open
 //! themselves, which the agent then drives as it drives a local one.
@@ -36,16 +36,16 @@ use crate::commands::{self, ApiErr, AppState};
 /// Listen for as long as the process lives. A failure to bind is logged and
 /// costs only this feature: the window works the same without it.
 pub async fn serve(app: AppHandle) {
-    let endpoint = fury_platform::shell_endpoint();
+    let endpoint = xiumbrowser_platform::shell_endpoint();
     // Something already answering is another copy of this shell (the
     // single-instance guard makes that a debug build beside an installed one
     // sharing a data directory). Taking its address over would leave its
     // assistant talking to a window that is not the one on screen.
-    if fury_platform::Stream::connect(&endpoint).await.is_ok() {
-        tracing::warn!(%endpoint, "another Fury window answers for assistants; not listening");
+    if xiumbrowser_platform::Stream::connect(&endpoint).await.is_ok() {
+        tracing::warn!(%endpoint, "another XiumBrowser window answers for assistants; not listening");
         return;
     }
-    let mut listener = match fury_platform::Listener::bind(&endpoint) {
+    let mut listener = match xiumbrowser_platform::Listener::bind(&endpoint) {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!(%endpoint, "assistants cannot reach team profiles: {e}");
@@ -71,7 +71,7 @@ pub async fn serve(app: AppHandle) {
     }
 }
 
-async fn connection(app: AppHandle, stream: fury_platform::Stream) -> std::io::Result<()> {
+async fn connection(app: AppHandle, stream: xiumbrowser_platform::Stream) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
@@ -131,8 +131,8 @@ async fn dispatch(app: &AppHandle, method: &str, params: Value) -> Result<Value,
         return Err(ApiErr::coded(
             "err.aiTeamOff",
             "Team profiles are not open to assistants or scripts on this machine. An automation started \
-             from the Fury window can open the team profiles it was started on; for anything else the \
-             person can turn team profiles on in Fury, on the AI assistants screen.",
+             from the XiumBrowser window can open the team profiles it was started on; for anything else the \
+             person can turn team profiles on in XiumBrowser, on the AI assistants screen.",
         ));
     }
     if !commands::team_mode(&state) {
@@ -140,13 +140,13 @@ async fn dispatch(app: &AppHandle, method: &str, params: Value) -> Result<Value,
         // no team profiles, and an assistant should not report one missing.
         return match method {
             "team.list" => Ok(json!([])),
-            _ => Err(ApiErr::local("This Fury is not connected to a team server.")),
+            _ => Err(ApiErr::local("This XiumBrowser is not connected to a team server.")),
         };
     }
     if state.session.token().is_none() {
         return Err(ApiErr::coded(
             "err.aiTeamSignedOut",
-            "Fury is signed out of the team server. The person has to sign in in the Fury window first.",
+            "XiumBrowser is signed out of the team server. The person has to sign in in the XiumBrowser window first.",
         ));
     }
     match method {

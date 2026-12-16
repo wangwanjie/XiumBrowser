@@ -14,7 +14,7 @@ export default defineConfig({
     // configuration that needs CORS on the server.
     proxy: {
       "/v1": {
-        target: process.env.FURY_SERVER ?? "http://127.0.0.1:8901",
+        target: process.env.XIUMBROWSER_SERVER ?? "http://127.0.0.1:8901",
         changeOrigin: true,
       },
     },

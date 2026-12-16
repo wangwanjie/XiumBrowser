@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-//! Fury desktop — the native shell.
+//! XiumBrowser desktop — the native shell.
 //!
 //! Thin by design. The shell owns the window, the connection to the server and
 //! the session token; everything an operator sees is the React app under
@@ -80,7 +80,7 @@ fn main() {
                 // Long enough for a loaded self-hosted box, short enough that a
                 // black-holed address reports itself rather than hanging the UI.
                 .timeout(Duration::from_secs(20))
-                .user_agent(concat!("fury-desktop/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("xiumbrowser-desktop/", env!("CARGO_PKG_VERSION")))
                 .build()?;
 
             // Touch the credential store once, here, where a failure is
@@ -91,7 +91,7 @@ fn main() {
             // installed. Probing at startup turns that into one line in the log
             // at the moment it happens, instead of a session that silently
             // stops being remembered.
-            if let Err(e) = keyring::Entry::new("dev.fury.desktop", "startup-probe") {
+            if let Err(e) = keyring::Entry::new("cn.vanjay.XiumBrowser", "startup-probe") {
                 eprintln!("keychain unavailable — sessions will not be remembered: {e}");
             }
 
@@ -279,11 +279,11 @@ fn main() {
             commands::create_project,
         ])
         .build(tauri::generate_context!())
-        .expect("error while running Fury")
+        .expect("error while running XiumBrowser")
         .run(|_app, event| {
             // The agent this shell started outlives it on purpose: open
             // profiles keep their locks and relays. With nothing open it had
-            // no reason to, and on macOS a live child kept Fury in the Dock
+            // no reason to, and on macOS a live child kept XiumBrowser in the Dock
             // as "running in background" after the person had quit
             // (lsappinfo: exited-with-subordinates; reported 10.10.2026).
             // So on the way out the agent is told to go once it is idle:

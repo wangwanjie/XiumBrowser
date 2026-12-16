@@ -114,7 +114,7 @@ pub struct LocalProfile {
     #[serde(default)]
     pub languages: Option<Vec<String>>,
     #[serde(default)]
-    pub overrides: fury_shared::overrides::MachineOverrides,
+    pub overrides: xiumbrowser_shared::overrides::MachineOverrides,
     /// Domain lists the relay applies. The first UI for them (12.09.2026)
     /// showed every box unchecked because this field was not carried here.
     #[serde(default)]
@@ -126,16 +126,16 @@ pub struct LocalProfile {
 
 /// Where the agent is, and where its data lives.
 ///
-/// Both come from `fury_platform::dirs`, which the agent also calls. That is
+/// Both come from `xiumbrowser_platform::dirs`, which the agent also calls. That is
 /// not tidiness: the shell and the agent find each other by computing the same
 /// address from the same inputs and there is no discovery step, so a copy of
 /// this logic in each program is a copy that can drift into a shell reporting
 /// "the agent is not running" against an agent that is.
 ///
 /// It had already drifted. This file's copy had no Windows branch at all.
-pub use fury_platform::dirs::ipc_endpoint;
+pub use xiumbrowser_platform::dirs::ipc_endpoint;
 #[cfg(test)]
-use fury_platform::dirs::{data_dir, short_tag};
+use xiumbrowser_platform::dirs::{data_dir, short_tag};
 
 /// How long to wait for the agent's answer to one method.
 ///
@@ -165,7 +165,7 @@ fn answer_within(method: &str) -> Duration {
 /// One request, one response.
 pub async fn call<T: DeserializeOwned>(method: &str, params: Value) -> Result<T, AgentError> {
     let endpoint = ipc_endpoint();
-    let stream = match fury_platform::Stream::connect(&endpoint).await {
+    let stream = match xiumbrowser_platform::Stream::connect(&endpoint).await {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound
             || e.kind() == std::io::ErrorKind::ConnectionRefused =>
@@ -218,7 +218,7 @@ pub async fn call<T: DeserializeOwned>(method: &str, params: Value) -> Result<T,
 /// keeps holding locks and relays after this window closes, which is the whole
 /// reason it is a separate process.
 pub async fn ensure_running() -> Result<(), AgentError> {
-    if fury_platform::Stream::connect(&ipc_endpoint()).await.is_ok() {
+    if xiumbrowser_platform::Stream::connect(&ipc_endpoint()).await.is_ok() {
         if !retire_other_version().await {
             return Ok(());
         }
@@ -241,7 +241,7 @@ pub async fn ensure_running() -> Result<(), AgentError> {
     // path, no content, no obvious way to understand it, and closing it kills
     // the agent every profile depends on.
     //
-    // The cause is that fury-agent is a console-subsystem binary -- correct, it
+    // The cause is that xiumbrowser-agent is a console-subsystem binary -- correct, it
     // is also a CLI -- and Windows gives a console to any console binary a GUI
     // process starts unless told otherwise. Redirecting the three standard
     // streams to null, which this already did, does not prevent the window: the
@@ -265,9 +265,9 @@ pub async fn ensure_running() -> Result<(), AgentError> {
     // One agent at a time from this shell. The wait below gives a start four
     // seconds, and every refresh of the window calls this again; an agent that
     // needed longer was joined by another, then another. A tester with 150+
-    // profiles found dozens of fury-agent.exe, all children of one Fury.exe,
+    // profiles found dozens of xiumbrowser-agent.exe, all children of one XiumBrowser.exe,
     // and no profiles, 07.12.2026 (the slow start was the data directory's
-    // permissions walk, see fury_platform::perms). While the last one started
+    // permissions walk, see xiumbrowser_platform::perms). While the last one started
     // here is alive it is still starting: wait for it, start nothing. Checked
     // and spawned under one lock, so two refreshes cannot both start one.
     static STARTED: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
@@ -283,7 +283,7 @@ pub async fn ensure_running() -> Result<(), AgentError> {
     // sleep once: on a cold start the database has to be created first.
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if fury_platform::Stream::connect(&ipc_endpoint()).await.is_ok() {
+        if xiumbrowser_platform::Stream::connect(&ipc_endpoint()).await.is_ok() {
             return Ok(());
         }
     }
@@ -320,7 +320,7 @@ async fn retire_other_version() -> bool {
     }
     for _ in 0..30 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if fury_platform::Stream::connect(&ipc_endpoint()).await.is_err() {
+        if xiumbrowser_platform::Stream::connect(&ipc_endpoint()).await.is_err() {
             return true;
         }
     }
@@ -328,7 +328,7 @@ async fn retire_other_version() -> bool {
 }
 
 pub(crate) fn agent_binary() -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("FURY_AGENT") {
+    if let Ok(explicit) = std::env::var("XIUMBROWSER_AGENT") {
         let path = PathBuf::from(explicit);
         return path.exists().then_some(path);
     }
@@ -337,8 +337,13 @@ pub(crate) fn agent_binary() -> Option<PathBuf> {
     let beside = std::env::current_exe()
         .ok()?
         .parent()?
-        .join(if cfg!(windows) { "fury-agent.exe" } else { "fury-agent" });
-    beside.exists().then_some(beside)
+        .join(if cfg!(windows) { "xiumbrowser-agent.exe" } else { "xiumbrowser-agent" });
+    if beside.exists() {
+        return Some(beside);
+    }
+    // 开发树里 cargo 直接产出的是 xiumbrowser-agent（crate 名未改），找不到 xiumbrowser-agent 时退回它
+    let dev = beside.with_file_name(if cfg!(windows) { "xiumbrowser-agent.exe" } else { "xiumbrowser-agent" });
+    dev.exists().then_some(dev)
 }
 
 #[cfg(test)]
@@ -352,7 +357,7 @@ mod tests {
         // hand-kept copies were, and what this replaced.
         assert_eq!(
             ipc_endpoint().to_string(),
-            fury_platform::ipc::endpoint(&short_tag(&data_dir())).to_string()
+            xiumbrowser_platform::ipc::endpoint(&short_tag(&data_dir())).to_string()
         );
     }
 }

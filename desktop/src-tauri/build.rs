@@ -7,7 +7,7 @@
 // a build artifact nobody used — and it was not free. Every dmg build mounts a
 // volume to lay the window out and unmounts it, and macOS registers the
 // application inside that volume and never forgets. Thirty-nine dead
-// /Volumes/dmg.*/Fury.app entries had accumulated on the development machine,
+// /Volumes/dmg.*/XiumBrowser.app entries had accumulated on the development machine,
 // every one of them offered in the Applications view as something you could
 // apparently launch. Not building a dmg stops it at the source.
 //

@@ -74,7 +74,7 @@ export function skipReason(t: T, r: string): string {
 }
 
 /** What the operator should know about the id: nothing for a .crx or a
- *  manifest with its own key; that Fury made one, or reused the one it made. */
+ *  manifest with its own key; that XiumBrowser made one, or reused the one it made. */
 export function keyNote(t: T, source: KeySource | undefined, name: string, id: string | undefined): string {
   if (source === "generated") return t("ext.keyGenerated", { name, id: id ?? "?" });
   if (source === "saved") return t("ext.keySaved", { name, id: id ?? "?" });

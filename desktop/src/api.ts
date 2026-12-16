@@ -45,7 +45,7 @@ export interface MihomoNode {
 }
 
 /** Where the local automation API stands. `from_env` is set when the agent
- *  was started with FURY_API_PORT, which decides instead of Settings. */
+ *  was started with XIUMBROWSER_API_PORT, which decides instead of Settings. */
 export interface LocalApiStatus {
   enabled: boolean;
   port: number | null;
@@ -348,11 +348,11 @@ export interface AutomationManifest {
   requires: string[];
   entry: string;
   licence: string;
-  fury: string;
+  xiumbrowser: string;
   api?: number;
   /** Set when this build cannot run the package: `reason` names an
    *  `auto.compat.*` key, `needs` the version the package asked for. */
-  incompatible?: { reason: "newerFury" | "newerApi" | "olderApi" | "badFury"; needs: string } | null;
+  incompatible?: { reason: "newerXiumBrowser" | "newerApi" | "olderApi" | "badXiumBrowser"; needs: string } | null;
   path: string;
   is_builtin: boolean;
   inputs?: AutomationInputDef[];
@@ -540,7 +540,7 @@ export interface Usage {
   files: number;
 }
 
-/** Mirrors fury_shared::overrides::MachineOverrides. Every key optional. */
+/** Mirrors xiumbrowser_shared::overrides::MachineOverrides. Every key optional. */
 export interface MachineOverrides {
   ui_locale?: string;
   screen?: { width: number; height: number; device_pixel_ratio: number };
@@ -603,7 +603,7 @@ export interface Persona {
   screen: string;
   weight: number;
   source: string | null;
-  /** Not built in: captured here, fetched from the team, or FURY_PERSONAS. */
+  /** Not built in: captured here, fetched from the team, or XIUMBROWSER_PERSONAS. */
   own?: boolean;
 }
 
@@ -724,12 +724,12 @@ export interface Shell {
    *  different questions. */
   core_ready: boolean;
   /** The agent's own sentence about why there is none, when it has one — a
-   *  stale FURY_CORE reads nothing like a missing download. */
+   *  stale XIUMBROWSER_CORE reads nothing like a missing download. */
   core_problem: string | null;
   /** Installed, but a different Chrome from the one this version claims to
    *  be. core_ready is false with it, so the download bar shows. */
   core_outdated?: { have: string; need: number } | null;
-  /** The right Chrome, but an older Fury build of it than this version
+  /** The right Chrome, but an older XiumBrowser build of it than this version
    *  expects. Not blocking: core_ready stays true and profiles launch; the
    *  shell offers the new build. `have` is null for a core installed before
    *  releases were recorded. */
@@ -782,7 +782,7 @@ export interface LaunchResult {
   renewed?: boolean;
 }
 
-const TOKEN_KEY = "fury.token";
+const TOKEN_KEY = "xiumbrowser.token";
 
 // A build that once ran in the browser leaves a token behind in the webview's
 // data store, where it survives every later launch of the packaged app. The
@@ -791,7 +791,7 @@ const TOKEN_KEY = "fury.token";
 // copy nothing will ever expire. Drop it on sight.
 if (isDesktop && typeof localStorage !== "undefined") {
   localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem("fury.machine_id");
+  localStorage.removeItem("xiumbrowser.machine_id");
 }
 
 /** A profile a bulk action (warming, mirroring) could not take. `code` is
@@ -921,7 +921,7 @@ async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /** Stable per installation, so the lock list names the same browser each time. */
 function devMachineId(): string {
-  const key = "fury.machine_id";
+  const key = "xiumbrowser.machine_id";
   let id = localStorage.getItem(key);
   if (!id) {
     id = crypto.randomUUID();
@@ -1006,7 +1006,7 @@ export const api = {
   invitationEmailVerify: (url: string, code: string, emailCode: string): Promise<{ email_proof: string }> =>
     cmd("invitation_email_verify", { url, code, emailCode }),
   /** Eight digits from a member's public key as the server lists it, to
-   *  compare with what that person's own Fury shows (crypto::verify_code). */
+   *  compare with what that person's own XiumBrowser shows (crypto::verify_code). */
   verifyCode: (publicKey: string): Promise<string> => cmd<string>("verify_code", { publicKey }),
   /** This installation's own code, from the key it made or opened itself.
    *  Null when it has not seen that key (see own_verify_code). */
@@ -1513,7 +1513,7 @@ export const api = {
    *  a Chrome window opens and closes. Nothing is sent anywhere. */
   capturePersona: (): Promise<{ persona: Record<string, unknown> & { id: string }; problems: string[]; browser: string }> =>
     cmd("capture_persona"),
-  /** Writes it to ~/Downloads/fury-persona-<id>.json; returns the path. */
+  /** Writes it to ~/Downloads/xiumbrowser-persona-<id>.json; returns the path. */
   savePersonaFile: (persona: unknown): Promise<string> => cmd<string>("save_persona_file", { persona }),
   /** Keep a capture on this machine as a persona; returns its id. */
   usePersonaHere: (persona: unknown): Promise<string> => cmd<string>("use_persona_here", { persona }),

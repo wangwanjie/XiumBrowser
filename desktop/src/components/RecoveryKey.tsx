@@ -205,7 +205,7 @@ export function RecoveryBanners({ me, onOpenSettings }: { me: Me; onOpenSettings
   const [hasKey, setHasKey] = useState(true);
   const [later, setLater] = useState(() => {
     try {
-      return sessionStorage.getItem("fury.recoveryKeyLater") === "1";
+      return sessionStorage.getItem("xiumbrowser.recoveryKeyLater") === "1";
     } catch {
       return false;
     }
@@ -273,7 +273,7 @@ export function RecoveryBanners({ me, onOpenSettings }: { me: Me; onOpenSettings
             className="ghost"
             onClick={() => {
               try {
-                sessionStorage.setItem("fury.recoveryKeyLater", "1");
+                sessionStorage.setItem("xiumbrowser.recoveryKeyLater", "1");
               } catch {
                 /* this session only either way */
               }

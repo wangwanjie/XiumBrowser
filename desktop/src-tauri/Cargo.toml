@@ -1,9 +1,9 @@
 [package]
-name = "fury-desktop"
+name = "xiumbrowser-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Fury desktop shell"
+description = "XiumBrowser desktop shell"
 # keyring 4 requires a newer compiler than the rest of the workspace. Stated
 # here rather than raised workspace-wide: the agent and server should stay
 # buildable on older toolchains, and only this crate needs the newer one.
@@ -17,10 +17,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tar = "0.4"
 flate2 = "1"
-fury-shared = { path = "../../shared-rs" }
+xiumbrowser-shared = { path = "../../shared-rs" }
 # The agent address and the transport to it, shared with the agent so the two
 # cannot compute it differently. See platform-rs/src/dirs.rs.
-fury-platform = { path = "../../platform-rs" }
+xiumbrowser-platform = { path = "../../platform-rs" }
 
 tauri = { version = "2", features = [] }
 # Two copies of the shell would each keep a profile lock alive and each show a

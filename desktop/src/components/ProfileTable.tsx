@@ -141,7 +141,7 @@ export function ProfileTable({
 
   // Sorted here, before windowing, so the window is a slice of the sorted
   // list. Selection is by id, so a re-sort keeps what was ticked.
-  const sort = useSort<SortKey>("fury.sort.profiles", SORT_KEYS);
+  const sort = useSort<SortKey>("xiumbrowser.sort.profiles", SORT_KEYS);
   const profiles = sortRows(given, sort, (p, key) => {
     switch (key) {
       case "name":

@@ -27,7 +27,8 @@
 
 use std::sync::Mutex;
 
-const SERVICE: &str = "dev.fury.desktop";
+// XiumBrowser：与 tauri.conf.json 的 identifier 一致
+const SERVICE: &str = "cn.vanjay.XiumBrowser";
 
 /// Where the organisation key is remembered, keyed by server like the token.
 fn org_key_account(server_url: &str) -> String {

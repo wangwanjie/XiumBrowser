@@ -42,7 +42,7 @@ pub struct AutomationManifest {
     #[serde(default)]
     pub licence: String,
     #[serde(default)]
-    pub fury: String,
+    pub xiumbrowser: String,
     /// The automation API the package was written for (see
     /// [`AUTOMATION_API`]). Missing means 1, the API before the field existed.
     #[serde(default)]
@@ -60,8 +60,8 @@ pub struct AutomationManifest {
 }
 
 /// The automation API this build gives a package: the Local API endpoints it
-/// calls, the variables the runner sets (`FURY_API_PORT`, `FURY_PROFILE_IDS`,
-/// `FURY_HOME`, the inputs) and how the entry script is started.
+/// calls, the variables the runner sets (`XIUMBROWSER_API_PORT`, `XIUMBROWSER_PROFILE_IDS`,
+/// `XIUMBROWSER_HOME`, the inputs) and how the entry script is started.
 ///
 /// Raised when one of those changes so that a package written against the old
 /// one would break. [`OLDEST_AUTOMATION_API`] is raised with it only when this
@@ -78,7 +78,7 @@ pub const OLDEST_AUTOMATION_API: u32 = 1;
 /// asked for, as the card shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Incompatible {
-    /// `newerFury`, `newerApi`, `olderApi` or `badFury`: the end of an
+    /// `newerXiumBrowser`, `newerApi`, `olderApi` or `badXiumBrowser`: the end of an
     /// `auto.compat.*` key in the interface.
     pub reason: &'static str,
     pub needs: String,
@@ -86,9 +86,9 @@ pub struct Incompatible {
 
 /// `>=0.7.9`, `0.7.9`, `>=0.7` or `>=1` as (major, minor, patch); anything
 /// else is not a version. Only `>=` is accepted: a package says the oldest
-/// Fury it needs, and an upper bound would be a guess about releases that do
+/// XiumBrowser it needs, and an upper bound would be a guess about releases that do
 /// not exist yet; the `api` number covers breaking changes instead.
-fn min_fury(spec: &str) -> Option<(u32, u32, u32)> {
+fn min_xiumbrowser(spec: &str) -> Option<(u32, u32, u32)> {
     let v = spec.trim();
     let v = v.strip_prefix(">=").unwrap_or(v).trim();
     let mut parts = v.split('.');
@@ -101,7 +101,7 @@ fn min_fury(spec: &str) -> Option<(u32, u32, u32)> {
     parts.next().is_none().then_some(version)
 }
 
-fn compatibility(m: &AutomationManifest, fury_version: &str) -> Option<Incompatible> {
+fn compatibility(m: &AutomationManifest, xiumbrowser_version: &str) -> Option<Incompatible> {
     let api = m.api.unwrap_or(1);
     if api > AUTOMATION_API {
         return Some(Incompatible {
@@ -115,18 +115,18 @@ fn compatibility(m: &AutomationManifest, fury_version: &str) -> Option<Incompati
             needs: api.to_string(),
         });
     }
-    if m.fury.trim().is_empty() {
+    if m.xiumbrowser.trim().is_empty() {
         return None;
     }
-    let Some(needs) = min_fury(&m.fury) else {
+    let Some(needs) = min_xiumbrowser(&m.xiumbrowser) else {
         return Some(Incompatible {
-            reason: "badFury",
-            needs: m.fury.clone(),
+            reason: "badXiumBrowser",
+            needs: m.xiumbrowser.clone(),
         });
     };
-    let have = min_fury(fury_version).unwrap_or((u32::MAX, 0, 0));
+    let have = min_xiumbrowser(xiumbrowser_version).unwrap_or((u32::MAX, 0, 0));
     (needs > have).then(|| Incompatible {
-        reason: "newerFury",
+        reason: "newerXiumBrowser",
         needs: format!("{}.{}.{}", needs.0, needs.1, needs.2),
     })
 }
@@ -210,7 +210,7 @@ fn builtin_manifest() -> Result<Option<AutomationManifest>, ApiErr> {
 pub async fn automations_list() -> Result<Vec<AutomationManifest>, ApiErr> {
     let mut out: Vec<_> = builtin_manifest()?.into_iter().collect();
     scan_automations_dir(
-        &fury_platform::dirs::data_dir().join("automations"),
+        &xiumbrowser_platform::dirs::data_dir().join("automations"),
         &mut out,
     );
     Ok(out)
@@ -269,7 +269,7 @@ fn home_dir() -> Option<PathBuf> {
 /// never one inside the package.
 ///
 /// The package folder used to be searched first (`.venv/bin/python3`,
-/// `.venv/Scripts/python.exe`). An imported `.fury` is a zip from someone
+/// `.venv/Scripts/python.exe`). An imported `.xiumbrowser` is a zip from someone
 /// else, and on Windows an `.exe` in it runs as it is: the package chose the
 /// program that was started, and the approval screen never showed it.
 /// Dependencies go in the package's `vendor/` folder instead, which is on
@@ -446,13 +446,13 @@ pub async fn automations_run(req: RunRequest) -> Result<ActiveJobInfo, ApiErr> {
         return Err(ApiErr::coded(
             "auto.err.incompatible",
             format!(
-                "This automation does not work with this version of Fury ({}: {}).",
+                "This automation does not work with this version of XiumBrowser ({}: {}).",
                 why.reason, why.needs
             ),
         ));
     }
     validate_entry(&auto, req.approved_digest.as_deref())?;
-    // The port the agent is listening on, as Settings or FURY_API_PORT set
+    // The port the agent is listening on, as Settings or XIUMBROWSER_API_PORT set
     // it; then a knock to make sure it is really the API answering.
     let status: serde_json::Value = crate::agent::call("api.status", serde_json::json!({}))
         .await
@@ -495,9 +495,9 @@ pub async fn automations_run(req: RunRequest) -> Result<ActiveJobInfo, ApiErr> {
     cmd.env_clear();
     cmd.env("PATH", build_sanitized_path());
 
-    let fury_data = fury_platform::dirs::data_dir();
-    cmd.env("FURY_HOME", fury_data.display().to_string());
-    // HOME is intentionally NOT injected: fury.py reads the api-token from FURY_HOME, not HOME.
+    let xiumbrowser_data = xiumbrowser_platform::dirs::data_dir();
+    cmd.env("XIUMBROWSER_HOME", xiumbrowser_data.display().to_string());
+    // HOME is intentionally NOT injected: xiumbrowser.py reads the api-token from XIUMBROWSER_HOME, not HOME.
     // Injecting the host user's home directory would expose the operator's username and
     // filesystem layout to the automation child process, defeating env_clear() isolation.
     #[cfg(windows)]
@@ -560,24 +560,24 @@ pub async fn automations_run(req: RunRequest) -> Result<ActiveJobInfo, ApiErr> {
     }
 
     // Environment variables
-    cmd.env("FURY_API_PORT", port.to_string());
-    cmd.env("FURY_PROFILE_IDS", req.profile_ids.join(","));
+    cmd.env("XIUMBROWSER_API_PORT", port.to_string());
+    cmd.env("XIUMBROWSER_PROFILE_IDS", req.profile_ids.join(","));
     if let Some(ref proxies) = req.bulk_proxies {
-        cmd.env("FURY_BULK_PROXIES", proxies);
+        cmd.env("XIUMBROWSER_BULK_PROXIES", proxies);
     }
     if let Some(ref pm) = req.proxy_mode {
-        cmd.env("FURY_PROXY_MODE", pm);
+        cmd.env("XIUMBROWSER_PROXY_MODE", pm);
     }
     if let Some(c) = req.concurrency {
-        cmd.env("FURY_CONCURRENCY", c.to_string());
+        cmd.env("XIUMBROWSER_CONCURRENCY", c.to_string());
     }
-    // Note: custom_user_agent is intentionally not injected to preserve Fury's C++ persona spoofing
+    // Note: custom_user_agent is intentionally not injected to preserve XiumBrowser's C++ persona spoofing
     if let Some(ref inputs) = req.custom_inputs {
         if let Ok(json_str) = serde_json::to_string(inputs) {
-            cmd.env("FURY_INPUTS_JSON", json_str);
+            cmd.env("XIUMBROWSER_INPUTS_JSON", json_str);
         }
         for (k, v) in inputs {
-            let env_key = format!("FURY_INPUT_{}", k.to_uppercase());
+            let env_key = format!("XIUMBROWSER_INPUT_{}", k.to_uppercase());
             let val_str = match v {
                 serde_json::Value::String(s) => s.clone(),
                 serde_json::Value::Bool(b) => b.to_string(),
@@ -877,7 +877,7 @@ fn package_files(root: &Path) -> Result<Vec<(String, PathBuf, u64)>, ApiErr> {
             .replace(std::path::MAIN_SEPARATOR, "/");
         if item.path_is_symlink() {
             return Err(ApiErr::local(format!(
-                "This package contains a link ({rel}). Fury does not run packages with links: what a link points to can change after you approve it."
+                "This package contains a link ({rel}). XiumBrowser does not run packages with links: what a link points to can change after you approve it."
             )));
         }
         if item.file_type().is_file() {
@@ -1031,7 +1031,7 @@ fn import_named(
     import_zip(
         reader,
         stem,
-        &fury_platform::dirs::data_dir().join("automations"),
+        &xiumbrowser_platform::dirs::data_dir().join("automations"),
     )
 }
 
@@ -1079,7 +1079,7 @@ async fn export_zip<W: Write + std::io::Seek>(id: &str, output: W) -> Result<W, 
                 continue;
             }
             let base = file.file_name().to_string_lossy();
-            if base.starts_with('.') || base.ends_with(".pyc") || base.ends_with(".fury") {
+            if base.starts_with('.') || base.ends_with(".pyc") || base.ends_with(".xiumbrowser") {
                 continue;
             }
             let path = file
@@ -1279,21 +1279,21 @@ mod tests {
         }
     }
 
-    fn manifest(fury: &str, api: Option<u32>) -> AutomationManifest {
+    fn manifest(xiumbrowser: &str, api: Option<u32>) -> AutomationManifest {
         let mut m: AutomationManifest = serde_json::from_str(MANIFEST).unwrap();
-        m.fury = fury.into();
+        m.xiumbrowser = xiumbrowser.into();
         m.api = api;
         m
     }
 
     #[test]
-    fn a_package_says_the_oldest_fury_it_needs() {
-        assert_eq!(min_fury(">=0.7.9"), Some((0, 7, 9)));
-        assert_eq!(min_fury("0.7.9"), Some((0, 7, 9)));
-        assert_eq!(min_fury(">= 0.7"), Some((0, 7, 0)));
-        assert_eq!(min_fury(">=1"), Some((1, 0, 0)));
+    fn a_package_says_the_oldest_xiumbrowser_it_needs() {
+        assert_eq!(min_xiumbrowser(">=0.7.9"), Some((0, 7, 9)));
+        assert_eq!(min_xiumbrowser("0.7.9"), Some((0, 7, 9)));
+        assert_eq!(min_xiumbrowser(">= 0.7"), Some((0, 7, 0)));
+        assert_eq!(min_xiumbrowser(">=1"), Some((1, 0, 0)));
         for bad in ["", ">=", "<0.8", "^0.7", "0.7.x", "0.7.9.1", "0..1", "latest", ">=0.7.9-beta"] {
-            assert_eq!(min_fury(bad), None, "{bad}");
+            assert_eq!(min_xiumbrowser(bad), None, "{bad}");
         }
 
         assert_eq!(compatibility(&manifest("", None), "0.7.11"), None);
@@ -1301,14 +1301,14 @@ mod tests {
         assert_eq!(compatibility(&manifest(">=0.7.11", Some(1)), "0.7.11"), None);
         assert_eq!(
             compatibility(&manifest(">=0.7.12", None), "0.7.11"),
-            Some(Incompatible { reason: "newerFury", needs: "0.7.12".into() })
+            Some(Incompatible { reason: "newerXiumBrowser", needs: "0.7.12".into() })
         );
         assert_eq!(
             compatibility(&manifest(">=0.10", None), "0.7.11"),
-            Some(Incompatible { reason: "newerFury", needs: "0.10.0".into() }),
+            Some(Incompatible { reason: "newerXiumBrowser", needs: "0.10.0".into() }),
             "compared as numbers, not as text"
         );
-        assert_eq!(compatibility(&manifest("soon", None), "0.7.11").unwrap().reason, "badFury");
+        assert_eq!(compatibility(&manifest("soon", None), "0.7.11").unwrap().reason, "badXiumBrowser");
     }
 
     #[test]

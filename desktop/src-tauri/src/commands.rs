@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use fury_shared::api::{ProfileSummary, ProjectSummary};
+use xiumbrowser_shared::api::{ProfileSummary, ProjectSummary};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -338,7 +338,7 @@ pub struct Shell {
     /// A core is installed but it is a different Chrome from the one this
     /// version claims to be: `{ have, need }`. core_ready is false with it.
     pub core_outdated: Option<serde_json::Value>,
-    /// The right Chrome, an older Fury build of it: `{ have, need }`, with
+    /// The right Chrome, an older XiumBrowser build of it: `{ have, need }`, with
     /// `have` null when the release was never recorded. core_ready stays true.
     pub core_stale: Option<serde_json::Value>,
     /// This build, for the About panel and for any bug report that follows it.
@@ -524,7 +524,7 @@ pub async fn disconnect_server(state: State<'_, AppState>) -> Result<Shell, ApiE
 pub async fn set_server(state: State<'_, AppState>, url: String) -> R<Shell> {
     let normalised = settings::normalise_server_url(&url).map_err(ApiErr::local)?;
 
-    // /v1/me with no token. A Fury server answers exactly 401 with
+    // /v1/me with no token. A XiumBrowser server answers exactly 401 with
     // {"error":"unauthenticated"} — see server/src/error.rs. Checking for that
     // pair rather than "some JSON with an error key" matters: half the APIs on
     // the internet return an error object, and accepting one of those here would
@@ -550,16 +550,16 @@ pub async fn set_server(state: State<'_, AppState>, url: String) -> R<Shell> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok());
 
-    let looks_like_fury = status == reqwest::StatusCode::UNAUTHORIZED
+    let looks_like_xiumbrowser = status == reqwest::StatusCode::UNAUTHORIZED
         && body
             .as_ref()
             .and_then(|v| v.get("error"))
             .and_then(serde_json::Value::as_str)
             == Some("unauthenticated");
 
-    if !looks_like_fury {
+    if !looks_like_xiumbrowser {
         return Err(ApiErr::local(format!(
-            "{normalised} answered ({status}) but does not look like a Fury server."
+            "{normalised} answered ({status}) but does not look like a XiumBrowser server."
         )));
     }
 
@@ -816,7 +816,7 @@ fn forget_recovery(state: &State<'_, AppState>) {
 /// the app. Answers with the second step the server chose.
 #[tauri::command]
 pub async fn recovery_start(state: State<'_, AppState>, email: String, code: String, lang: String) -> R<serde_json::Value> {
-    let raw = fury_shared::recovery::parse(&code)
+    let raw = xiumbrowser_shared::recovery::parse(&code)
         .map_err(|_| ApiErr::coded("err.recoveryCodeFormat", "That is not a recovery key: it has 52 letters and digits in groups of four."))?;
     let email = email.trim().to_string();
     let server = state.settings.lock().unwrap().server_url.clone().unwrap_or_default();
@@ -842,7 +842,7 @@ pub async fn recovery_start(state: State<'_, AppState>, email: String, code: Str
         let s = state.settings.lock().unwrap();
         (settings::machine_name(), s.machine_id.clone())
     };
-    let auth = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(fury_shared::recovery::auth(&raw)) };
+    let auth = { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(xiumbrowser_shared::recovery::auth(&raw)) };
     let v: serde_json::Value = state
         .call(
             reqwest::Method::POST,
@@ -952,9 +952,9 @@ pub async fn save_recovery_file(state: State<'_, AppState>, code: String, email:
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
         .collect();
-    let path = dir.join(format!("fury-recovery-key-{host}.txt"));
+    let path = dir.join(format!("xiumbrowser-recovery-key-{host}.txt"));
     let text = format!(
-        "Fury recovery key / Ключ восстановления Fury\n\n{code}\n\nServer / Сервер: {server}\nAccount / Аккаунт: {email}\n\n\
+        "XiumBrowser recovery key / Ключ восстановления XiumBrowser\n\n{code}\n\nServer / Сервер: {server}\nAccount / Аккаунт: {email}\n\n\
          Sign-in screen > \"Forgot password?\". Keep this away from the computer it was made on.\n\
          Экран входа > «Забыли пароль?». Храните не на том компьютере, где ключ создан.\n"
     );
@@ -1483,7 +1483,7 @@ pub struct UiProfile {
     /// Machine fields pinned by hand over the persona. Round-tripped by the
     /// editor like the two above.
     #[serde(default)]
-    pub overrides: fury_shared::overrides::MachineOverrides,
+    pub overrides: xiumbrowser_shared::overrides::MachineOverrides,
     /// Local profiles only; a server row carries none.
     #[serde(default)]
     pub blocklists: Vec<String>,
@@ -1803,7 +1803,7 @@ pub async fn profiles(
 
 /// Serde already spells these the way the interface expects; going through it
 /// keeps one definition rather than a second list that can drift.
-fn perm_name(p: &fury_shared::rbac::Perm) -> String {
+fn perm_name(p: &xiumbrowser_shared::rbac::Perm) -> String {
     serde_json::to_value(p)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
@@ -1824,7 +1824,7 @@ struct LockGrant {
     lock_token: String,
     expires_at: String,
     restrictions: serde_json::Value,
-    spec: fury_shared::api::LaunchSpec,
+    spec: xiumbrowser_shared::api::LaunchSpec,
 }
 
 /// Open a profile.
@@ -2016,7 +2016,7 @@ async fn launch_from_spec(state: &AppState, grant: &LockGrant, cdp: bool, show: 
         }
     }
 
-    let seed = fury_shared::persona::seed::from_hex(&spec.fp_seed).ok_or_else(|| {
+    let seed = xiumbrowser_shared::persona::seed::from_hex(&spec.fp_seed).ok_or_else(|| {
         ApiErr::local("The server sent a fingerprint seed this version cannot read.")
     })?;
 
@@ -2029,7 +2029,7 @@ async fn launch_from_spec(state: &AppState, grant: &LockGrant, cdp: bool, show: 
         "notes": "",
         "tags": [],
         "persona_id": spec.persona_id,
-        "fp_seed": fury_shared::persona::seed::to_i64(seed),
+        "fp_seed": xiumbrowser_shared::persona::seed::to_i64(seed),
         "proxy": {
             "id": spec.proxy.id.to_string(),
             "name": "",
@@ -2300,7 +2300,7 @@ pub async fn remove_member(
         .await?;
 
     let generation = material.get("generation").and_then(|v| v.as_i64()).unwrap_or(0);
-    let new_key = fury_shared::keys::new_org_key();
+    let new_key = xiumbrowser_shared::keys::new_org_key();
 
     // Sealed to everyone who stays. A member left out of this list is a member
     // locked out of the organisation, and nothing later can repair it except
@@ -2339,7 +2339,7 @@ pub async fn remove_member(
     // the team under a key nobody held any more.
     //
     // What the old key does not open is named, not fatal. It is already lost
-    // -- an earlier rotation by a Fury that did not carry it over -- and one
+    // -- an earlier rotation by a XiumBrowser that did not carry it over -- and one
     // such profile must not block removing somebody for good. The server
     // refuses anything left out WITHOUT being named.
     let list = |name: &str| -> Vec<serde_json::Value> {
@@ -2666,7 +2666,7 @@ pub async fn save_credential(
     // of the person who typed it rather than at the moment they need to log in.
     let totp = match field("totp").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
         Some(raw) => Some(
-            fury_shared::totp::Totp::parse(&raw)
+            xiumbrowser_shared::totp::Totp::parse(&raw)
                 .map_err(|e| ApiErr::local(e.to_string()))?
                 .to_uri(),
         ),
@@ -2791,7 +2791,7 @@ pub async fn totp_code(
         .filter(|v| !v.is_empty())
         .ok_or_else(|| ApiErr::local("This login has no two-factor seed."))?;
 
-    let totp = fury_shared::totp::Totp::parse(seed).map_err(|e| ApiErr::local(e.to_string()))?;
+    let totp = xiumbrowser_shared::totp::Totp::parse(seed).map_err(|e| ApiErr::local(e.to_string()))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2817,7 +2817,7 @@ pub async fn proxies(
     // Reshaped into what the local store returns, so the interface has one
     // proxy and not two. The password is absent rather than empty: the server
     // never sends it, and a blank string would read as "no password set".
-    let remote: Vec<fury_shared::api::ProxySummary> = state
+    let remote: Vec<xiumbrowser_shared::api::ProxySummary> = state
         .call(reqwest::Method::GET, "/v1/proxies", Body::None, true)
         .await?;
     Ok(serde_json::Value::Array(
@@ -2897,7 +2897,7 @@ pub async fn save_proxy(
     })?;
 
     let field = |k: &str| proxy.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    let mut credentials = fury_shared::api::ProxyCredentials {
+    let mut credentials = xiumbrowser_shared::api::ProxyCredentials {
         username: field("username").filter(|v| !v.is_empty()),
         password: field("password").filter(|v| !v.is_empty()),
     };
@@ -2980,7 +2980,7 @@ async fn stored_proxy_credentials(
     state: &State<'_, AppState>,
     org_key: &[u8; 32],
     id: &str,
-) -> R<(serde_json::Value, fury_shared::api::ProxyCredentials)> {
+) -> R<(serde_json::Value, xiumbrowser_shared::api::ProxyCredentials)> {
     let sealed: serde_json::Value = state
         .call(reqwest::Method::GET, &format!("/v1/proxies/{id}/credentials"), Body::None, true)
         .await?;
@@ -3190,11 +3190,11 @@ pub async fn save_profile(
         }
         let mut body = body;
         body["persona_id"] = serde_json::json!(s("persona_id"));
-        body["fp_seed"] = serde_json::json!(fury_shared::persona::seed::to_hex(seed));
+        body["fp_seed"] = serde_json::json!(xiumbrowser_shared::persona::seed::to_hex(seed));
         // The start a new local profile gets in the agent, for a team one: the
         // server stores overrides and holds no opinion about them.
-        if let Some(persona) = fury_shared::catalogue::all().into_iter().find(|p| p.id == s("persona_id")) {
-            let mut overrides: fury_shared::overrides::MachineOverrides =
+        if let Some(persona) = xiumbrowser_shared::catalogue::all().into_iter().find(|p| p.id == s("persona_id")) {
+            let mut overrides: xiumbrowser_shared::overrides::MachineOverrides =
                 serde_json::from_value(body["overrides"].clone()).unwrap_or_default();
             overrides.settle_for_new_profile(&persona);
             body["overrides"] = serde_json::to_value(&overrides).unwrap_or(body["overrides"].clone());
@@ -3600,9 +3600,9 @@ pub async fn create_profiles(
         one["name"] = serde_json::json!(pattern.replace("{n}", &i.to_string()));
         if pick {
             one["persona_id"] =
-                serde_json::json!(fury_shared::catalogue::pick_weighted_on(
+                serde_json::json!(xiumbrowser_shared::catalogue::pick_weighted_on(
                 rand::random(),
-                fury_shared::catalogue::host_os(),
+                xiumbrowser_shared::catalogue::host_os(),
             )
             .id);
         }
@@ -3672,7 +3672,7 @@ pub async fn clone_profile(
 /// to say to the operator about a paste that did not match.
 #[tauri::command]
 pub fn parse_proxy_line(line: String) -> Option<serde_json::Value> {
-    let p = fury_shared::proxy_list::parse_line(&line).ok()?;
+    let p = xiumbrowser_shared::proxy_list::parse_line(&line).ok()?;
     Some(serde_json::json!({
         "kind": p.scheme,
         "host": p.host,
@@ -3701,7 +3701,7 @@ pub async fn sniff_proxy_kind(host: String, port: u16) -> R<serde_json::Value> {
 }
 
 /// The local automation API's switch (agent/src/http.rs): whether it is on,
-/// on which port, and whether FURY_API_PORT decides instead.
+/// on which port, and whether XIUMBROWSER_API_PORT decides instead.
 #[tauri::command]
 pub async fn local_api_status() -> R<serde_json::Value> {
     Ok(crate::agent::call("api.status", serde_json::json!({})).await?)
@@ -3752,7 +3752,7 @@ pub async fn import_proxies(
     let prefix = name_prefix.trim();
     let mut saved = Vec::new();
     let mut rejected = Vec::new();
-    for (line, parsed) in fury_shared::proxy_list::parse_block(&text) {
+    for (line, parsed) in xiumbrowser_shared::proxy_list::parse_block(&text) {
         match parsed {
             Ok(p) => {
                 let name = if prefix.is_empty() {
@@ -4213,7 +4213,7 @@ pub async fn kept_personas(state: State<'_, AppState>) -> R<serde_json::Value> {
         } else {
             None
         };
-    let dir = fury_platform::dirs::data_dir().join("personas");
+    let dir = xiumbrowser_platform::dirs::data_dir().join("personas");
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -4238,9 +4238,9 @@ pub async fn kept_personas(state: State<'_, AppState>) -> R<serde_json::Value> {
 /// (agent/src/personas.rs), unchanged files left alone.
 fn keep_persona_here(persona: &serde_json::Value) -> R<String> {
     let id = persona_id(persona)?.to_string();
-    serde_json::from_value::<fury_shared::persona::Persona>(persona.clone())
+    serde_json::from_value::<xiumbrowser_shared::persona::Persona>(persona.clone())
         .map_err(|e| ApiErr::local(format!("this is not a persona the agent can read: {e}")))?;
-    let dir = fury_platform::dirs::data_dir().join("personas");
+    let dir = xiumbrowser_platform::dirs::data_dir().join("personas");
     std::fs::create_dir_all(&dir).map_err(|e| ApiErr::local(format!("Could not create {}: {e}", dir.display())))?;
     let path = dir.join(format!("{id}.json"));
     let text = serde_json::to_string_pretty(&persona).map_err(|e| ApiErr::local(e.to_string()))?;
@@ -4258,7 +4258,7 @@ pub async fn save_persona_file(persona: serde_json::Value) -> R<String> {
         .ok_or_else(|| ApiErr::local("no home directory"))?;
     let dir = std::path::Path::new(&home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| ApiErr::local(format!("Could not create {}: {e}", dir.display())))?;
-    let path = dir.join(format!("fury-persona-{id}.json"));
+    let path = dir.join(format!("xiumbrowser-persona-{id}.json"));
     let text = serde_json::to_string_pretty(&persona).map_err(|e| ApiErr::local(e.to_string()))?;
     std::fs::write(&path, text).map_err(|e| ApiErr::local(format!("Could not write {}: {e}", path.display())))?;
     Ok(path.display().to_string())
@@ -4456,7 +4456,7 @@ pub async fn save_server_kit(dir: String) -> Result<serde_json::Value, ApiErr> {
         // The parent has to exist first. tar::Entry::unpack writes exactly the
         // path it is given and does not create directories on the way, so the
         // very first entry — server/Cargo.toml — failed with "failed to unpack
-        // into .../fury-server/server/Cargo.toml" on a directory that was never
+        // into .../xiumbrowser-server/server/Cargo.toml" on a directory that was never
         // made. Found by pressing the button; the code and the types were happy.
         let target = dir.join(&path);
         if let Some(parent) = target.parent() {
@@ -4708,9 +4708,9 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             // PermSet is a bitmask with no iterator, so the names are filtered
             // out of the canonical list rather than invented here -- one
             // spelling of a permission in this repository, not two.
-            permissions: fury_shared::rbac::Perm::ALL
+            permissions: xiumbrowser_shared::rbac::Perm::ALL
                 .iter()
-                .filter(|p| fury_shared::rbac::PermSet(r.permissions).has(**p))
+                .filter(|p| xiumbrowser_shared::rbac::PermSet(r.permissions).has(**p))
                 .map(perm_name)
                 .collect(),
             blocklists: Vec::new(),
@@ -4792,8 +4792,8 @@ fn upload_body(me: &crate::agent::LocalProfile, proxy_id: Option<String>) -> ser
         "name": me.name,
         "tags": me.tags,
         "persona_id": me.persona_id,
-        "fp_seed": fury_shared::persona::seed::to_hex(
-            fury_shared::persona::seed::from_i64(me.fp_seed),
+        "fp_seed": xiumbrowser_shared::persona::seed::to_hex(
+            xiumbrowser_shared::persona::seed::from_i64(me.fp_seed),
         ),
         "timezone": me.timezone.clone().unwrap_or_default(),
         "languages": me.languages.clone().unwrap_or_default(),
@@ -4889,7 +4889,7 @@ pub async fn upload_profile(
                 })
                 .and_then(|x| x.get("id").and_then(|v| v.as_str()).map(str::to_string));
 
-            let credentials = fury_shared::api::ProxyCredentials {
+            let credentials = xiumbrowser_shared::api::ProxyCredentials {
                 username: p.username.clone().filter(|v| !v.is_empty()),
                 password: p.password.clone().filter(|v| !v.is_empty()),
             };
@@ -5070,7 +5070,7 @@ pub async fn take_profile(
     project_id: Option<String>,
 ) -> R<serde_json::Value> {
     if !team_mode(&state) {
-        return Err(ApiErr::local("This Fury is not connected to a team server."));
+        return Err(ApiErr::local("This XiumBrowser is not connected to a team server."));
     }
     let org_key = state.org_key().ok_or_else(|| {
         ApiErr::local(
@@ -5194,11 +5194,11 @@ impl From<&UiProfile> for TakenRow {
 /// machine, the seed and the exit, plus what a team launch does not need and a
 /// profile here keeps from the list row: notes, tags, stage, the proxy's name.
 fn take_record(
-    spec: &fury_shared::api::LaunchSpec,
+    spec: &xiumbrowser_shared::api::LaunchSpec,
     row: &TakenRow,
-    credentials: &fury_shared::api::ProxyCredentials,
+    credentials: &xiumbrowser_shared::api::ProxyCredentials,
 ) -> R<serde_json::Value> {
-    let seed = fury_shared::persona::seed::from_hex(&spec.fp_seed)
+    let seed = xiumbrowser_shared::persona::seed::from_hex(&spec.fp_seed)
         .ok_or_else(|| ApiErr::local("The server sent a fingerprint seed this version cannot read."))?;
     Ok(serde_json::json!({
         "id": "",
@@ -5208,7 +5208,7 @@ fn take_record(
         "tags": row.tags,
         "status": row.status,
         "persona_id": spec.persona_id,
-        "fp_seed": fury_shared::persona::seed::to_i64(seed),
+        "fp_seed": xiumbrowser_shared::persona::seed::to_i64(seed),
         "proxy": {
             "id": "",
             "name": row.proxy_name,
@@ -5236,7 +5236,7 @@ mod take_tests {
 
     #[test]
     fn a_team_profile_becomes_a_local_record_with_its_seed_exact() {
-        let spec: fury_shared::api::LaunchSpec = serde_json::from_value(serde_json::json!({
+        let spec: xiumbrowser_shared::api::LaunchSpec = serde_json::from_value(serde_json::json!({
             "profile_id": "019fd000-0000-7000-8000-000000000001",
             "name": "Reddit 1",
             "persona_id": "win11-chrome",
@@ -5257,7 +5257,7 @@ mod take_tests {
             status: "warming".into(),
             proxy_name: "PL exit".into(),
         };
-        let creds = fury_shared::api::ProxyCredentials { username: Some("u".into()), password: Some("p".into()) };
+        let creds = xiumbrowser_shared::api::ProxyCredentials { username: Some("u".into()), password: Some("p".into()) };
         let r = take_record(&spec, &row, &creds).unwrap();
         assert_eq!(r["fp_seed"].as_i64().map(|v| v as u64), Some(0xeeddccbbaa998877));
         assert_eq!((r["notes"].as_str(), r["status"].as_str()), (Some("warmed"), Some("warming")));
@@ -5309,7 +5309,7 @@ mod upload_tests {
         // the local store holds. A seed that survives the trip as a different
         // number is a warmed account with a different machine.
         assert_eq!(
-            fury_shared::persona::seed::from_hex(seed),
+            xiumbrowser_shared::persona::seed::from_hex(seed),
             Some(4985899071852176304u64),
         );
     }
@@ -5323,7 +5323,7 @@ mod upload_tests {
         let body = upload_body(&p, Some("p".into()));
         let seed = body["fp_seed"].as_str().unwrap();
         assert_eq!(
-            fury_shared::persona::seed::from_hex(seed),
+            xiumbrowser_shared::persona::seed::from_hex(seed),
             Some((-1234567890123456789i64) as u64),
         );
     }

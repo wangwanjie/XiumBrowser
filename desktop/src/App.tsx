@@ -31,7 +31,6 @@ import { ShareDialog } from "./components/ShareDialog";
 import { CsvImport } from "./components/CsvImport";
 import { AntidetectImport } from "./components/AntidetectImport";
 import { IconButton } from "./components/Icon";
-import { DonateBanner, takeDonateTurn } from "./components/DonateBanner";
 import { useTheme } from "./theme";
 import { exitSharing } from "./consistency";
 import { countryPrefix } from "./flag";
@@ -68,12 +67,6 @@ export function App() {
   // and whether there is a live session. In local mode there is no session and
   // no account — that is the point of it.
   const [shell, setShell] = useState<Shell | null>(null);
-  // The request for donations, once after an update and at most every two
-  // weeks (components/DonateBanner.tsx).
-  const [donate, setDonate] = useState(false);
-  useEffect(() => {
-    if (shell?.version) setDonate(takeDonateTurn(shell.version));
-  }, [shell?.version]);
   // Redeeming an invitation is reachable from the sign-in screen and, unlike
   // it, works before this machine has a server configured — the code carries
   // the address. So it is its own state rather than a branch of `signed_in`.
@@ -109,7 +102,7 @@ export function App() {
   const [update, setUpdate] = useState<Awaited<ReturnType<typeof api.checkUpdate>> | null>(null);
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(() => {
     try {
-      return localStorage.getItem("fury.update.dismissed");
+      return localStorage.getItem("xiumbrowser.update.dismissed");
     } catch {
       return null;
     }
@@ -120,7 +113,7 @@ export function App() {
   // (14.10.2026). A server without `server_version` predates 0.4.2.
   const [dismissedServer, setDismissedServer] = useState<string | null>(() => {
     try {
-      return localStorage.getItem("fury.serverUpdate.dismissed");
+      return localStorage.getItem("xiumbrowser.serverUpdate.dismissed");
     } catch {
       return null;
     }
@@ -155,7 +148,7 @@ export function App() {
   useEffect(() => {
     let off = false;
     try {
-      off = localStorage.getItem("fury.update.auto") === "off";
+      off = localStorage.getItem("xiumbrowser.update.auto") === "off";
     } catch {
       /* default: on */
     }
@@ -472,7 +465,7 @@ export function App() {
   if (fatal) {
     return (
       <div className="splash">
-        <div>Fury</div>
+        <div>XiumBrowser</div>
         <p className="error" style={{ maxWidth: 460, marginTop: "var(--s-4)" }}>
           {fatal}
         </p>
@@ -483,7 +476,7 @@ export function App() {
     );
   }
 
-  if (!shell) return <div className="splash">Fury</div>;
+  if (!shell) return <div className="splash">XiumBrowser</div>;
 
   if (signingUp) {
     return (
@@ -783,7 +776,7 @@ export function App() {
           // The whole path, not a bare name: a bare name used to land in the
           // agent's working directory, where nobody would look for it. The
           // agent still sends a bare name to Downloads if one is typed.
-          const file = `${active.name.replace(/[^\w.-]+/g, "-")}.fury`;
+          const file = `${active.name.replace(/[^\w.-]+/g, "-")}.xiumbrowser`;
           const where = await api.exportDir().catch(() => null);
           const path = await ask({
             title: t("ex.exportTitle"),
@@ -850,7 +843,6 @@ export function App() {
         onView={setView}
         onNewProfile={() => setEditing(null)}
         onSettings={() => { setSettingsTab("general"); setSettingsOpen(true); }}
-        onSupport={() => { setSettingsTab("about"); setSettingsOpen(true); }}
         onRenameProject={async (p) => {
           const name = await ask({
             title: t("proj.rename"),
@@ -1148,7 +1140,7 @@ export function App() {
             confusing failure into a five-minute errand. */}
         {/* Two different situations, and they used to share one bar.
             A browser that is not installed blocks everything and needs a
-            download. A FURY_CORE naming a deleted build blocks nothing any more
+            download. A XIUMBROWSER_CORE naming a deleted build blocks nothing any more
             — it is ignored — but it is somebody's leftover and will confuse
             them again next week, so it is worth saying without shouting. */}
         {/* A button rather than a command to paste. The browser is a second,
@@ -1216,9 +1208,8 @@ export function App() {
           </div>
         )}
 
-        {donate && <DonateBanner version={shell?.version} onClose={() => setDonate(false)} />}
 
-        {/* A newer Fury. The check used to sit behind a button on the About
+        {/* A newer XiumBrowser. The check used to sit behind a button on the About
             screen, so nobody saw a release unless they went looking: the
             owner ran 0.2.10 for a week of releases and asked why the
             application never said (08.10.2026). Checked at start and every
@@ -1257,7 +1248,7 @@ export function App() {
               disabled={!!installing}
               onClick={() => {
                 try {
-                  localStorage.setItem("fury.update.dismissed", update.latest ?? "");
+                  localStorage.setItem("xiumbrowser.update.dismissed", update.latest ?? "");
                 } catch {
                   /* a private window: dismissed for this session only */
                 }
@@ -1311,7 +1302,7 @@ export function App() {
               <button
                 className="ghost"
                 onClick={() =>
-                  void api.openUrl("https://github.com/furyteamtop/fury-antidetect-browser/blob/main/docs/14-team-server.md")
+                  void api.openUrl("https://github.com/wangwanjie/XiumBrowser/blob/main/docs/14-team-server.md")
                 }
               >
                 {t("app.serverUpdateSteps")}
@@ -1320,7 +1311,7 @@ export function App() {
                 className="ghost"
                 onClick={() => {
                   try {
-                    localStorage.setItem("fury.serverUpdate.dismissed", latest);
+                    localStorage.setItem("xiumbrowser.serverUpdate.dismissed", latest);
                   } catch {
                     /* a private window: dismissed for this session only */
                   }

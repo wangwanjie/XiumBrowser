@@ -30,10 +30,10 @@ const TAB_LABEL: Record<UsersTab, Key> = {
   audit: "team.tabAudit",
 };
 /** The tab last open, so coming back to Users lands where one left. */
-const TAB_KEY = "fury.usersTab";
+const TAB_KEY = "xiumbrowser.usersTab";
 
-/** Where a newcomer downloads Fury, in the instructions sent with a code. */
-const FURY_SITE = "https://furybrowser.dev";
+/** 邀请说明里给新成员的下载地址：XiumBrowser 的 GitHub Releases 页。 */
+const XIUMBROWSER_SITE = "https://github.com/wangwanjie/XiumBrowser/releases";
 
 /** What being let into a project means: see it, open the profiles in it, and
  *  edit them. Not `reveal_secrets`, not `manage_access`, not deletion — those
@@ -239,7 +239,7 @@ export function Users({
 
   // A rotation carries every profile, bundle and saved login over to the new
   // key, except what the old key could not open: lost already, to a rotation
-  // by a Fury that did not carry them. Said, because it is otherwise silent.
+  // by a XiumBrowser that did not carry them. Said, because it is otherwise silent.
   const noteUnreadable = (out: { unreadable?: number } | null) => {
     if (out?.unreadable) setError(t("team.rotateUnreadable", { n: String(out.unreadable) }));
   };
@@ -590,7 +590,7 @@ export function Users({
                     </div>
                     {sending && (() => {
                       // Everything the person needs on the other end, in the order
-                      // the screens ask for it: where to get Fury, which button,
+                      // the screens ask for it: where to get XiumBrowser, which button,
                       // which server, the code, the password warning, and that they
                       // still have to be let in -- the step a newcomer cannot see.
                       const text = t("team.msgBody", {
@@ -631,7 +631,7 @@ export function Users({
                               onClick={() =>
                                 void api
                                   .openUrl(
-                                    `https://t.me/share/url?url=${encodeURIComponent(FURY_SITE)}&text=${encodeURIComponent(text)}`,
+                                    `https://t.me/share/url?url=${encodeURIComponent(XIUMBROWSER_SITE)}&text=${encodeURIComponent(text)}`,
                                   )
                                   .catch((e) => setError(say(e)))
                               }
@@ -1171,7 +1171,7 @@ function roleWhat(role: string): "role.ownerWhat" | "role.adminWhat" | "role.man
  *  they are let in, so the Let in dialog has those projects ticked already.
  *  Local, because it is a convenience for the person who sent the invite and
  *  not something the server needs to hold. */
-const INVITED = "fury.invitedFor";
+const INVITED = "xiumbrowser.invitedFor";
 
 function invitedFor(email: string): string[] {
   try {
@@ -1198,7 +1198,7 @@ function rememberInvite(email: string, project: string, accessRole: string) {
 
 /** The organisation role the invitation was sent on, kept beside the projects
  *  and for the same reason. One that has since been deleted is dropped. */
-const INVITED_ROLE = "fury.invitedRole";
+const INVITED_ROLE = "xiumbrowser.invitedRole";
 
 function invitedRole(email: string, roles: AccessRole[]): string {
   try {

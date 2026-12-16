@@ -36,7 +36,7 @@ function letterError(message: string): Key | null {
   return null;
 }
 
-/** Redeeming an invitation — how every account on a Fury server begins.
+/** Redeeming an invitation — how every account on a XiumBrowser server begins.
  *
  *  Two steps, deliberately. The code is checked first and what it is for is
  *  shown ("you are joining My team as owner") before anyone chooses a password:

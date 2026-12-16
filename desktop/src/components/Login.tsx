@@ -84,7 +84,7 @@ export function Login({
         // Told, not blocked: the sign-in stands, and Settings has the
         // enrolment. Locking people out the day a policy changes is how
         // policies get turned off.
-        sessionStorage.setItem("fury.mustEnrolTotp", "1");
+        sessionStorage.setItem("xiumbrowser.mustEnrolTotp", "1");
       }
       // Unlocking is not the same as signing in, and it is only the second one
       // that this call finishing means. A member whose key has not been handed
