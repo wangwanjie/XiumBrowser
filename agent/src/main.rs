@@ -405,7 +405,8 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
 
     // What the app sets from the profile's name (patch 0904: the window title
     // and the Windows taskbar), for checking it without the app.
-    if let Some(name) = opt("--profile-name").as_deref().and_then(crate::dock::display_name) {
+    // 与应用同样经过 window_label：长名称中间省略，保留末尾的区分部分。
+    if let Some(name) = opt("--profile-name").as_deref().and_then(crate::dock::window_label) {
         config["window"] = serde_json::json!({ "profileName": name });
     }
     let extensions: Vec<std::path::PathBuf> = args

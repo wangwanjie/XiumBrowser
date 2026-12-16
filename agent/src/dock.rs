@@ -85,6 +85,110 @@ pub fn display_name(name: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+/// 标签页条前部徽标（补丁 0905）能完整显示的宽度预算，按「半角 = 1、全角 = 2」计。
+///
+/// 内核给徽标的上限是 180 px、尾部省略（ELIDE_TAIL）。在 1800×1169 的 macOS 上实测：
+/// 「商店验收-US-East-Long-Name-1」显示为「商店验收-US-East-Long-N...」，约 23 个单位
+/// 加省略号。两个同前缀的长名称因此在徽标里完全相同（R8 A20 基线）。留出余量取 22。
+pub const WINDOW_LABEL_BUDGET: usize = 22;
+
+/// 一个字符在徽标里大约占几个单位：中日韩、全角与表情记 2，其余记 1。
+fn label_width(c: char) -> usize {
+    let u = c as u32;
+    let wide = matches!(
+        u,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    );
+    if wide {
+        2
+    } else {
+        1
+    }
+}
+
+/// 名称里常见的分段符号：省略时尽量在这些位置断开。
+fn is_label_separator(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '-' | '_' | '.' | '·' | '|' | '#' | '/' | '—' | '–' | '、' | '，')
+}
+
+/// 交给内核 `window.profileName` 的名称：徽标、窗口标题与 Windows 任务栏分组都用它。
+///
+/// 名称放得下时原样返回。放不下时改为中间省略，保留开头与结尾：
+/// 同一批环境通常共用前缀、靠末尾的编号或地区区分（「…-1」「…-2」），
+/// 而内核的尾部省略恰好把这部分裁掉，两个窗口的徽标就一模一样。
+/// 结尾分到约 40% 的预算，开头拿剩下的，中间用一个「…」（记 2 个单位）。
+///
+/// Dock 名称不经过这里：Dock 显示的是副本目录名（`display_name`），悬停时完整可见。
+pub fn window_label(name: &str) -> Option<String> {
+    let name = display_name(name)?;
+    let total: usize = name.chars().map(label_width).sum();
+    if total <= WINDOW_LABEL_BUDGET {
+        return Some(name);
+    }
+    // 省略号占 2 个单位，其余在开头与结尾之间按 6:4 分。
+    let room = WINDOW_LABEL_BUDGET - 2;
+    let tail_room = room * 2 / 5;
+    let head_room = room - tail_room;
+
+    let chars: Vec<char> = name.chars().collect();
+    // 结尾：从最后一个字符往前取，直到再取就超出结尾预算。
+    let mut tail_start = chars.len();
+    let mut used = 0;
+    while tail_start > 0 {
+        let w = label_width(chars[tail_start - 1]);
+        if used + w > tail_room {
+            break;
+        }
+        used += w;
+        tail_start -= 1;
+    }
+    // 结尾若从一个词的中间开始（「g-Name-1」），挪到该段内第一个分隔符之后（「Name-1」）。
+    // 只在挪完还剩内容时才挪，让出的预算给开头。
+    if let Some(sep) = chars[tail_start..].iter().position(|c| is_label_separator(*c)) {
+        let from = tail_start + sep + 1;
+        if tail_start > 0 && !is_label_separator(chars[tail_start - 1]) && from < chars.len() {
+            used -= chars[tail_start..from].iter().map(|c| label_width(*c)).sum::<usize>();
+            tail_start = from;
+        }
+    }
+    // 开头：结尾没用完的预算也给开头，但不越过结尾的起点。
+    let head_room = head_room + (tail_room - used);
+    let mut head_end = 0;
+    let mut used = 0;
+    while head_end < tail_start {
+        let w = label_width(chars[head_end]);
+        if used + w > head_room {
+            break;
+        }
+        used += w;
+        head_end += 1;
+    }
+    // 开头若停在一个词的中间（「…-US-Ea」），而最近的分隔符就在末尾 4 个单位以内，退到分隔符处。
+    if head_end < tail_start && !is_label_separator(chars[head_end]) {
+        let mut back = head_end;
+        let mut dropped = 0;
+        while back > 0 && dropped <= 4 && !is_label_separator(chars[back - 1]) {
+            dropped += label_width(chars[back - 1]);
+            back -= 1;
+        }
+        if back > 0 && dropped <= 4 {
+            head_end = back;
+        }
+    }
+    let head: String = chars[..head_end].iter().collect();
+    let tail: String = chars[tail_start..].iter().collect();
+    // 省略处两侧的空白去掉，免得出现「商店 … 1」这样的松散形状。
+    Some(format!("{}…{}", head.trim_end(), tail.trim_start()))
+}
+
 /// The executable of this profile's named copy of the core, made now.
 ///
 /// `core_binary` is `<X>.app/Contents/MacOS/<exe>`; the copy is
@@ -272,6 +376,31 @@ mod tests {
         assert_eq!(display_name("..."), None);
         assert_eq!(display_name(&"x".repeat(300)).map(|s| s.chars().count()), Some(80));
         assert_eq!(display_name("Профиль 1").as_deref(), Some("Профиль 1"));
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_end_in_the_window_label() {
+        // 放得下的名称原样交给内核。
+        assert_eq!(window_label("kg-seo 1").as_deref(), Some("kg-seo 1"));
+        assert_eq!(window_label("商店验收-1").as_deref(), Some("商店验收-1"));
+        assert_eq!(window_label("   "), None);
+
+        // R8 A20：两个同前缀的长名称，尾部省略后相同，中间省略后不同，且末尾编号保留。
+        let a = window_label("商店验收-US-East-Long-Name-1").unwrap();
+        let b = window_label("商店验收-US-East-Long-Name-2").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a, "商店验收-US-…Name-1");
+        assert!(b.ends_with("Name-2"), "{b}");
+
+        // 结果不超出预算（省略号记 2），全中文与全拉丁各验一次。
+        for long in ["商店验收美国东部超长环境名称第一号店铺-12", &"x".repeat(80), "  Shop  very long name with spaces   7"] {
+            let label = window_label(long).unwrap();
+            let width: usize = label.chars().map(|c| if c == '…' { 2 } else { label_width(c) }).sum();
+            assert!(width <= WINDOW_LABEL_BUDGET, "{label} 宽 {width}");
+            assert!(label.contains('…'), "{label}");
+        }
+        // 省略处不留空白。
+        assert!(!window_label("Shop  very long name with spaces   7").unwrap().contains(" …"));
     }
 
     #[cfg(target_os = "macos")]

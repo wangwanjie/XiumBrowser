@@ -3638,7 +3638,9 @@ impl Agent {
         // The window's name on the Windows taskbar (patch 0904). Not part of
         // the persona: it is what the operator calls the profile, and nothing
         // a page can read -- the window title is the browser's own.
-        if let Some(name) = crate::dock::display_name(&profile.name) {
+        // 长名称按中间省略交给内核（dock::window_label）：标签页条徽标是尾部省略，
+        // 同前缀的长名称原样传进去会在两个窗口里显示成同一段文字（R8 A20）。
+        if let Some(name) = crate::dock::window_label(&profile.name) {
             config["window"] = serde_json::json!({ "profileName": name });
         }
 
