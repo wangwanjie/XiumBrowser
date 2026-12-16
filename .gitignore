@@ -81,3 +81,6 @@ tmp/
 # are committed; the derived sizes are not, so that nobody edits one of them
 # separately and ships an app with two different logos.
 core/branding/
+
+# 分发仓库（独立 git，推送到 github.com/wangwanjie/XiumBrowser）
+/Distribution/
