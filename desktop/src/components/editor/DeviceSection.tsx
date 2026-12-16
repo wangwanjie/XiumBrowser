@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
-import { foreign, osOf, pickWeighted } from "../../editor/device";
+import { foreign, gpuName, osOf, pickWeighted } from "../../editor/device";
 import type { ProfileFormState } from "../../hooks/useProfileForm";
 
 /** 换机型：系统不同时，从旧机型带来的屏幕与显卡固定值一并清掉（新系统的列表不同，留着只会被拒绝）。 */
@@ -159,7 +159,7 @@ export function DeviceSummary({ ed, onMore }: { ed: ProfileFormState; onMore: ()
         <div className="fieldText">
           {p ? (
             <>
-              {p.os} · {p.screen} · <span className="muted">{p.gpu}</span>
+              {p.os} · {p.screen} · <span className="muted">{gpuName(p.gpu)}</span>
             </>
           ) : (
             <span className="muted">{t("pd.pickMachine")}</span>
