@@ -207,6 +207,12 @@ pub struct SharedProfile {
     pub wrapped_key: String,
     pub wrapped_proxy_key: Option<String>,
     pub proxy_display: Option<String>,
+    /// Who holds it now, the same shape the profile listing carries. Without
+    /// it a borrowed profile never showed as open on this machine after it
+    /// was opened, and its holder was unknown to the borrower. Left out when
+    /// nobody holds it, so an older desktop reads the row exactly as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock: Option<xiumbrowser_shared::api::LockInfo>,
 }
 
 /// Everything somebody else has given to the caller.
@@ -221,6 +227,10 @@ pub async fn shared_with_me(mut db: auth::Db) -> ApiResult<Json<Vec<SharedProfil
     // The expiry is formatted by Postgres rather than carried as a timestamp
     // type: this server has one spelling for a time on the wire and it is the
     // `rfc3339` helper in api.rs. Two spellings would eventually disagree.
+    // The lock comes along in the same query: one LEFT JOIN on the primary key
+    // of profile_locks, which the grantee may read since 0008, and one on users
+    // for the holder's address. The tuple is now at sqlx's sixteen-column limit;
+    // anything more needs a named row type.
     let rows: Vec<(
         Uuid,
         String,
@@ -233,18 +243,28 @@ pub async fn shared_with_me(mut db: auth::Db) -> ApiResult<Json<Vec<SharedProfil
         Option<Vec<u8>>,
         Option<String>,
         Option<i32>,
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(&format!(
         "SELECT p.id, p.name, p.persona_id, p.tags, u.email::text, g.permissions, {expires}, \
-                g.wrapped_key, g.wrapped_proxy_key, x.host, x.port \
+                g.wrapped_key, g.wrapped_proxy_key, x.host, x.port, \
+                l.user_id, lu.email::text, l.machine_name, {acquired}, {lock_expires} \
          FROM profile_grants g \
          JOIN profiles p ON p.id = g.profile_id AND p.deleted_at IS NULL \
          JOIN users u ON u.id = g.granted_by \
          LEFT JOIN proxies x ON x.id = p.proxy_id AND x.deleted_at IS NULL \
+         LEFT JOIN profile_locks l ON l.profile_id = p.id AND l.expires_at > now() \
+         LEFT JOIN users lu ON lu.id = l.user_id \
          WHERE g.user_id = $1 \
            AND g.wrapped_key IS NOT NULL \
            AND (g.expires_at IS NULL OR g.expires_at > now()) \
          ORDER BY p.name",
         expires = crate::api::rfc3339("g.expires_at"),
+        acquired = crate::api::rfc3339("l.acquired_at"),
+        lock_expires = crate::api::rfc3339("l.expires_at"),
     ))
     .bind(caller.user_id)
     .fetch_all(db.as_mut())
@@ -255,7 +275,10 @@ pub async fn shared_with_me(mut db: auth::Db) -> ApiResult<Json<Vec<SharedProfil
     Ok(Json(
         rows.into_iter()
             .map(
-                |(id, name, persona_id, tags, shared_by, permissions, expires_at, wk, wpk, host, port)| {
+                |(
+                    id, name, persona_id, tags, shared_by, permissions, expires_at, wk, wpk, host, port,
+                    lock_user, lock_email, lock_machine, lock_acquired, lock_expires,
+                )| {
                     SharedProfile {
                         id,
                         name,
@@ -270,6 +293,13 @@ pub async fn shared_with_me(mut db: auth::Db) -> ApiResult<Json<Vec<SharedProfil
                             (Some(h), Some(p)) => Some(format!("{h}:{p}")),
                             _ => None,
                         },
+                        lock: lock_user.map(|uid| xiumbrowser_shared::api::LockInfo {
+                            user_id: uid,
+                            user_email: lock_email.unwrap_or_default(),
+                            machine_name: lock_machine.unwrap_or_default(),
+                            acquired_at: lock_acquired.unwrap_or_default(),
+                            expires_at: lock_expires.unwrap_or_default(),
+                        }),
                     }
                 },
             )

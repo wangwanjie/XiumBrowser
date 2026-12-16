@@ -4845,6 +4845,10 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
         shared_by: String,
         permissions: i64,
         proxy_display: Option<String>,
+        /// Who holds it now. Absent from a server before R4, which reads as
+        /// nobody: the row then behaves as it always did.
+        #[serde(default)]
+        lock: Option<xiumbrowser_shared::api::LockInfo>,
     }
 
     let rows: Vec<Row> = state
@@ -4898,7 +4902,15 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             notes: String::new(),
             status: String::new(),
             start_urls: Vec::new(),
-            lock: None,
+            // The same shape as the team listing, so "in use on this machine"
+            // and "in use by someone" work for a borrowed profile too.
+            lock: r.lock.as_ref().map(|l| serde_json::json!({
+                "user_id": l.user_id.to_string(),
+                "user_email": l.user_email,
+                "machine_name": l.machine_name,
+                "acquired_at": l.acquired_at,
+                "expires_at": l.expires_at,
+            })),
             running: false,
             last_opened_at: None,
             // A profile lent TO this account: how many others hold it is the
