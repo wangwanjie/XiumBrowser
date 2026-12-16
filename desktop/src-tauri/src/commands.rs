@@ -1502,6 +1502,12 @@ pub struct UiProfile {
     /// （docs/27b §2 R6）。团队与共享行没有这个字段。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proxy_problem: Option<String>,
+    /// R9 线路：本机环境的网络绑定与运行快照（docs/27-r9-record.md §6），原样转自 agent；
+    /// 团队与共享行没有这两个字段。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_run: Option<serde_json::Value>,
     /// How many people hold this profile through a share. Zero for a local one.
     pub shared_with: i64,
     /// Which world this row came from: "local" for this machine's own store,
@@ -1603,6 +1609,8 @@ async fn local_profiles() -> R<Vec<UiProfile>> {
             permissions: all_permissions(),
             allow_no_proxy: p.allow_no_proxy,
             proxy_problem: p.proxy_problem,
+            network: p.network,
+            network_run: p.network_run,
             blocklists: p.blocklists,
             notes: p.notes,
             status: p.status,
@@ -1658,6 +1666,8 @@ pub async fn profiles(
                 permissions: all_permissions(),
                 allow_no_proxy: p.allow_no_proxy,
                 proxy_problem: p.proxy_problem,
+                network: p.network,
+                network_run: p.network_run,
             blocklists: p.blocklists,
                 notes: p.notes,
                 status: p.status,
@@ -1708,6 +1718,8 @@ pub async fn profiles(
                 permissions: all_permissions(),
                 allow_no_proxy: p.allow_no_proxy,
                 proxy_problem: p.proxy_problem,
+                network: p.network,
+                network_run: p.network_run,
             blocklists: p.blocklists,
                 notes: p.notes,
                 status: p.status,
@@ -1750,6 +1762,8 @@ pub async fn profiles(
             // colleague's machine.
             allow_no_proxy: false,
             proxy_problem: None,
+            network: None,
+            network_run: None,
             id: p.id.to_string(),
             project_id: Some(p.project_id.to_string()),
             project_name: Some(p.project_name),
@@ -3764,6 +3778,8 @@ fn trash_rows(mut local: Vec<crate::agent::LocalProfile>, mut from_server: Vec<c
         .map(|(i, p)| UiProfile {
             allow_no_proxy: p.allow_no_proxy,
             proxy_problem: p.proxy_problem,
+            network: p.network,
+            network_run: p.network_run,
             proxy: p.proxy.map(|x| UiProxy {
                 display: format!("{}:{}", x.host, x.port),
                 has_rotation: x.has_rotation,
@@ -5162,6 +5178,8 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             // listing above.
             allow_no_proxy: false,
             proxy_problem: None,
+            network: None,
+            network_run: None,
             id: r.id,
             // Not in any project of this account's: it is in the OWNER's
             // project, which this account cannot see and has no business
@@ -5780,6 +5798,8 @@ mod upload_tests {
             project_name: None,
             allow_no_proxy: false,
             proxy_problem: None,
+            network: None,
+            network_run: None,
             name: "RU".into(),
             notes: String::new(),
             status: String::new(),
