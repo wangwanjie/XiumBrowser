@@ -488,6 +488,13 @@ xcrun stapler validate XiumBrowser.app
 Safari, и `spctl` ответил `accepted, source=Notarized Developer ID` на обоих.
 Чужой Mac в буквальном смысле — по-прежнему открыт.
 
+> **XiumBrowser：** 发版的 macOS 产物是拖拽安装式 DMG，一条命令出包：
+> `tools/release/sign-shell.sh --notarize --dmg`（交叉架构再加 `--target x86_64-apple-darwin`）。
+> 顺序：构建并签名 .app → 公证、钉合 .app → `tools/release/make-dmg.sh` 排版成镜像
+> （品牌背景 1x/2x、左应用右 Applications、卷图标）→ 用 Developer ID 签镜像 → 公证、钉合镜像。
+> 产物在 `target/release/bundle/dmg/XiumBrowser_<版本>_<aarch64|x64>.dmg`，再交给
+> `tools/release/package.sh --shell` 改名并计算校验和。
+
 ## Одно замечание про сегодняшний Gatekeeper
 
 Обход «Control-click → Open» убран начиная с Sequoia и не вернулся. Сегодня
