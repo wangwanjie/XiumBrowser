@@ -84,15 +84,23 @@ export function useAsk(): {
         </div>
         <div className="modalFoot">
           <div className="spacer" />
-          <button type="button" className="ghost" onClick={() => settle(null)}>
+          <button
+            type="button"
+            className="ghost"
+            // 危险确认（删除、接管）初始焦点放在取消上：连续按 Enter
+            // 不会替用户确认一个难以撤回的动作（docs/27 R1）。
+            autoFocus={request.placeholder === undefined && request.danger === true}
+            onClick={() => settle(null)}
+          >
             {t("ui.cancel")}
           </button>
           <button
             type="submit"
             className={request.danger ? "danger" : "primary"}
             // Autofocus goes to the input when there is one; otherwise the
-            // action gets it, so Enter and Escape both work with no mouse.
-            autoFocus={request.placeholder === undefined}
+            // action gets it, so Enter and Escape both work with no mouse —
+            // except a dangerous one, where Cancel takes it (above).
+            autoFocus={request.placeholder === undefined && request.danger !== true}
             disabled={request.placeholder !== undefined && !value.trim()}
           >
             {request.confirmLabel}

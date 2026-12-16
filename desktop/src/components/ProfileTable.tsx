@@ -7,7 +7,16 @@ import { useI18n } from "../i18n";
 import { Icon, IconButton } from "./Icon";
 import type { Me, Profile } from "../api";
 import { platformOf } from "../platform";
-import { assess } from "../consistency";
+import {
+  isOpenHere,
+  profileKey,
+  profileState,
+  reasonText,
+  selectionSummary,
+  type ActionContext,
+  type PendingOp,
+  type ProfileKey,
+} from "../profileActions";
 import { isSuggested, statusHue } from "../status";
 import { sortRows, useSort } from "../sort";
 import { useWhenStyle, when } from "../when";
@@ -21,36 +30,8 @@ type SortKey = (typeof SORT_KEYS)[number];
  *  button is presentation, not protection — the server refuses regardless — but
  *  showing a control that will always fail is its own kind of lie.
  *
- *  In local mode there are no permissions to resolve, and the state that
- *  matters is different: not "who holds this" but "is it open right now". */
-/** Is this profile open on THIS machine, right now?
- *
- *  Two different questions behind one answer, and which one applies depends on
- *  where the profile lives. A local profile is open when its browser process is
- *  running here, which the agent reports. A team profile is open when the
- *  server's lock is held by this user ON THIS MACHINE — matching on the user
- *  alone was wrong, because the same person signed in on a laptop and a desktop
- *  would see the laptop's live lock labelled "open here", with a Close button
- *  that worked and released a lock whose browser was still running elsewhere.
- *
- *  Exported because the window outside this table needs the same answer — a
- *  notice about a launch has to stop being shown when that launch has ended —
- *  and two spellings of "is it open" would drift the first time one changed. */
-export function isOpenHere(
-  p: Profile,
-  where: { local: boolean; userId?: string; machine: string },
-): boolean {
-  // By where the profile lives, as the comment says, and not by the shell's
-  // mode: connected to a server, a profile of this machine's was asked about
-  // its (absent) lock, so one that was running showed Free and Open
-  // (14.10.2026).
-  if (where.local || p.origin === "local") return p.running;
-  return (
-    p.lock !== null &&
-    p.lock.user_id === where.userId &&
-    p.lock.machine_name === where.machine
-  );
-}
+ *  每一行的状态与动作由 profileActions.profileState 判定（docs/27 R1），
+ *  筛选、批量栏和命令面板读的是同一份结果。 */
 
 /** 5.4 MB, 820 KB: one decimal under ten, none above. */
 function formatSize(bytes: number): string {
@@ -65,9 +46,12 @@ export function ProfileTable({
   thisMachine,
   local,
   busy,
-  launching,
-  onLaunch,
+  pending,
+  onOpen,
+  onTakeOver,
   onStop,
+  onFix,
+  onRecheck,
   onEdit,
   onEditProxy,
   onCheckProxy,
@@ -84,16 +68,23 @@ export function ProfileTable({
   onToggle,
   onToggleAll,
   showProject,
+  empty,
 }: {
   profiles: Profile[];
   me: Me | null;
   thisMachine: string;
   local: boolean;
   busy: boolean;
-  /** Profiles whose launch is in flight: only their own buttons wait. */
-  launching?: Set<string>;
-  onLaunch: (p: Profile, force?: boolean) => void;
+  /** 在途操作，按 profileKey：只有对应行的按钮等待。 */
+  pending?: ReadonlyMap<ProfileKey, PendingOp>;
+  onOpen: (p: Profile) => void;
+  /** 强制接管：调用方负责确认与复核锁。 */
+  onTakeOver: (p: Profile) => void;
   onStop: (p: Profile) => void;
+  /** 需要修复的行：打开编辑器定位问题。缺省时只显示原因。 */
+  onFix?: (p: Profile) => void;
+  /** 锁的归属待核对时重新拉取。 */
+  onRecheck?: () => void;
   /** Local mode only: with a server, editing belongs where the permissions
    *  live, and that screen does not exist yet. */
   onEdit?: (p: Profile) => void;
@@ -120,12 +111,15 @@ export function ProfileTable({
   personas?: Set<string> | null;
   /** Profile id → how many profiles come out of the same exit (consistency.ts). */
   sharing?: Map<string, number>;
-  selected: Set<string>;
-  onToggle: (id: string) => void;
-  onToggleAll: () => void;
+  /** 勾选状态，按 profileKey。三个都缺省时不显示选择列（共享页）。 */
+  selected?: ReadonlySet<ProfileKey>;
+  onToggle?: (key: ProfileKey) => void;
+  onToggleAll?: () => void;
   /** Shown when the list spans projects — inside one, the column would repeat
    *  the same value on every row. */
   showProject: boolean;
+  /** 列表为空时显示的内容；由调用方区分「范围内没有」与「筛选无匹配」。 */
+  empty?: React.ReactNode;
 }) {
   const { t, resolved } = useI18n();
   const [whenStyle] = useWhenStyle();
@@ -138,6 +132,8 @@ export function ProfileTable({
   // answers is "is this on the server", and that question exists as soon as
   // there is a server.
   const hasServer = !local;
+  const ctx: ActionContext = { local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null };
+  const selectable = selected !== undefined && onToggle !== undefined && onToggleAll !== undefined;
 
   // Sorted here, before windowing, so the window is a slice of the sorted
   // list. Selection is by id, so a re-sort keeps what was ticked.
@@ -159,7 +155,7 @@ export function ProfileTable({
       case "status": {
         // The account's stage first: that is what a farm sorts by. Then
         // open here, in use elsewhere, idle.
-        const open = isOpenHere(p, { local, userId: me?.user_id, machine: thisMachine });
+        const open = isOpenHere(p, ctx);
         return [(p.status ?? "").trim().toLowerCase(), open ? 0 : p.lock ? 1 : 2, p.name];
       }
       case "lastOpened":
@@ -211,29 +207,35 @@ export function ProfileTable({
   });
 
   if (profiles.length === 0) {
-    return <p className="empty pad">{t("row.emptyProject")}</p>;
+    return <>{empty ?? <p className="empty pad">{t("row.emptyProject")}</p>}</>;
   }
 
   const visible = windowed ? profiles.slice(range.start, range.end) : profiles;
-  const columns = 6 + (showProject ? 1 : 0);
+  const columns = (selectable ? 6 : 5) + (showProject ? 1 : 0);
+  // 表头复选框按可见结果集（排序后的完整列表，含窗口外的行）计算。
+  const summary = selectable ? selectionSummary(profiles.map(profileKey), selected) : null;
 
   return (
     <table className="grid" ref={tableRef}>
       <thead>
         <tr>
-          <th className="checkCol">
-            <input
-              type="checkbox"
-              aria-label="select all"
-              checked={selected.size > 0 && selected.size === profiles.length}
-              // Neither on nor off: some rows are picked. Without this the box
-              // reads as "nothing selected" while a bulk action is armed.
-              ref={(el) => {
-                if (el) el.indeterminate = selected.size > 0 && selected.size < profiles.length;
-              }}
-              onChange={onToggleAll}
-            />
-          </th>
+          {summary && (
+            <th className="checkCol">
+              <input
+                type="checkbox"
+                aria-label={t("row.selectAll")}
+                checked={summary.all}
+                // Neither on nor off: some rows are picked. Without this the box
+                // reads as "nothing selected" while a bulk action is armed.
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = summary.some;
+                  }
+                }}
+                onChange={onToggleAll}
+              />
+            </th>
+          )}
           <SortTh k="name" sort={sort}>{t("col.name")}</SortTh>
           {/* Only when the list spans projects. Inside one project the column
               would repeat the same value on every row. */}
@@ -251,10 +253,10 @@ export function ProfileTable({
           </tr>
         )}
         {visible.map((p) => {
-          const canLaunch = p.permissions.includes("launch");
-          const canForce = p.permissions.includes("manage_access");
+          const key = profileKey(p);
+          const state = profileState(p, ctx);
+          const picked = selectable && selected.has(key);
           const canReveal = p.permissions.includes("reveal_secrets");
-          const canDelete = p.permissions.includes("delete_profile");
           const canEdit = p.permissions.includes("edit_profile");
           const proxyAction = p.proxy && (p.origin === "local" || p.origin === "team")
             ? proxyActions?.get(proxyActionKey(p.origin, p.proxy.id))
@@ -275,26 +277,27 @@ export function ProfileTable({
               ? rotation.error ?? t("px.rotateFailed")
               : rotationLabel;
           const exit = proxyExit(proxyAction, { country: p.proxy?.country, ip: p.proxy?.last_ip });
-          const locked = p.lock !== null;
-          const open = isOpenHere(p, { local, userId: me?.user_id, machine: thisMachine });
-          const starting = launching?.has(p.id) ?? false;
+          const open = state.presence === "openHere";
+          const why = reasonText(t, p, state);
           // What the row says about itself (docs/12 B). A red verdict disables
           // Open with the reason: the contradiction is the ban, not the
           // fingerprint, and a warning that scrolls past is not a guard.
           const shared = sharing?.get(p.id) ?? 0;
-          const verdict = assess(p, personas ?? null);
+          const verdict = state.verdict;
           const verdictText = verdict.notes.map((n) => t(n.key, n.vars)).join(" · ");
 
           return (
-            <tr key={p.id} data-row className={selected.has(p.id) ? "picked" : undefined}>
-              <td className="checkCol">
-                <input
-                  type="checkbox"
-                  aria-label={p.name}
-                  checked={selected.has(p.id)}
-                  onChange={() => onToggle(p.id)}
-                />
-              </td>
+            <tr key={key} data-row className={picked ? "picked" : undefined}>
+              {selectable && (
+                <td className="checkCol">
+                  <input
+                    type="checkbox"
+                    aria-label={p.name}
+                    checked={picked}
+                    onChange={() => onToggle(key)}
+                  />
+                </td>
+              )}
               <td>
                 <div className="name">
                   {/* Where the profile opens, as a two-letter badge in the
@@ -438,13 +441,21 @@ export function ProfileTable({
                     Read as an offer to do something, which is what an
                     imperative is, and it was reported as exactly that: "if it
                     means it is open somewhere, then it is not Open". */}
+                {/* 与操作列、筛选计数、批量栏同源：profileState。 */}
+                {state.presence === "pending" && (
+                  <span className="state free">{t(state.pending === "stop" ? "row.closing" : "row.opening")}</span>
+                )}
                 {open && <span className="state mineLock">{t("row.openHere")}</span>}
-                {!open && locked && (
+                {state.presence === "elsewhere" && p.lock && (
                   <span className="state lock">
-                    {t("row.inUse", { who: p.lock!.user_email, machine: p.lock!.machine_name })}
+                    {t("row.inUse", { who: p.lock.user_email, machine: p.lock.machine_name })}
                   </span>
                 )}
-                {!open && !locked && <span className="state free">{t("row.idle")}</span>}
+                {state.presence === "verifying" && <span className="state lock">{t("row.verifying")}</span>}
+                {state.presence === "needsFix" && (
+                  <span className="state lock" title={why ?? undefined}>{t("row.needsFix")}</span>
+                )}
+                {state.presence === "available" && <span className="state free">{t("row.idle")}</span>}
                 {/* The account's own stage beside the lock's state (5.5).
                     Known stages are translated and coloured; anything else is
                     shown as typed. */}
@@ -482,27 +493,45 @@ export function ProfileTable({
               </td>
               <td className="actions">
                 <div className="rowActions">
-                {!open && !locked && canLaunch && (
+                {state.presence === "pending" && (
+                  <button disabled>{t(state.pending === "stop" ? "row.closing" : "row.opening")}</button>
+                )}
+                {state.primary === "open" && (
                   <button
-                    disabled={busy || starting || verdict.level === "block"}
-                    title={verdict.level === "block" ? `${t("row.fixFirst")}: ${verdictText}` : undefined}
-                    onClick={() => onLaunch(p)}
+                    disabled={busy}
+                    title={verdict.level === "warn" ? verdictText : undefined}
+                    onClick={() => onOpen(p)}
                   >
-                    {starting ? t("row.opening") : t("row.open")}
+                    {t("row.open")}
                   </button>
                 )}
-                {open && (
+                {state.primary === "close" && (
                   <button className="ghost" disabled={busy} onClick={() => onStop(p)}>
                     {t("row.close")}
                   </button>
                 )}
-                {!open && locked && canForce && (
-                  <button className="danger" disabled={busy || starting} onClick={() => onLaunch(p, true)}>
+                {state.primary === "takeOver" && (
+                  <button className="danger" disabled={busy} onClick={() => onTakeOver(p)}>
                     {t("row.takeOver")}
                   </button>
                 )}
-                {!open && locked && !canForce && (
-                  <span className="muted small">{t("row.askThem")}</span>
+                {state.primary === "fix" && onFix && (
+                  <button className="ghost" disabled={busy} title={why ?? undefined} onClick={() => onFix(p)}>
+                    {t("row.fix")}
+                  </button>
+                )}
+                {state.primary === "refresh" && onRecheck && (
+                  <button className="ghost" disabled={busy} title={why ?? undefined} onClick={onRecheck}>
+                    {t("bar.refresh")}
+                  </button>
+                )}
+                {/* 没有可执行的主动作：给出与批量预览、命令面板相同的原因。 */}
+                {state.presence !== "pending" &&
+                  (state.primary === "none" || (state.primary === "fix" && !onFix)) &&
+                  why && (
+                  <span className="muted small" title={why}>
+                    {state.reason === "row.askThem" ? t("row.askThem") : t(state.reason ?? "row.needsFix")}
+                  </span>
                 )}
                 {/* Edit and delete are icons; open keeps its word.
                     Three text buttons on every row read as three equal
@@ -511,7 +540,7 @@ export function ProfileTable({
                     rare and irreversible. The icons carry title and aria-label,
                     so the name is a hover away and a screen reader still gets
                     a word rather than a glyph. */}
-                {onShare && (p.origin === "local" || p.permissions.includes("manage_access")) && (
+                {onShare && state.allowed.share && (
                   <IconButton
                     icon="lock"
                     label={t("row.shareShort")}
@@ -521,21 +550,21 @@ export function ProfileTable({
                   />
                 )}
                 {onExtensions && canEdit && (
-                  <IconButton icon="puzzle" label={t("ext.extensions")} disabled={busy} onClick={() => onExtensions(p)} />
+                  <IconButton icon="puzzle" label={t("ext.extensions")} disabled={busy || !state.allowed.edit} onClick={() => onExtensions(p)} />
                 )}
                 {onEdit && canEdit && (
-                  <IconButton icon="pencil" label={t("row.edit")} disabled={busy} onClick={() => onEdit(p)} />
+                  <IconButton icon="pencil" label={t("row.edit")} disabled={busy || !state.allowed.edit} onClick={() => onEdit(p)} />
                 )}
                 {onClone && canEdit && (
                   <IconButton icon="copy" label={t("bp.clone")} disabled={busy} onClick={() => onClone(p)} />
                 )}
-                {onDelete && canDelete && (
+                {onDelete && p.permissions.includes("delete_profile") && (
                   <IconButton
                     icon="trash"
                     danger
                     label={t("row.delete")}
                     title={open ? t("row.closeFirst") : t("row.delete")}
-                    disabled={busy || open}
+                    disabled={busy || !state.allowed.delete}
                     onClick={() => onDelete(p)}
                   />
                 )}

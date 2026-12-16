@@ -18,7 +18,13 @@ import { AutomationsView } from "./components/AutomationsView";
 import { WarmDialog } from "./components/WarmDialog";
 import { useAsk } from "./components/Ask";
 import { CommandPalette, type Command } from "./components/CommandPalette";
-import { ProfileTable, isOpenHere } from "./components/ProfileTable";
+import { ProfileTable } from "./components/ProfileTable";
+import { ProfilesEmpty, SharedProfiles } from "./components/ProfileListStates";
+import { byKey, isOpenHere, planBatch, profileKey, profileState, reasonText, type ActionContext, type ProfileKey } from "./profileActions";
+import { profileCommands } from "./profileCommands";
+import { filterProfiles } from "./profileFilter";
+import { useProfileSelection } from "./hooks/useProfileSelection";
+import { useProfileOps } from "./hooks/useProfileOps";
 import { Proxies } from "./components/Proxies";
 import { Trash } from "./components/Trash";
 import { Users } from "./components/Users";
@@ -89,15 +95,14 @@ export function App() {
   const proxyScopeRef = useRef(proxyScope);
   const activeProxyActions = useRef(new Set<string>());
   const [shared, setShared] = useState<Profile[]>([]);
+  // 最新的行快照（本机、团队与共享），按 profileKey。执行器在发送前读它重新判定。
+  const latestRef = useRef<ReadonlyMap<ProfileKey, Profile>>(new Map());
+  // 共享列表加载失败的原因。失败时手里的空数组不代表「没人共享」（docs/27 A04）。
+  const [sharedError, setSharedError] = useState<string | null>(null);
   /** The profiles a share dialog is open for, or null. */
   const [sharing, setSharing] = useState<Profile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Profiles whose launch is in flight. Per profile, not the global `busy`:
-  // a team launch can take minutes (it pulls the profile from the server
-  // first), and holding every button in the list for that long read as the
-  // application having frozen -- "the Open button does not press", 27.09.2026.
-  const [launching, setLaunching] = useState<Set<string>>(new Set());
   // The release feed's answer, and the version the operator said "later" to.
   const [update, setUpdate] = useState<Awaited<ReturnType<typeof api.checkUpdate>> | null>(null);
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(() => {
@@ -168,7 +173,6 @@ export function App() {
   const [tag, setTag] = useState("");
   // The stage filter (5.5): "" is every stage, "\u0000none" is no stage.
   const [stage, setStage] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [automationTargetProfiles, setAutomationTargetProfiles] = useState<string[] | undefined>();
   /** `undefined` closed, `null` making new ones, a profile means copying it. */
   const [bulk, setBulk] = useState<Profile | null | undefined>(undefined);
@@ -375,10 +379,11 @@ export function App() {
   // the old value and would ask the server for a project that no longer
   // exists — which answers 404, and 404 renders as "not found, or you no
   // longer have access" next to a delete that in fact worked.
-  const refreshProfiles = useCallback(async (scope?: string | null) => {
+  // 返回本次拉到的行（含共享），失败时返回 null：接管确认后要按它复核锁。
+  const refreshProfiles = useCallback(async (scope?: string | null): Promise<Profile[] | null> => {
     if (!ready) {
       setProfiles([]);
-      return;
+      return null;
     }
     try {
       // Projects come along, because their counts change whenever a profile is
@@ -437,18 +442,25 @@ export function App() {
       // failure is not allowed to empty the main list -- a server that answers
       // about your own profiles and stumbles on somebody else's grant should
       // cost you the borrowed ones only.
+      let borrowed: Profile[] = [];
       if (current.mode !== "local") {
         try {
-          setShared(await api.sharedWithMe());
-        } catch {
-          setShared([]);
+          borrowed = await api.sharedWithMe();
+          setSharedError(null);
+        } catch (e) {
+          setSharedError(say(e));
         }
       } else {
-        setShared([]);
+        setSharedError(null);
       }
+      setShared(borrowed);
+      // 执行器按稳定键读最新快照；这里先于下一次渲染更新，批量执行的下一项即可看到。
+      latestRef.current = byKey([...rows, ...borrowed]);
+      return [...rows, ...borrowed];
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) void api.shell().then(setShell);
       else setError(say(e));
+      return null;
     }
   }, [active, ready, me?.user_id]);
 
@@ -461,6 +473,57 @@ export function App() {
     const timer = setInterval(() => void refreshProfiles(), 5_000);
     return () => clearInterval(timer);
   }, [refreshProfiles]);
+
+  // ── 环境状态、选择与执行（docs/27 R1）──
+  // 放在所有提前返回之前：hook 的调用顺序必须固定。
+  const actionCtx: ActionContext = {
+    local,
+    userId: me?.user_id,
+    machine: shell?.machine_name ?? "",
+    personas: personaIds,
+  };
+  // 筛选后的完整有序结果集：选择、表头和批量都以它为「可见」。
+  const shown = filterProfiles(profiles, { query, tag, stage, openOnly }, actionCtx);
+  const selection = useProfileSelection(
+    shown.map(profileKey),
+    // 账号、来源、项目变化：清空选择。
+    `${shell?.mode ?? ""}|${shell?.server_url ?? ""}|${me?.org_id ?? ""}|${me?.user_id ?? ""}|${active?.origin ?? ""}:${active?.id ?? ""}`,
+    // 搜索与筛选变化：收缩到可见交集。
+    JSON.stringify([query, tag, stage, openOnly]),
+  );
+  latestRef.current = byKey([...profiles, ...shared]);
+  const ops = useProfileOps({
+    ctx: actionCtx,
+    latest: () => latestRef.current,
+    refresh: () => refreshProfiles(),
+    ask,
+    t,
+    say,
+    setError,
+    onLaunched: (profile, res) => {
+      setNoProxyFor(null);
+      // Restrictions are the technical half of "an operator cannot take the
+      // data home", and they are applied silently. Saying which ones landed is
+      // the difference between a browser that behaves oddly and one whose
+      // limits were explained. Named in words, not in flags: the field names
+      // off the wire read as five things having gone wrong.
+      const applied = Object.entries(res.restrictions ?? {})
+        .filter(([, on]) => on)
+        .map(([k]) => t(restrictionKey(k)))
+        .filter(Boolean);
+      if (applied.length > 0) {
+        setNotice({
+          text: t("app.launchRestricted", { list: applied.join("; ") }),
+          forProfile: profile.id,
+        });
+      }
+    },
+    onLaunchFailed: (profile, e) => {
+      if (e instanceof ApiError && e.code === "err.noProxy") {
+        setNoProxyFor(profile);
+      }
+    },
+  });
 
   if (fatal) {
     return (
@@ -557,61 +620,12 @@ export function App() {
     setShell(await api.shell());
   };
 
-  const onLaunch = async (profile: Profile, force = false) => {
-    if (launching.has(profile.id)) return;
-    setLaunching((prev) => new Set(prev).add(profile.id));
-    setError(null);
-    setNoProxyFor(null);
-    try {
-      const res = await api.launch(profile.id, force, profile.origin);
-      // Restrictions are the technical half of "an operator cannot take the
-      // data home", and they are applied silently. Saying which ones landed is
-      // the difference between a browser that behaves oddly and one whose
-      // limits were explained.
-      // Named in words, not in flags. This printed the field names off the
-      // wire — "autofill_only, deny_cdp, lock_data_export, lock_devtools,
-      // wipe_on_exit" — which is the server's vocabulary and nobody else's, and
-      // in a bar that looks like the one errors use. It was read as five things
-      // having gone wrong. They are one thing, decided on purpose: this account
-      // was opened for somebody who may use it and may not carry it away.
-      const applied = Object.entries(res.restrictions ?? {})
-        .filter(([, on]) => on)
-        .map(([k]) => t(restrictionKey(k)))
-        .filter(Boolean);
-      if (applied.length > 0) {
-        setNotice({
-          text: t("app.launchRestricted", { list: applied.join("; ") }),
-          forProfile: profile.id,
-        });
-      }
-      await refreshProfiles();
-    } catch (e) {
-      setError(say(e));
-      if (e instanceof ApiError && e.code === "err.noProxy") setNoProxyFor(profile);
-    } finally {
-      setLaunching((prev) => {
-        const next = new Set(prev);
-        next.delete(profile.id);
-        return next;
-      });
-    }
-  };
-
   // Tags in use. Groups were a second, weaker version of this — one label where
   // a tag list allows several — and two ways to sort the same profiles is one
   // too many. Projects are the unit that carries access, so nothing was lost.
   const tags = Array.from(new Set(profiles.flatMap((p) => p.tags))).sort();
   // Stages in use, lower-cased so "Banned" and "banned" are one filter.
   const stages = Array.from(new Set(profiles.map((p) => (p.status ?? "").trim().toLowerCase()).filter(Boolean))).sort();
-
-  const shown = matching(profiles, query)
-    .filter(
-      (p) =>
-        tag === "" ||
-        (tag === "\u0000none" ? p.tags.length === 0 : p.tags.includes(tag)),
-    )
-    .filter((p) => stage === "" || (stage === "\u0000none" ? !p.status : (p.status ?? "").trim().toLowerCase() === stage))
-    .filter((p) => !openOnly || p.running);
 
   // Exit sharing over EVERY profile, not the filtered view: the question is
   // how many accounts a site sees from one address.
@@ -709,24 +723,9 @@ export function App() {
     await runProxyAction("rotate", p.origin, p.proxy.id);
   };
 
-  const toggle = (id: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-
-  const toggleAll = () =>
-    setSelected((prev) =>
-      // Everything visible, not everything that exists: a search is narrowing
-      // on purpose, and selecting rows nobody can see is how bulk deletes go
-      // wrong.
-      prev.size === shown.length ? new Set() : new Set(shown.map((p) => p.id)),
-    );
-
-  const chosen = shown.filter((p) => selected.has(p.id));
-  const openable = chosen.filter((p) => !p.running);
-  const closable = chosen.filter((p) => p.running);
+  // 批量目标取可见交集；打开、关闭、跳过三组由同一判定得出（docs/27 R1）。
+  const chosen = shown.filter((p) => selection.selected.has(profileKey(p)));
+  const batch = planBatch(chosen, { ...actionCtx, pending: ops.pending });
 
   /** One at a time, deliberately.
    *
@@ -734,29 +733,10 @@ export function App() {
    *  browser; ten of those at once turns a laptop into a space heater and makes
    *  every one of them slower. Sequential also means a failure stops the run
    *  instead of burying itself in nine others. */
-  const openMany = async () => {
-    setBusy(true);
-    setError(t("bar.openingMany"));
-    try {
-      for (const p of openable) {
-        await api.launch(p.id, false, p.origin);
-        await refreshProfiles();
-      }
-      setError(null);
-    } catch (e) {
-      setError(say(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onStop = async (profile: Profile) => {
+  const runBatch = async (run: () => Promise<void>) => {
     setBusy(true);
     try {
-      await api.stop(profile.id, profile.origin);
-      await refreshProfiles();
-    } catch (e) {
-      setError(say(e));
+      await run();
     } finally {
       setBusy(false);
     }
@@ -1487,7 +1467,7 @@ export function App() {
                 onChange={(e) => setOpenOnly(e.target.checked)}
               />
               <span className="muted small">
-                {t("bar.openOnly", { n: profiles.filter((p) => p.running).length })}
+                {t("bar.openOnly", { n: profiles.filter((p) => isOpenHere(p, actionCtx)).length })}
               </span>
             </label>
             <div className="spacer" />
@@ -1510,27 +1490,30 @@ export function App() {
                     an unlabelled arrow that filed it into a project of its own
                     choosing ("I don't understand how to give my team access"). */}
                 <span className="muted small">{t("bar.selected", { n: chosen.length })}</span>
-                <button className="ghost" onClick={() => setSelected(new Set())}>
+                <button className="ghost" onClick={selection.clear}>
                   {t("bar.clearSelection")}
                 </button>
                 <span className="bulkGap" />
-                {openable.length > 0 && (
-                  <button disabled={busy} onClick={openMany}>
-                    {t("bar.openSelected", { n: openable.length })}
+                {batch.open.length > 0 && (
+                  <button disabled={busy} onClick={() => void runBatch(() => ops.openMany(batch.open))}>
+                    {t("bar.openSelected", { n: batch.open.length })}
                   </button>
                 )}
-                {closable.length > 0 && (
-                  <button
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      for (const p of closable) await api.stop(p.id, p.origin);
-                      await refreshProfiles();
-                      setBusy(false);
-                    }}
-                  >
-                    {t("bar.closeSelected", { n: closable.length })}
+                {batch.close.length > 0 && (
+                  <button disabled={busy} onClick={() => void runBatch(() => ops.closeMany(batch.close))}>
+                    {t("bar.closeSelected", { n: batch.close.length })}
                   </button>
+                )}
+                {/* 提交前列出跳过项及原因：他人持锁、缺权限、需要修复、正在处理。 */}
+                {batch.skipped.length > 0 && (
+                  <span
+                    className="muted small"
+                    title={batch.skipped
+                      .map(({ profile, state }) => `${profile.name}: ${reasonText(t, profile, state) ?? t(state.pending === "stop" ? "row.closing" : "row.opening")}`)
+                      .join("\n")}
+                  >
+                    {t("bar.skipped", { n: batch.skipped.length })}
+                  </span>
                 )}
                 <button
                   className="ghost"
@@ -1584,7 +1567,7 @@ export function App() {
                     } catch (e) {
                       setError(say(e));
                     } finally {
-                      setSelected(new Set());
+                      selection.clear();
                       await load();
                       await refreshProfiles();
                       setBusy(false);
@@ -1619,7 +1602,7 @@ export function App() {
                     } catch (e) {
                       setError(say(e));
                     } finally {
-                      setSelected(new Set());
+                      selection.clear();
                       await load();
                       await refreshProfiles();
                       setBusy(false);
@@ -1658,7 +1641,7 @@ export function App() {
                             to === "\u0000none" ? null : to,
                             chosen[0].origin,
                           );
-                          setSelected(new Set());
+                          selection.clear();
                           await load();
                           await refreshProfiles();
                         } catch (err) {
@@ -1744,7 +1727,7 @@ export function App() {
                         failed++;
                       }
                     }
-                    setSelected(new Set());
+                    selection.clear();
                     await refreshProfiles();
                     setBusy(false);
                     setNotice({ text: failed > 0 ? t("bar.proxySetFailed", { n: pairs.length - failed, f: failed }) : t("bar.proxySet", { n: pairs.length }), forProfile: null });
@@ -1830,8 +1813,8 @@ export function App() {
                 )}
                 <button
                   className="danger bulkDelete"
-                  title={closable.length > 0 ? t("row.closeFirst") : undefined}
-                  disabled={busy || closable.length > 0}
+                  title={batch.close.length > 0 ? t("row.closeFirst") : undefined}
+                  disabled={busy || batch.close.length > 0}
                   onClick={async () => {
                     const go = await ask({
                       title: t("bar.deleteSelected", { n: chosen.length }),
@@ -1841,11 +1824,19 @@ export function App() {
                     });
                     if (go === null) return;
                     setBusy(true);
-                    for (const p of chosen) await api.deleteProfile(p.id, p.origin);
-                    setSelected(new Set());
-                    await load();
-                    await refreshProfiles();
-                    setBusy(false);
+                    // 失败时也要解除 busy，否则整个列表停在禁用状态。
+                    try {
+                      for (const p of chosen) {
+                        await api.deleteProfile(p.id, p.origin);
+                      }
+                      selection.clear();
+                    } catch (e) {
+                      setError(say(e));
+                    } finally {
+                      await load();
+                      await refreshProfiles();
+                      setBusy(false);
+                    }
                   }}
                 >
                   {t("bar.deleteSelected", { n: chosen.length })}
@@ -1911,24 +1902,19 @@ export function App() {
             that shows a project shows who lent it instead. */}
         {view === "sharedWithMe" && (
           <div className="tableWrap">
-            {shared.length === 0 ? (
-              <p className="muted" style={{ padding: "var(--s-3)" }}>{t("shared.empty")}</p>
-            ) : (
-              <ProfileTable
-                profiles={shared}
-                showProject
-                selected={new Set()}
-                onToggle={() => {}}
-                onToggleAll={() => {}}
-                me={me}
-                thisMachine={shell.machine_name}
-                local={false}
-                busy={busy}
-                launching={launching}
-                onLaunch={onLaunch}
-                onStop={onStop}
-              />
-            )}
+            <SharedProfiles
+              rows={shared}
+              error={sharedError}
+              onRetry={() => void refreshProfiles()}
+              me={me}
+              thisMachine={shell.machine_name}
+              busy={busy}
+              pending={ops.pending}
+              personas={personaIds}
+              onOpen={ops.open}
+              onTakeOver={ops.takeOver}
+              onStop={ops.stop}
+            />
           </div>
         )}
 
@@ -1937,16 +1923,36 @@ export function App() {
             <ProfileTable
               profiles={shown}
               showProject={active === null}
-              selected={selected}
-              onToggle={toggle}
-              onToggleAll={toggleAll}
+              selected={selection.selected}
+              onToggle={selection.toggle}
+              onToggleAll={selection.toggleAll}
+              empty={
+                <ProfilesEmpty
+                  total={profiles.length}
+                  shown={shown.length}
+                  inProject={active !== null}
+                  onClearFilters={() => {
+                    setQuery("");
+                    setTag("");
+                    setStage("");
+                    setOpenOnly(false);
+                  }}
+                />
+              }
               me={me}
               thisMachine={shell.machine_name}
               local={local}
               busy={busy}
-              launching={launching}
-              onLaunch={onLaunch}
-              onStop={onStop}
+              pending={ops.pending}
+              onOpen={ops.open}
+              onTakeOver={ops.takeOver}
+              onStop={ops.stop}
+              onRecheck={() => void refreshProfiles()}
+              onFix={(p) => {
+                // 缺代理时直接定位到代理页签，其余问题打开编辑器首页。
+                setEditTab(profileState(p, actionCtx).reason === "row.noProxy" ? "Proxy" : undefined);
+                setEditing(p);
+              }}
               onEdit={(p) => { setEditTab(undefined); setEditing(p); }}
               onEditProxy={(p) => { setEditTab("Proxy"); setEditing(p); }}
               onCheckProxy={checkProfileProxy}
@@ -1995,12 +2001,11 @@ export function App() {
           <CommandPalette
             actions={[
               ...commands,
-              ...profiles.map((p) => ({
-                id: `run:${p.id}`,
-                label: `${p.running ? t("cmd.closeProfile") : t("cmd.openProfile")} ${p.name}`,
-                hint: p.proxy?.display,
-                run: () => void (p.running ? onStop(p) : onLaunch(p)),
-              })),
+              ...profileCommands(profiles, { ...actionCtx, pending: ops.pending }, t, {
+                open: (p) => void ops.open(p),
+                stop: (p) => void ops.stop(p),
+                explain: setError,
+              }),
               ...projects.map((p) => ({
                 id: `go:${p.id}`,
                 label: p.name,
@@ -2061,7 +2066,7 @@ export function App() {
             canChoose={canChooseOrigin}
             onClose={() => setBulk(undefined)}
             onDone={async () => {
-              setSelected(new Set());
+              selection.clear();
               await load();
               await refreshProfiles();
             }}
@@ -2102,7 +2107,7 @@ export function App() {
         {extFor && (
           <Extensions
             profile={extFor}
-            running={isOpenHere(extFor, { local, userId: me?.user_id, machine: shell.machine_name })}
+            running={isOpenHere(extFor, actionCtx)}
             onClose={() => setExtFor(null)}
           />
         )}
@@ -2112,17 +2117,6 @@ export function App() {
 }
 
 /** Search across the three things someone actually looks a profile up by. */
-function matching(profiles: Profile[], query: string): Profile[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return profiles;
-  return profiles.filter((p) =>
-    [p.name, p.persona_id, p.proxy?.display ?? "", ...p.tags]
-      .join(" ")
-      .toLowerCase()
-      .includes(q),
-  );
-}
-
 /** A restriction as a sentence, from the flag the server sends.
  *
  *  Spelled out rather than composed as `restrict.${k}`: the flags arrive as
