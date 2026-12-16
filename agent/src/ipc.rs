@@ -723,6 +723,53 @@ impl Agent {
         self.running.lock().await.contains_key(id)
     }
 
+    /// Mihomo nodes out of a subscription address or pasted text (a Clash
+    /// config, a base64 list, share links). Read only: nothing is saved here,
+    /// because the desktop saves proxies through the same path whether they
+    /// are this machine's or a team's.
+    ///
+    /// 和 `take_from_team` 一样单独装箱：`dispatch` 的轮询帧已经贴着测试线程 2 MB 栈的上限，
+    /// 这里多一个 await 就会让 debug 构建的测试栈溢出。
+    fn mihomo_read(
+        &self,
+        params: serde_json::Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send + '_>> {
+        Box::pin(async move {
+            use serde_json::json;
+            // `group_id`：「更新订阅」时界面只给分组，订阅地址由这里从库里取出，
+            // 地址本身不经过界面。三者都没有时按粘贴文本处理。
+            let stored = match params.get("group_id").and_then(|v| v.as_str()).filter(|g| !g.is_empty()) {
+                Some(group) => Some(self.store.subscription_url(group).await?.ok_or_else(|| {
+                    anyhow::anyhow!("this group has no subscription address saved on this computer")
+                })?),
+                None => None,
+            };
+            let url = stored
+                .as_deref()
+                .or_else(|| params.get("url").and_then(|v| v.as_str()))
+                .filter(|u| !u.trim().is_empty());
+            let text = match url {
+                // 订阅地址里常带 token；reqwest 的错误文本会带上完整地址，
+                // 而这里的错误会被写进日志（"refused"）并显示在界面上，所以先去掉地址。
+                Some(url) => crate::mihomo_nodes::fetch(url).await.map_err(|e| without_url(e, url))?,
+                None => str_param(&params, "text")?,
+            };
+            let parsed = crate::mihomo_nodes::parse(&text);
+            let nodes: Vec<serde_json::Value> = parsed
+                .nodes
+                .iter()
+                .map(|n| json!({
+                    "name": n.name(),
+                    "kind": n.kind(),
+                    "server": n.server(),
+                    "port": n.port(),
+                    "node": n.to_json(),
+                }))
+                .collect();
+            Ok(json!({ "nodes": nodes, "skipped": parsed.skipped }))
+        })
+    }
+
     /// A team profile made into one of this machine's (take.rs). The
     /// window sends what only it can open -- the profile record with
     /// its proxy's credentials, the profile key and the cookie key --
@@ -1568,6 +1615,7 @@ impl Agent {
                                 last_location: None,
                                 rotate_url: None,
                                 checker_url: None,
+                                group: None,
                             };
                             match self.store.upsert_proxy(&proxy).await {
                                 Ok(id) => saved.push(json!({
@@ -1605,25 +1653,7 @@ impl Agent {
             // saved here, because the desktop saves proxies through the same
             // path whether they are this machine's or a team's. Each node
             // comes back with the URL that carries it (`mihomo::url`).
-            "proxies.mihomoRead" => {
-                let text = match params.get("url").and_then(|v| v.as_str()).filter(|u| !u.trim().is_empty()) {
-                    Some(url) => crate::mihomo_nodes::fetch(url).await?,
-                    None => str_param(&params, "text")?,
-                };
-                let parsed = crate::mihomo_nodes::parse(&text);
-                let nodes: Vec<serde_json::Value> = parsed
-                    .nodes
-                    .iter()
-                    .map(|n| json!({
-                        "name": n.name(),
-                        "kind": n.kind(),
-                        "server": n.server(),
-                        "port": n.port(),
-                        "node": n.to_json(),
-                    }))
-                    .collect();
-                Ok(json!({ "nodes": nodes, "skipped": parsed.skipped }))
-            }
+            "proxies.mihomoRead" => self.mihomo_read(params).await,
 
             // Which protocol a pasted `host:port:user:pass` speaks. Talks only
             // to the address the operator just pasted, and without the
@@ -4306,9 +4336,36 @@ fn str_param(params: &serde_json::Value, name: &str) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("missing parameter {name:?}"))
 }
 
+/// 订阅拉取失败的错误去掉地址。reqwest 的错误形如
+/// "error sending request for url (https://…?token=…)"，原样返回会把 token 写进日志和界面。
+/// 先用 `without_url` 去掉 reqwest 自带的地址，再把整串地址（以及不含查询串的部分）替换掉兜底。
+fn without_url(e: anyhow::Error, url: &str) -> anyhow::Error {
+    let text = match e.downcast::<reqwest::Error>() {
+        Ok(re) => re.without_url().to_string(),
+        Err(other) => format!("{other:#}"),
+    };
+    let url = url.trim();
+    let mut clean = text.replace(url, "<subscription>");
+    if let Some((bare, _)) = url.split_once('?') {
+        if !bare.is_empty() {
+            clean = clean.replace(bare, "<subscription>");
+        }
+    }
+    anyhow::anyhow!("could not fetch the subscription: {clean}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_subscription_fetch_never_carries_its_address() {
+        let url = "https://sub.example/api/v1?token=SECRET";
+        let e = without_url(anyhow::anyhow!("error sending request for url ({url})"), url);
+        let text = format!("{e:#}");
+        assert!(!text.contains("SECRET") && !text.contains("sub.example"), "{text}");
+        assert!(text.contains("<subscription>"));
+    }
 
     #[test]
     fn a_launch_with_an_ipv4_exit_gives_webrtc_its_address_and_a_fresh_name() {
