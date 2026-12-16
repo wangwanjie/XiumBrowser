@@ -89,6 +89,18 @@ pub async fn export_project(
         .ok_or_else(|| anyhow::anyhow!("no such project"))?;
 
     let profiles = store.profiles(Some(project_id)).await?;
+    // R9：线路绑定不可迁移（实验期只在本机有效，导出文件里也没有线路本身）。
+    // 明确拒绝整个导出，而不是把占位节点当成普通代理带走。
+    let on_routes = profiles
+        .iter()
+        .filter(|p| p.proxy.as_ref().is_some_and(|x| x.kind == crate::store::routes::ROUTE_KIND))
+        .count();
+    if on_routes > 0 {
+        return Err(crate::store::routes::refused(
+            "err.routeExport",
+            format!("{on_routes} profile(s) in this project use a two-hop route, which cannot be exported yet. Give them another network first."),
+        ));
+    }
     let used: Vec<Proxy> = {
         let ids: Vec<String> = profiles
             .iter()
@@ -283,6 +295,14 @@ pub async fn import_project(
     }
 
     let manifest = manifest.ok_or_else(|| anyhow::anyhow!("the archive has no manifest"))?;
+    // R9：旧版本导出的文件可能带线路占位（它把占位当成普通代理）。在写入任何东西
+    // 之前整体拒绝，避免留下半个项目。
+    if manifest.proxies.iter().any(|p| p.kind == crate::store::routes::ROUTE_KIND) {
+        return Err(crate::store::routes::refused(
+            "err.routeImport",
+            "This export contains profiles on a two-hop route, which cannot be imported. Nothing was imported.",
+        ));
+    }
     // Marked, because an import lands beside the project it came from as often
     // as not — and two identical names in a sidebar is a question the operator
     // has to answer by clicking.

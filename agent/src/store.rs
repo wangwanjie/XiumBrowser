@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
+/// R9 双跳线路的存储（线路、修订版、检测记录、占位节点与触发器）。
+pub mod routes;
+
 #[derive(Clone)]
 pub struct Store {
     pool: SqlitePool,
@@ -437,11 +440,17 @@ impl Store {
             "ALTER TABLE proxies ADD COLUMN group_id TEXT",
             "ALTER TABLE proxies ADD COLUMN group_name TEXT",
             "ALTER TABLE proxies ADD COLUMN source_url TEXT",
+            // R9：节点配置代次。协议、地址、登录、口令、检测地址变化时由触发器加一
+            // （routes::SCHEMA），线路据此判断验证是否失效。旧数据从 1 开始。
+            "ALTER TABLE proxies ADD COLUMN config_rev INTEGER NOT NULL DEFAULT 1",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
 
         self.allow_profiles_without_a_project().await?;
+        // 线路表与触发器放在最后：触发器引用上面加的 config_rev，也引用 profiles 的
+        // 最终结构（上面的重建会丢掉 profiles 上的触发器，所以必须在它之后）。
+        self.migrate_routes().await?;
         Ok(())
     }
 
@@ -663,6 +672,14 @@ impl Store {
     }
 
     async fn upsert_proxy_inner(&self, p: &Proxy) -> anyhow::Result<String> {
+        // 线路占位节点只由线路接口维护（routes.rs）；普通的保存入口一律拒绝，
+        // 也不允许新建一个看起来像占位的节点。
+        if p.kind == routes::ROUTE_KIND || routes::route_of_placeholder(&p.id).is_some() {
+            return Err(routes::refused(
+                "err.routePlaceholderLocked",
+                "This entry stands for a two-hop route; change the route instead.",
+            ));
+        }
         let id = if p.id.is_empty() { new_id() } else { p.id.clone() };
         // A secret this machine cannot open right now was shown to the form as
         // blank, and the form sends the blank back. Writing it would turn "the
@@ -684,6 +701,12 @@ impl Store {
             match (incoming.filter(|v| !v.is_empty()), old) {
                 (None, Some(old)) if !self.vault.opens(&old) => {
                     tracing::warn!(proxy = %p.name, "kept a stored secret this machine cannot open; nothing new was typed");
+                    Some(old)
+                }
+                // 明文与已存的一样：保留原密文。每次保存都重新加密会让密文变化，
+                // 节点配置代次随之加一（routes::SCHEMA 的触发器），引用它的线路被误判为
+                // 需要重新验证。原值是旧版本留下的明文时不走这里，照常密封。
+                (Some(v), Some(old)) if old != v && self.vault.opens(&old) && self.vault.open_value(&old) == v => {
                     Some(old)
                 }
                 // Sealed on the way in. A value already stored as plaintext by
@@ -732,7 +755,8 @@ impl Store {
         .bind(group_name)
         .bind(source_url)
         .execute(&self.pool)
-        .await?;
+        .await
+        .map_err(routes::guard_error)?;
         Ok(id)
     }
 
@@ -941,11 +965,13 @@ impl Store {
     }
 
     pub async fn delete_proxy(&self, id: &str) -> anyhow::Result<()> {
+        // 线路占位与被线路引用的节点由触发器拒绝，这里转成稳定错误码。
         sqlx::query("UPDATE proxies SET deleted_at = ? WHERE id = ?")
             .bind(now())
             .bind(id)
             .execute(&self.pool)
-            .await?;
+            .await
+            .map_err(routes::guard_error)?;
         Ok(())
     }
 
@@ -1089,7 +1115,9 @@ impl Store {
         .bind(p.allow_no_proxy)
         .bind(serde_json::to_string(&p.overrides)?)
         .execute(&self.pool)
-        .await?;
+        .await
+        // 线路环境的绑定只能经 profiles.bindNetwork 修改（触发器拒绝其他写法）。
+        .map_err(routes::guard_error)?;
         Ok(id)
     }
 
