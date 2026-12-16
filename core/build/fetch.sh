@@ -84,7 +84,9 @@ esac
 if [ ! -f "$DEPOT_TOOLS/python3_bin_reldir.txt" ]; then
   echo "==> Bootstrapping depot_tools (one time)"
   case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) (cd "$DEPOT_TOOLS" && cmd //c gclient.bat >/dev/null) ;;
+    # XiumBrowser：实测 gclient.bat 在计划任务等非交互环境里不会生成 python3_bin_reldir.txt，
+    # 直接调用 depot_tools 自带的 Windows 初始化脚本 bootstrap\win_tools.bat
+    MINGW*|MSYS*|CYGWIN*) (cd "$DEPOT_TOOLS" && cmd //c "bootstrap\\win_tools.bat" >/dev/null) ;;
     *)                    (cd "$DEPOT_TOOLS" && ./ensure_bootstrap)             ;;
   esac
 fi

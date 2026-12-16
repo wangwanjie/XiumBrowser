@@ -53,7 +53,11 @@ DEPOT_TOOLS="$CORE_DIR/depot_tools"
 # with a confusing "cipd_client_version.digests: No such file" instead.
 if [ ! -f "$DEPOT_TOOLS/python3_bin_reldir.txt" ]; then
   echo "==> Bootstrapping depot_tools (one time)"
-  (cd "$DEPOT_TOOLS" && ./ensure_bootstrap)
+  # XiumBrowser：Windows 上 ensure_bootstrap 找不到 Python，改用 bootstrap\win_tools.bat（与 fetch.sh 一致）
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) (cd "$DEPOT_TOOLS" && cmd //c "bootstrap\\win_tools.bat" >/dev/null) ;;
+    *)                    (cd "$DEPOT_TOOLS" && ./ensure_bootstrap) ;;
+  esac
 fi
 
 # Prefix match, so variants like macos-arm64-lowmem resolve to the right platform.
