@@ -12,12 +12,24 @@
  *  代理（docs/27b R2）：本机与团队各有一个同 ID、同名的「同名节点」（px-same），本机节点口令为
  *  虚构标记串。检测按主机给出虚构出口：exit-a → DE，exit-b → FR。`&slow=exit-a&slowMs=4000`
  *  让访问 exit-a 的检测变慢，用于迟到结果；`&rotate=fail` 让轮换后的复测失败。诊断步骤故意
- *  回显请求 URL（最坏情况），用于验证界面脱敏。`window.__mockRecords` 记录本机存储写入。 */
+ *  回显请求 URL（最坏情况），用于验证界面脱敏。`window.__mockRecords` 记录本机存储写入。
+ *
+ *  R4（A09–A11）场景参数，可组合：
+ *  - `slowProject=p-team&slowMs=3000`：该项目的列表请求变慢（`slowFail=1` 时慢请求最后以失败返回）；
+ *  - `fail=id-5,id-7&failTimes=1`：这些环境的启动前 N 次失败；`launchMs=800` 启动耗时；
+ *  - `core=missing|stale`：内核缺失 / 版本偏旧，点下载后 10 秒内逐步完成；
+ *  - `update=1`：有可用的应用更新（安装过程 8 秒后以失败结束）；
+ *  - `recovery=1`：团队里有一个账号恢复尝试（安全提醒，可取消）；
+ *  - `agentDownAt=2000&agentDownMs=8000`：载入后第 2 秒起 Agent 断连 8 秒（模拟重启）。
+ *  运行时控制：`window.__mockCtl`（profilesDelay、sharedFail、agentDownUntil），
+ *  `login` / `logout` 可切换账号：邮箱以 other 开头的登录为另一个组织的另一个用户。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
 
 const scenario = new URLSearchParams(location.search).get("mock") ?? "";
 const ME = { user_id: "u-me", email: "me@example.test", org_id: "org-1", role: "owner" as const, server_version: "0.1.0" };
+// 另一个组织的另一个用户：换账号后只能看到自己的数据（A09）。
+const OTHER = { user_id: "u-other", email: "other@example.test", org_id: "org-2", role: "member" as const, server_version: "0.1.0" };
 const MACHINE = "Lab-Mac";
 const local = scenario === "local";
 const ALL = ["view", "launch", "edit_profile", "edit_fingerprint", "edit_proxy", "reveal_secrets", "export_cookies", "create_profile", "delete_profile", "manage_access"];
@@ -223,31 +235,130 @@ function mihomoRead(args: Record<string, unknown>): unknown {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const calls: Record<string, number> = {};
+// ── R4 场景状态 ──
+let me: typeof ME | typeof OTHER = ME;
+/** 每次启动请求的环境 id，按发出顺序（A10「前两项只打开一次」）。 */
+const launches: string[] = [];
+let signedIn = !local;
+const t0 = Date.now();
+const ctl = {
+  profilesDelay: 0,
+  sharedFail: scenario === "shared-fail",
+  agentDownUntil: query.has("agentDownAt") ? t0 + Number(query.get("agentDownAt")) + Number(query.get("agentDownMs") ?? 8000) : 0,
+  agentDownFrom: query.has("agentDownAt") ? t0 + Number(query.get("agentDownAt")) : 0,
+  /** 过期响应：请求发出时的用户与返回时不同的次数（只统计，界面应全部丢弃）。 */
+  crossUser: 0,
+};
+const failing = new Map((query.get("fail") ?? "").split(",").filter(Boolean).map((id) => [id, Number(query.get("failTimes") ?? 1)]));
+const core = {
+  ready: query.get("core") !== "missing",
+  stale: query.get("core") === "stale",
+  dl: null as null | { running: boolean; downloaded: number; total: number; installed: string | null; error: string | null; startedAt: number },
+};
+let updateInstall: null | { startedAt: number } = null;
+const attempts = query.has("recovery")
+  ? [{ id: "rec-1", email: "qa@example.test", factor: "wait" as const, created_at: "2026-12-17T01:00:00Z", ready_at: "2026-12-18T01:00:00Z", ip: "203.0.113.9", machine_name: "Unknown-PC" }]
+  : [];
+const otherRows: Profile[] = makeRows(3).map((r, i) => ({ ...r, id: `o-${i + 1}`, origin: "team", name: `其他组织-${i + 1}`, project_id: "p-other", project_name: "他人项目", lock: null }));
+/** 下载进度按时间推进：10 秒完成。 */
+function coreDownload() {
+  const d = core.dl;
+  if (d && d.running) {
+    const frac = Math.min(1, (Date.now() - d.startedAt) / 10_000);
+    d.downloaded = Math.round(d.total * frac);
+    if (frac >= 1) {
+      d.running = false;
+      d.installed = "0.9.0";
+      core.ready = true;
+      core.stale = false;
+    }
+  }
+  return d ? { running: d.running, downloaded: d.downloaded, total: d.total, installed: d.installed, error: d.error } : null;
+}
 // 暴露给验收脚本：统计调用次数、在确认期间改动锁。
-Object.assign(window, { __mockCalls: calls, __mockRows: rows, __mockRecords: records, __mockChecks: checks, __mockPreviews: previews, __mockProxies: r2 ? { localProxies, teamProxies } : proxies });
+Object.assign(window, { __mockLaunches: launches, __mockCtl: ctl, __mockCalls: calls, __mockRows: rows, __mockRecords: records, __mockChecks: checks, __mockPreviews: previews, __mockProxies: r2 ? { localProxies, teamProxies } : proxies });
 
 async function handle(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   calls[cmd] = (calls[cmd] ?? 0) + 1;
   switch (cmd) {
-    case "shell_state":
+    case "shell_state": {
+      const now = Date.now();
+      const agentReady = !(now >= ctl.agentDownFrom && now < ctl.agentDownUntil);
+      const dl = coreDownload();
       return {
-        server_url: local ? null : "https://team.example.test", machine_name: MACHINE, signed_in: !local, native: true,
-        mode: local ? "local" : "team", agent_ready: true, core_ready: true, core_problem: null, remember_org_key: false,
-        version: "0.1.0", org_key_ready: true, last_email: ME.email, awaiting_key: false,
+        server_url: local ? null : "https://team.example.test", machine_name: MACHINE, signed_in: signedIn, native: true,
+        mode: local ? "local" : "team", agent_ready: agentReady, core_ready: core.ready, core_problem: null, remember_org_key: false,
+        version: "0.1.0", org_key_ready: true, last_email: me.email, awaiting_key: false,
+        core_stale: core.stale ? { have: "0.8.3", need: "0.9.0" } : null,
+        core_download: dl,
       };
+    }
     case "me":
-      return ME;
+      return me;
+    case "login": {
+      const email = String(args.email ?? "");
+      me = email.startsWith("other") ? OTHER : ME;
+      signedIn = true;
+      return { me, challenge: null, must_enrol_totp: false };
+    }
+    case "logout":
+      signedIn = false;
+      return null;
+    case "download_core":
+      core.dl = { running: true, downloaded: 0, total: 140_000_000, installed: null, error: null, startedAt: Date.now() };
+      return null;
+    case "check_update":
+      return query.has("update")
+        ? { current: "0.1.0", latest: "v0.2.0", url: "https://example.test/release", download: null, notes: null, status: "available", message: null }
+        : null;
+    case "install_update":
+      updateInstall = { startedAt: Date.now() };
+      await sleep(8000);
+      updateInstall = null;
+      throw { status: 0, body: null, message: "模拟：签名校验未通过，安装已中止" };
+    case "update_progress": {
+      const u = updateInstall;
+      const total = 90_000_000;
+      return u
+        ? { stage: "downloading", received: Math.min(total, Math.round(((Date.now() - u.startedAt) / 8000) * total)), total, error: null }
+        : { stage: "idle", received: 0, total: null, error: null };
+    }
+    case "recovery_status":
+      return { has_key: true, created_at: null, pending: [] };
+    case "org_recoveries":
+      return attempts;
+    case "recovery_cancel": {
+      const i = attempts.findIndex((a) => a.id === args.id);
+      if (i >= 0) {
+        attempts.splice(i, 1);
+      }
+      return null;
+    }
     case "projects":
       return projects;
     case "profiles": {
       const pid = args.projectId as string | null;
-      return pid ? rows.filter((r) => r.project_id === pid) : rows;
+      // 结果按发出时的用户计算：慢响应在换账号后返回，就是「旧会话的数据」。
+      const who = me.user_id;
+      const out = who === OTHER.user_id ? otherRows : pid ? rows.filter((r) => r.project_id === pid) : rows;
+      const slow = query.get("slowProject");
+      const delay = slow && pid === slow ? Number(query.get("slowMs") ?? 3000) : ctl.profilesDelay;
+      if (delay > 0) {
+        await sleep(delay);
+        if (who !== me.user_id) {
+          ctl.crossUser += 1;
+        }
+        if (slow && pid === slow && query.has("slowFail")) {
+          throw { status: 504, message: "项目 A 超时（模拟）", body: null };
+        }
+      }
+      return out.map((r) => ({ ...r }));
     }
     case "shared_with_me":
-      if (scenario === "shared-fail") {
+      if (ctl.sharedFail) {
         throw { status: 503, message: "共享服务暂不可用（模拟）", body: null };
       }
-      return shared;
+      return me.user_id === OTHER.user_id ? [] : shared;
     case "personas":
       // 字段补齐到 Persona 的形状，环境编辑对话框才能打开（按 os 过滤机器）。
       return [{ id: "mac-chrome", name: "Mac Chrome", os: "macOS 15", gpu: "Apple M2", screen: "1512x982", weight: 1, source: null }];
@@ -336,10 +447,16 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       await sleep(300);
       return mihomoRead(args);
     case "launch": {
-      await sleep(800);
+      launches.push(String(args.profileId));
+      await sleep(Number(query.get("launchMs") ?? 800));
       const p = [...rows, ...shared].find((r) => r.id === args.profileId);
       if (!p) {
         throw { status: 404, message: "not found", body: null };
+      }
+      const left = failing.get(p.id) ?? 0;
+      if (left > 0) {
+        failing.set(p.id, left - 1);
+        throw { status: 0, message: `${p.name} 的浏览器启动失败（模拟）`, body: null };
       }
       if (p.origin === "local") {
         p.running = true;
@@ -360,8 +477,6 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       }
       return null;
     }
-    case "check_update":
-      return null;
     // 其他页面的列表命令：名字不以 s / _list 结尾，单独给空数组，避免切页时页面因 null 崩溃。
     case "all_extensions_with":
     case "extension_catalogue":
