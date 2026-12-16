@@ -445,7 +445,6 @@ export function Proxies({
 
   return (
     <>
-      {dialog}
       <ProxyToolbar
         origin={origin}
         canSwitch={canSwitch}
@@ -646,6 +645,8 @@ export function Proxies({
         )}
       </div>
 
+      {/* 对话框层（表单、粘贴、导入、移入分组、更新订阅、确认框）：叠在覆盖式检查器之上。 */}
+      <div className="pxaLayer">
       {editing !== undefined && (
         <ProxyForm
           editing={editing}
@@ -676,6 +677,8 @@ export function Proxies({
           onDone={() => void assets.load()}
         />
       )}
+      {dialog}
+      </div>
     </>
   );
 }
