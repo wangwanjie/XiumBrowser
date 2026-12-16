@@ -64,6 +64,12 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    // 从托盘、Dock 菜单叫出窗口时应用可能不在前台：窗口显示了却压在别的应用下面。
+    // 显式激活一次应用，与点 Dock 图标的效果一致。
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(macos::activate);
+    }
 }
 
 /// 前端推送菜单状态。在 macOS 上重建菜单栏、托盘与 Dock 菜单；其他平台忽略。
@@ -416,6 +422,15 @@ mod macos {
     use tauri::tray::TrayIconBuilder;
 
     const TRAY_ID: &str = "xiumbrowser-tray";
+
+    /// 把应用带到前台。activateIgnoringOtherApps: 在 macOS 14 起标记为弃用，
+    /// 但替代的 activate 需要 14+，而最低支持 10.15，所以仍用它。
+    pub fn activate() {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            #[allow(deprecated)]
+            objc2_app_kit::NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+        }
+    }
 
     pub fn apply<R: Runtime>(app: &AppHandle<R>, m: &NativeMenu) -> tauri::Result<()> {
         app_menu(app, m)?;
