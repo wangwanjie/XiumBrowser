@@ -9,6 +9,7 @@ import { SUGGESTED } from "../status";
 import { keyNote, PackageButtons, packageError, skipReason } from "./ExtensionPackage";
 import { Select } from "./Select";
 import { SuggestInput } from "./SuggestInput";
+import { groupSuffix } from "../proxyGroups";
 
 // `created` is only ever counted. Locally the agent returns ids; on a team
 // server each entry is whatever the create endpoint answered, and pinning that
@@ -259,7 +260,7 @@ export function BulkProfiles({
                         <option value="">{t("bp.noProxy")}</option>
                         {proxies.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {countryPrefix(p.last_country)}{p.name} · {p.kind}://{p.host}:{p.port}
+                            {countryPrefix(p.last_country)}{p.name}{groupSuffix(p)} · {p.kind}://{p.host}:{p.port}
                           </option>
                         ))}
                       </Select>

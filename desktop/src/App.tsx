@@ -44,6 +44,7 @@ import { isSuggested, setStage as saveStage } from "./status";
 import { Select } from "./components/Select";
 import { OUR_SERVERS, versionNewer } from "./defaults";
 import { proxyActionKey, type ProxyAction } from "./proxyAction";
+import { groupSuffix } from "./proxyGroups";
 
 /** What the browser build the agent asks for changes, for the bar that offers
  *  it. One sentence for every build told a Mac being offered 0.3.8 about a
@@ -1755,7 +1756,7 @@ export function App() {
                       </option>
                       {proxyList.map((x) => (
                         <option key={x.id} value={x.id}>
-                          {countryPrefix(x.last_country)}{x.name}{x.last_country ? "" : ` · ${x.host}`}{used.has(x.id) ? ` · ${t("px.usedByN", { n: profiles.filter((p) => p.proxy?.id === x.id).length })}` : ""}
+                          {countryPrefix(x.last_country)}{x.name}{groupSuffix(x)}{x.last_country ? "" : ` · ${x.host}`}{used.has(x.id) ? ` · ${t("px.usedByN", { n: profiles.filter((p) => p.proxy?.id === x.id).length })}` : ""}
                         </option>
                       ))}
                       {/* A team profile must have a proxy: the server refuses one without. */}
