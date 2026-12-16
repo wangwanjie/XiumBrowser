@@ -46,11 +46,14 @@ const run = (cmd, args, opts = {}) =>
 // The host triple as rustc reports it. Asking rustc rather than mapping
 // process.platform ourselves: the answer has to be the one cargo will use, and
 // a hand-written map is a second source of truth for the same fact.
-const triple = run('rustc', ['-vV'])
+// XiumBrowser：XIUMBROWSER_TARGET 指定目标三元组时交叉编译（例如在 arm64 Mac 上编 x86_64），否则用本机
+const hostTriple = run('rustc', ['-vV'])
   .split('\n')
   .find((l) => l.startsWith('host:'))
   ?.slice('host:'.length)
   .trim()
+const triple = process.env.XIUMBROWSER_TARGET || hostTriple
+const cross = triple !== hostTriple
 
 if (!triple) {
   console.error('!! could not read the host triple from `rustc -vV`')
@@ -63,12 +66,12 @@ if (!triple) {
 const exe = triple.includes('windows') ? '.exe' : ''
 
 console.log('==> cargo build --release -p xiumbrowser-agent')
-run('cargo', ['build', '--release', '-p', 'xiumbrowser-agent'], { stdio: 'inherit' })
+run('cargo', ['build', '--release', '-p', 'xiumbrowser-agent', ...(cross ? ['--target', triple] : [])], { stdio: 'inherit' })
 
 const binaries = join(repo, 'desktop', 'src-tauri', 'binaries')
 mkdirSync(binaries, { recursive: true })
 copyFileSync(
-  join(repo, 'target', 'release', `xiumbrowser-agent${exe}`),
+  join(repo, 'target', ...(cross ? [triple] : []), 'release', `xiumbrowser-agent${exe}`),
   // XiumBrowser：crate 仍叫 xiumbrowser-agent，随应用分发的 sidecar 改名为 xiumbrowser-agent
   join(binaries, `xiumbrowser-agent-${triple}${exe}`),
 )

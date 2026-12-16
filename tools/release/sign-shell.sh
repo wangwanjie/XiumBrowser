@@ -35,7 +35,10 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-app="$here/target/release/bundle/macos/XiumBrowser.app"
+# XiumBrowser：--target 指定目标三元组（如 x86_64-apple-darwin）时产物在 target/<三元组>/release 下
+target_triple="${XIUMBROWSER_TARGET:-}"
+release_dir="$here/target/release"
+app="$release_dir/bundle/macos/XiumBrowser.app"
 identity="${APPLE_SIGNING_IDENTITY:-}"
 notarize=0
 build=1
@@ -84,10 +87,21 @@ while [ $# -gt 0 ]; do
     --notarize)   notarize=1; shift ;;
     --skip-build) build=0; shift ;;
     --dmg)        dmg=1; shift ;;
+    --target)     target_triple="${2:?--target needs a triple}"; shift 2 ;;
     -h|--help)    usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+# 交叉架构构建：产物目录与 tauri build 参数随目标变化
+tauri_target_args=()
+if [ -n "${target_triple}" ]; then
+  release_dir="$here/target/${target_triple}/release"
+  app="$release_dir/bundle/macos/XiumBrowser.app"
+  tauri_target_args=(--target "${target_triple}")
+  # sidecar.mjs 读这个变量，按目标架构编 agent
+  export XIUMBROWSER_TARGET="${target_triple}"
+fi
 
 # XiumBrowser：没指定身份时按团队 ID 自动选择 Developer ID Application
 if [ -z "$identity" ]; then
@@ -134,7 +148,7 @@ if [ "$build" = 1 ]; then
   # image (build-macos.sh has the measurement), and the image is made below
   # from the STAPLED bundle anyway: an image made by the bundler holds the
   # application as it was before notarisation, without its ticket.
-  (cd "$here/desktop" && npx tauri build --bundles app)
+  (cd "$here/desktop" && npx tauri build --bundles app "${tauri_target_args[@]}")
 fi
 
 [ -d "$app" ] || { echo "!! no $app — build the shell first" >&2; exit 1; }
@@ -231,7 +245,7 @@ if [ "$notarize" = 1 ]; then
   # notarytool does not take a bare .app. ditto is what Apple documents for
   # this; `zip -r` mangles symlinks and extended attributes inside a bundle,
   # and the resulting submission fails in a way that reads as a signing fault.
-  zip="$here/target/release/bundle/macos/XiumBrowser.zip"
+  zip="$release_dir/bundle/macos/XiumBrowser.zip"
   rm -f "$zip"
   ditto -c -k --keepParent "$app" "$zip"
 
@@ -265,8 +279,14 @@ if [ "$dmg" = 1 ]; then
   # stapled as its own artefact. The name matches what the bundler would
   # have produced, so package.sh finds it where it always looked.
   version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-  case "$(uname -m)" in arm64) dmg_arch="aarch64" ;; *) dmg_arch="$(uname -m)" ;; esac
-  dmg_path="$here/target/release/bundle/dmg/XiumBrowser_${version}_${dmg_arch}.dmg"
+  # DMG 文件名里的架构：按目标三元组，未指定时按本机（与 Tauri 命名一致：aarch64 / x64）
+  case "${target_triple:-$(uname -m)}" in
+    aarch64*|arm64) dmg_arch="aarch64" ;;
+    x86_64*) dmg_arch="x64" ;;
+    *) dmg_arch="$(uname -m)" ;;
+  esac
+  mkdir -p "$release_dir/bundle/dmg"
+  dmg_path="$release_dir/bundle/dmg/XiumBrowser_${version}_${dmg_arch}.dmg"
   stage="$(mktemp -d)"
   ditto "$app" "$stage/XiumBrowser.app"
   ln -s /Applications "$stage/Applications"
