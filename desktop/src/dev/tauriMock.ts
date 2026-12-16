@@ -89,7 +89,8 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       }
       return shared;
     case "personas":
-      return [{ id: "mac-chrome", name: "Mac Chrome" }];
+      // 字段与 api.ts 的 Persona 一致：编辑器按 os 分组，缺字段会让对话框崩溃。
+      return [{ id: "mac-chrome", name: "Mac Chrome", os: "macos 14", gpu: "Apple M2", screen: "1512x982", weight: 1, source: null }];
     case "proxies":
       return proxies;
     case "launch": {

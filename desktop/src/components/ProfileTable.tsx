@@ -314,6 +314,13 @@ export function ProfileTable(props: ProfileTableProps) {
       if (el) {
         el.scrollTop = revealRow(index, rowHeight, el.scrollTop, el.clientHeight, HEADER_H);
         setScrollTop(el.scrollTop);
+        // 目标行已在 DOM 中：立即聚焦；否则等窗口挂载它之后在布局阶段聚焦。
+        const row = el.querySelector<HTMLElement>(`tr[data-key="${CSS.escape(key)}"]`);
+        const target = row?.querySelector<HTMLElement>(part === "check" ? "input[type=checkbox]" : ".rowName");
+        if (target) {
+          target.focus({ preventScroll: true });
+          return true;
+        }
       }
       pendingFocus.current = { key, part };
       return true;

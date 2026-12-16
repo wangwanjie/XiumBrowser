@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { isComposing, useOverlayLayer } from "../workspace/overlay";
 
 interface Request {
   title: string;
@@ -50,16 +51,26 @@ export function useAsk(): {
     resolver.current = null;
   };
 
+  // 登记为一层（docs/27a §6，A07）：Esc 只关闭这一层（等同取消），焦点循环在框内，
+  // 关闭后焦点回到打开它的按钮；行被虚拟列表卸载时按行键找回。
+  const formRef = useRef<HTMLFormElement>(null);
+  const titleId = useId();
+  const detailId = useId();
+  useOverlayLayer(request !== null, () => settle(null), { modal: true, element: () => formRef.current?.parentElement ?? null });
+
   const dialog = request ? (
     <div
       className="scrim"
       onMouseDown={(e) => e.target === e.currentTarget && settle(null)}
     >
       <form
+        ref={formRef}
         className="palette"
         style={{ maxHeight: "none" }}
-        role="dialog"
+        role={request.danger ? "alertdialog" : "dialog"}
         aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={request.detail ? detailId : undefined}
         onSubmit={(e) => {
           e.preventDefault();
           // A prompt with nothing typed is a cancel, not an empty name.
@@ -67,10 +78,10 @@ export function useAsk(): {
         }}
       >
         <div style={{ padding: "var(--s-5) var(--s-5) var(--s-3)" }}>
-          <div className="name" style={{ marginBottom: "var(--s-2)" }}>
+          <div className="name" id={titleId} style={{ marginBottom: "var(--s-2)" }}>
             {request.title}
           </div>
-          {request.detail && <p className="hint" style={{ margin: 0 }}>{request.detail}</p>}
+          {request.detail && <p className="hint" id={detailId} style={{ margin: 0 }}>{request.detail}</p>}
           {request.placeholder !== undefined && (
             <input
               style={{ marginTop: "var(--s-3)" }}
@@ -78,7 +89,14 @@ export function useAsk(): {
               value={value}
               autoFocus
               placeholder={request.placeholder}
+              aria-labelledby={titleId}
               onChange={(e) => setValue(e.target.value)}
+              // 输入法组合中的 Enter 只确认候选字，不提交表单（A07）。
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && isComposing(e)) {
+                  e.preventDefault();
+                }
+              }}
             />
           )}
         </div>

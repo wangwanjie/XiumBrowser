@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { isComposing, useOverlayLayer } from "../workspace/overlay";
 
 export interface Command {
   id: string;
@@ -59,9 +60,16 @@ export function CommandPalette({
 
   useEffect(() => setCursor(0), [query]);
 
+  // Esc 由覆盖层栈处理：只关闭面板这一层，焦点回到打开前的位置（A07）。
+  const rootRef = useRef<HTMLDivElement>(null);
+  useOverlayLayer(true, onClose, { modal: true, element: () => rootRef.current });
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") return onClose();
+      // 组合输入中的方向键与 Enter 属于输入法：只选择或确认候选字。
+      if (isComposing(e)) {
+        return;
+      }
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setCursor((c) => Math.min(c + 1, items.length - 1));
@@ -87,20 +95,29 @@ export function CommandPalette({
   }, [cursor]);
 
   return (
-    <div className="scrim paletteScrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="palette" role="dialog" aria-modal="true">
+    <div className="scrim paletteScrim" ref={rootRef} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("cmd.placeholder")}>
         <input
           className="paletteInput"
+          aria-label={t("cmd.placeholder")}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="paletteList"
+          aria-activedescendant={items[cursor] ? `palette-${cursor}` : undefined}
           value={query}
           autoFocus
           placeholder={t("cmd.placeholder")}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <div className="paletteList" ref={listRef}>
+        <div className="paletteList" ref={listRef} id="paletteList" role="listbox">
           {items.length === 0 && <div className="empty pad">{t("cmd.nothing")}</div>}
           {items.map((c, i) => (
             <button
               key={c.id}
+              id={`palette-${i}`}
+              role="option"
+              aria-selected={i === cursor}
+              tabIndex={-1}
               className={i === cursor ? "paletteRow on" : "paletteRow"}
               // Pointer selection follows the cursor rather than fighting it:
               // moving the mouse over a row should not re-order what Enter does.

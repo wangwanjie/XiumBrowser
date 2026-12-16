@@ -49,7 +49,7 @@ import { inspectorPlacement, mainGutter, navLayout } from "./workspace/layout";
 import { useElementSize, useWindowWidth } from "./hooks/useElementSize";
 import { Inspector } from "./components/workspace/Inspector";
 import type { Density } from "./workspace/virtual";
-import { installOverlayRules } from "./workspace/overlay";
+import { installOverlayRules, isComposing } from "./workspace/overlay";
 
 /** What the browser build the agent asks for changes, for the bar that offers
  *  it. One sentence for every build told a Mac being offered 0.3.8 about a
@@ -344,6 +344,7 @@ export function App() {
   // 检查器查看的环境（按 profileKey，数据刷新后仍指向同一环境）。
   const [inspectedKey, setInspectedKey] = useState<ProfileKey | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const bodySize = useElementSize(bodyRef);
   /** 最近一次成功刷新的时间，底栏显示「数据更新于」。 */
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -392,9 +393,22 @@ export function App() {
   // works from anywhere, including with focus in the search field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // 组合输入中跳过快捷键；编辑器、密钥、二次确认等对话框打开时停用全局面板（docs/27a §2.1）。
+      if (isComposing(e)) {
+        return;
+      }
+      const modalOpen = document.querySelector(".scrim:not(.paletteScrim)") !== null;
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+        if (modalOpen) {
+          return;
+        }
         e.preventDefault();
         setPaletteOpen((open) => !open);
+      } else if (e.key.toLowerCase() === "f" && (e.metaKey || e.ctrlKey) && !modalOpen && searchRef.current) {
+        // ⌘/Ctrl+F 聚焦当前列表的搜索框
+        e.preventDefault();
+        searchRef.current.focus();
+        searchRef.current.select();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -1519,6 +1533,7 @@ export function App() {
             total={profiles.length}
             density={density}
             onDensity={setDensity}
+            searchRef={searchRef}
             onRefresh={() => void refreshProfiles()}
           />
         )}
