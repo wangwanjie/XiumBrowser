@@ -37,6 +37,11 @@ mod paths;
 mod personas;
 mod rekey;
 mod relay;
+mod routes;
+#[cfg(test)]
+mod routes_e2e;
+#[cfg(test)]
+mod route_testkit;
 mod store;
 mod syn_shape;
 mod sync;
