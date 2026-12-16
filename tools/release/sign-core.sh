@@ -23,7 +23,7 @@
 # assumed: --adhoc runs the pipeline to completion, codesign --verify --deep
 # --strict passes, and the resulting browser DOES NOT START.
 #
-#   dlopen(.../Fury Framework): code signature not valid for use in process:
+#   dlopen(.../XiumBrowser Framework): code signature not valid for use in process:
 #   mapping process and mapped file (non-platform) have different Team IDs
 #
 # The pipeline signs the app with library validation on, which requires every
@@ -47,13 +47,16 @@ out_dir="${OUT_DIR:-$src/out/macos-arm64.noindex}"
 identity=""
 adhoc=0
 notarize=0
-keychain_profile="${FURY_NOTARY_PROFILE:-fury-notary}"
+# XiumBrowser：签名默认值（团队 ID、notarytool 配置）见 xium-signing.sh
+# shellcheck source=xium-signing.sh
+source "$here/tools/release/xium-signing.sh"
+keychain_profile="${XIUM_NOTARY_PROFILE}"
 # Or an App Store Connect API key, used directly. The stored profile vanished
 # from the keychain after a reboot on 09.10.2026 while a release was half
 # signed; the key it was made from still worked. Set all three to use it:
-#   FURY_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 FURY_NOTARY_KEY_ID=XXXX FURY_NOTARY_ISSUER=<uuid>
-if [ -n "${FURY_NOTARY_KEY:-}" ] && [ -n "${FURY_NOTARY_KEY_ID:-}" ] && [ -n "${FURY_NOTARY_ISSUER:-}" ]; then
-  notary_auth=(--key "$FURY_NOTARY_KEY" --key-id "$FURY_NOTARY_KEY_ID" --issuer "$FURY_NOTARY_ISSUER")
+#   XIUMBROWSER_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 XIUMBROWSER_NOTARY_KEY_ID=XXXX XIUMBROWSER_NOTARY_ISSUER=<uuid>
+if [ -n "${XIUMBROWSER_NOTARY_KEY:-}" ] && [ -n "${XIUMBROWSER_NOTARY_KEY_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_ISSUER:-}" ]; then
+  notary_auth=(--key "$XIUMBROWSER_NOTARY_KEY" --key-id "$XIUMBROWSER_NOTARY_KEY_ID" --issuer "$XIUMBROWSER_NOTARY_ISSUER")
 else
   notary_auth=(--keychain-profile "$keychain_profile")
 fi
@@ -74,7 +77,7 @@ usage: sign-core.sh [--identity NAME | --adhoc] [--notarize] [--out DIR]
 
 Store the notary credentials once, in the keychain, not in this script:
 
-  xcrun notarytool store-credentials fury-notary \
+  xcrun notarytool store-credentials xiumbrowser-notary \
       --apple-id you@example.com \
       --team-id TEAMID \
       --password <app-specific-password>
@@ -95,8 +98,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# XiumBrowser：既没 --identity 也没 --adhoc 时，按团队 ID 自动选择 Developer ID Application
 if [ -z "$identity" ]; then
-  echo "!! pass --identity NAME or --adhoc" >&2
+  identity="${APPLE_SIGNING_IDENTITY:-$(xium_find_identity || true)}"
+fi
+if [ -z "$identity" ]; then
+  echo "!! pass --identity NAME or --adhoc (no Developer ID for team ${XIUM_TEAM_ID})" >&2
   echo >&2
   echo "Certificates on this machine:" >&2
   security find-identity -v -p codesigning >&2 || true
@@ -111,7 +118,7 @@ if [ "$adhoc" = 1 ] && [ "$notarize" = 1 ]; then
   exit 2
 fi
 
-app="$out_dir/Fury.app"
+app="$out_dir/XiumBrowser.app"
 [ -d "$app" ] || { echo "!! no $app — build the core first (core/build/build.sh)" >&2; exit 1; }
 
 if [ "$adhoc" = 1 ]; then
@@ -127,7 +134,7 @@ fi
 # the failure is `AttributeError: module 'asyncio' has no attribute 'TaskGroup'`
 # eight frames into someone else's code, which reads like a broken checkout.
 PY=""
-for candidate in "${FURY_PYTHON:-}" python3.13 python3.12 python3.11 python3; do
+for candidate in "${XIUMBROWSER_PYTHON:-}" python3.13 python3.12 python3.11 python3; do
   [ -n "$candidate" ] || continue
   command -v "$candidate" >/dev/null 2>&1 || continue
   if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
@@ -137,7 +144,7 @@ done
 if [ -z "$PY" ]; then
   echo "!! Chromium's signing pipeline needs Python 3.11 or newer (it uses asyncio.TaskGroup)." >&2
   echo "   This machine has $(python3 -V 2>&1), which is macOS's own." >&2
-  echo "   Install one — brew install python@3.12 — or set FURY_PYTHON to a newer interpreter." >&2
+  echo "   Install one — brew install python@3.12 — or set XIUMBROWSER_PYTHON to a newer interpreter." >&2
   exit 1
 fi
 
@@ -164,7 +171,7 @@ fi
 # load TAPI file ... unknown target"). The signing needs neither tool: they make
 # a disk image, and --disable-packaging is passed below. The two targets that
 # matter are copies and a template, and those still build.
-packaging="$out_dir/Fury Packaging"
+packaging="$out_dir/XiumBrowser Packaging"
 echo "== assembling the packaging tools (they are not part of \`ninja chrome\`)"
 (cd "$src" && ./third_party/ninja/ninja -C "$(basename "$out_dir" | sed "s|^|out/|")" \
     chrome/installer/mac:copy_signing chrome:entitlements)
@@ -207,7 +214,7 @@ args=(
   --output "$staged"
   --identity "$identity"
   # The .dmg the pipeline can build is Chrome's, with Chrome's background image
-  # and Chrome's layout. Fury ships a tarball instead (package.sh), so the
+  # and Chrome's layout. XiumBrowser ships a tarball instead (package.sh), so the
   # packaging step is skipped and only the signed bundle is taken.
   --disable-packaging
 )
@@ -229,14 +236,14 @@ fi
 
 "$PY" "${args[@]}"
 
-# The signed bundle lands under a channel directory — `signed/stable/Fury.app`
+# The signed bundle lands under a channel directory — `signed/stable/XiumBrowser.app`
 # — because the pipeline is built to emit several channels at once and "stable"
 # is what the None channel is called on disk. Looking for it at the top level
 # finds nothing after a signing run that succeeded completely.
-signed="$staged/stable/Fury.app"
-[ -d "$signed" ] || signed="$staged/Fury.app"
+signed="$staged/stable/XiumBrowser.app"
+[ -d "$signed" ] || signed="$staged/XiumBrowser.app"
 [ -d "$signed" ] || {
-  echo "!! the pipeline reported success and produced no Fury.app. Under $staged:" >&2
+  echo "!! the pipeline reported success and produced no XiumBrowser.app. Under $staged:" >&2
   find "$staged" -maxdepth 2 >&2
   exit 1
 }
@@ -263,7 +270,7 @@ if [ "$notarize" = 1 ]; then
   echo "== notarising"
   # ditto, not zip: `zip -r` mangles the symlinks a framework is made of, and
   # the submission then fails in a way that reads as a signing fault.
-  zip="$staged/Fury.zip"
+  zip="$staged/XiumBrowser.zip"
   rm -f "$zip"
   ditto -c -k --keepParent "$signed" "$zip"
   xcrun notarytool submit "$zip" "${notary_auth[@]}" --wait
@@ -287,7 +294,7 @@ echo
 # aborted on launch. codesign --verify answers "is this signature well formed",
 # which is a different question from "will the loader accept it".
 echo "== does it start"
-if version=$("$signed/Contents/MacOS/Fury" --version 2>&1); then
+if version=$("$signed/Contents/MacOS/XiumBrowser" --version 2>&1); then
   echo "   $version"
 else
   echo "!! the signed browser does not start:" >&2

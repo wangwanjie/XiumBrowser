@@ -32,12 +32,12 @@ usage() {
   cat <<'EOF'
 usage: package.sh [--core PATH] [--shell PATH] [--version V] [--out DIR]
 
-  --core PATH     A signed Fury.app for the browser core. Produce one with
+  --core PATH     A signed XiumBrowser.app for the browser core. Produce one with
                   tools/release/sign-core.sh.
   --shell PATH    The desktop application, from `npm run app:build`. Prefer the
                   installer that build produced — target/release/bundle/dmg/*.dmg
                   on macOS, bundle/nsis/*-setup.exe on Windows — which is copied
-                  through as-is. A Fury.app directory is also accepted and gets
+                  through as-is. A XiumBrowser.app directory is also accepted and gets
                   tarred, which is what you have if you built `app` only.
   --version V     Release version. Default: the agent crate's version.
   --out DIR       Where to write (default dist/).
@@ -110,24 +110,31 @@ package_core() {
   # questions. Shipping that produces a first-run crash for every downloader.
   echo "== checking the core starts"
   local said
-  if ! said=$("$app/Contents/MacOS/Fury" --version 2>&1); then
+  if ! said=$("$app/Contents/MacOS/XiumBrowser" --version 2>&1); then
     echo "!! it does not:" >&2
     echo "$said" | head -3 >&2
     exit 1
   fi
   echo "   $said"
 
-  local name="fury-core-$version-$platform-$arch.tar.xz"
+  local name="xiumbrowser-core-$version-$platform-$arch.tar.xz"
   echo "== packing $name"
   # -J is xz. Measured against the alternatives on this bundle: 544 MB becomes
   # 134 MB, which is worth the ninety seconds; gzip gives about 200 MB in
   # fifteen. A download happens far more often than a compression does.
   #
-  # -C so the archive contains Fury.app at the top and not somebody's absolute
+  # -C so the archive contains XiumBrowser.app at the top and not somebody's absolute
   # path. `install-core` copes with either, but a person running tar by hand
   # gets what they expected.
   tar -cJf "$out/$name" -C "$(dirname "$app")" "$(basename "$app")"
   size_of "$out/$name"
+
+  # XiumBrowser：agent 的「下载内核」只安装带有效签名的包（agent/src/core_download.rs），
+  # 所以内核包旁边必须有 <包名>.sig，并随包一起上传到 release
+  echo "== signing $name"
+  # shellcheck source=xium-signing.sh
+  source "$here/tools/release/xium-signing.sh"
+  xium_sign_file "$out/$name" "$here/desktop" || exit 1
 }
 
 # The shell now arrives in whatever form its platform actually installs from,
@@ -156,7 +163,7 @@ package_core() {
 #    quarantine attribute. A file somebody DOWNLOADS does, and quarantine plus an
 #    invalid bundle signature produces the flat refusal:
 #
-#      "Приложение «Fury» повреждено, и его не удаётся открыть."
+#      "Приложение «XiumBrowser» повреждено, и его не удаётся открыть."
 #
 #    The user is told to move it to the Trash. Nothing in that message suggests a
 #    signature, so the natural reading is that the software is broken — and the
@@ -164,7 +171,7 @@ package_core() {
 #
 # 2. THE VERSION. The release version reached the FILE NAMES and never the
 #    bundle: tauri.conf.json carried its own hardcoded "0.0.1", so
-#    fury-0.1.0-pre3-macos-arm64.dmg installed an application that reported
+#    xiumbrowser-0.1.0-pre3-macos-arm64.dmg installed an application that reported
 #    0.0.1 to itself. The in-app update check compares against that number, so
 #    it answered about a version nobody was running. tauri.conf.json no longer
 #    holds a version — it inherits from [workspace.package] — and this check is
@@ -203,7 +210,7 @@ verify_shell_app() {
     if [ "${allow_unsigned:-0}" = "1" ]; then
       echo "   WARNING: ad-hoc signature, --allow-unsigned given"
       echo "   Anyone who downloads this must run:"
-      echo "     xattr -dr com.apple.quarantine /Applications/Fury.app"
+      echo "     xattr -dr com.apple.quarantine /Applications/XiumBrowser.app"
     else
       echo "!! this bundle is ad-hoc signed, which is not distributable: a" >&2
       echo "!! downloaded copy is quarantined and Gatekeeper refuses it." >&2
@@ -232,24 +239,24 @@ package_shell() {
       mnt=$(mktemp -d)
       hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$app" >/dev/null
       # Detach even if a check exits — an image left mounted registers its copy
-      # of Fury.app with LaunchServices, and then the machine has two.
+      # of XiumBrowser.app with LaunchServices, and then the machine has two.
       trap 'hdiutil detach "$mnt" -quiet 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true' RETURN
-      local inner="$mnt/Fury.app"
-      [ -d "$inner" ] || { echo "!! no Fury.app inside $app" >&2; exit 1; }
+      local inner="$mnt/XiumBrowser.app"
+      [ -d "$inner" ] || { echo "!! no XiumBrowser.app inside $app" >&2; exit 1; }
       verify_shell_app "$inner"
     fi
 
-    name="fury-$version-$platform-$arch.${app##*.}"
+    name="xiumbrowser-$version-$platform-$arch.${app##*.}"
     echo "== copying $name"
     cp "$app" "$out/$name"
   elif [ -d "$app" ]; then
     verify_shell_app "$app"
-    name="fury-$version-$platform-$arch.tar.xz"
+    name="xiumbrowser-$version-$platform-$arch.tar.xz"
     echo "== packing $name"
     tar -cJf "$out/$name" -C "$(dirname "$app")" "$(basename "$app")"
   else
     echo "!! no such bundle: $app" >&2
-    echo "   expected a .dmg or .exe from \`tauri build\`, or a Fury.app directory" >&2
+    echo "   expected a .dmg or .exe from \`tauri build\`, or a XiumBrowser.app directory" >&2
     exit 1
   fi
 
@@ -315,7 +322,7 @@ echo "in $out"
 # Skipped rather than fatal when there is no capture to report on. A release
 # built on a machine that has not run the probe is a release with no
 # measurement, and saying so beats inventing one.
-CAPTURE="${FURY_CAPTURE:-tools/detect-suite/baselines/ctx-fury-redacted.json}"
+CAPTURE="${XIUMBROWSER_CAPTURE:-tools/detect-suite/baselines/ctx-xiumbrowser-redacted.json}"
 
 # CORE_BINARY is derived here. It used to be referenced on the line below and
 # assigned nowhere at all, so `--core` never reached the report: every release
@@ -335,13 +342,13 @@ CAPTURE="${FURY_CAPTURE:-tools/detect-suite/baselines/ctx-fury-redacted.json}"
 # missing is worse than no claim.
 CORE_BINARY="${CORE_BINARY:-}"
 if [ -z "$CORE_BINARY" ] && [ -n "$core_app" ]; then
-  CORE_BINARY="$core_app/Contents/MacOS/Fury"
+  CORE_BINARY="$core_app/Contents/MacOS/XiumBrowser"
   [ -x "$CORE_BINARY" ] || CORE_BINARY=""
 fi
 
 if [ -f "$CAPTURE" ]; then
   echo "==> measurement report"
-  cargo run -q -p fury-detect -- report "$CAPTURE" \
+  cargo run -q -p xiumbrowser-detect -- report "$CAPTURE" \
     ${CORE_BINARY:+--core "$CORE_BINARY"} \
     --out "$out/REPORT.md" || echo "!! the gate failed — see $out/REPORT.md"
 else

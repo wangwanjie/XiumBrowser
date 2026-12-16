@@ -18,8 +18,8 @@
 #
 # WHAT WAS WRONG, measured 15.08.2026 on the bundle in target/release:
 #
-#   Contents/MacOS/fury-desktop   flags=0x20002(adhoc,linker-signed)  TeamIdentifier=not set
-#   Contents/MacOS/fury-agent     flags=0x20002(adhoc,linker-signed)  TeamIdentifier=not set
+#   Contents/MacOS/xiumbrowser-desktop   flags=0x20002(adhoc,linker-signed)  TeamIdentifier=not set
+#   Contents/MacOS/xiumbrowser-agent     flags=0x20002(adhoc,linker-signed)  TeamIdentifier=not set
 #
 # Both binaries carried the signature the linker leaves behind, which is not a
 # Developer ID and has no team. That bundle cannot be notarised and would trip
@@ -35,18 +35,21 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-app="$here/target/release/bundle/macos/Fury.app"
+app="$here/target/release/bundle/macos/XiumBrowser.app"
 identity="${APPLE_SIGNING_IDENTITY:-}"
 notarize=0
 build=1
 dmg=0
-keychain_profile="${FURY_NOTARY_PROFILE:-fury-notary}"
+# XiumBrowser：签名默认值（团队 ID、notarytool 配置）见 xium-signing.sh
+# shellcheck source=xium-signing.sh
+source "$here/tools/release/xium-signing.sh"
+keychain_profile="${XIUM_NOTARY_PROFILE}"
 # Or an App Store Connect API key, used directly. The stored profile vanished
 # from the keychain after a reboot on 09.10.2026 while a release was half
 # signed; the key it was made from still worked. Set all three to use it:
-#   FURY_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 FURY_NOTARY_KEY_ID=XXXX FURY_NOTARY_ISSUER=<uuid>
-if [ -n "${FURY_NOTARY_KEY:-}" ] && [ -n "${FURY_NOTARY_KEY_ID:-}" ] && [ -n "${FURY_NOTARY_ISSUER:-}" ]; then
-  notary_auth=(--key "$FURY_NOTARY_KEY" --key-id "$FURY_NOTARY_KEY_ID" --issuer "$FURY_NOTARY_ISSUER")
+#   XIUMBROWSER_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 XIUMBROWSER_NOTARY_KEY_ID=XXXX XIUMBROWSER_NOTARY_ISSUER=<uuid>
+if [ -n "${XIUMBROWSER_NOTARY_KEY:-}" ] && [ -n "${XIUMBROWSER_NOTARY_KEY_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_ISSUER:-}" ]; then
+  notary_auth=(--key "$XIUMBROWSER_NOTARY_KEY" --key-id "$XIUMBROWSER_NOTARY_KEY_ID" --issuer "$XIUMBROWSER_NOTARY_ISSUER")
 else
   notary_auth=(--keychain-profile "$keychain_profile")
 fi
@@ -63,7 +66,7 @@ usage: sign-shell.sh [--identity NAME] [--notarize] [--dmg] [--skip-build]
                    notarytool profile (see sign-core.sh --help for how).
   --dmg            After the bundle: make the disk image from it, sign the
                    image, and (with --notarize) notarise and staple that too.
-                   Lands in target/release/bundle/dmg/Fury_<version>_aarch64.dmg,
+                   Lands in target/release/bundle/dmg/XiumBrowser_<version>_aarch64.dmg,
                    which is what package.sh --shell takes.
   --skip-build     Verify and notarise the bundle that is already there.
                    Use it to re-check, never to produce a release: the
@@ -86,8 +89,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# XiumBrowser：没指定身份时按团队 ID 自动选择 Developer ID Application
 if [ -z "$identity" ]; then
-  echo "!! pass --identity NAME or set APPLE_SIGNING_IDENTITY" >&2
+  identity="$(xium_find_identity || true)"
+fi
+if [ -z "$identity" ]; then
+  echo "!! pass --identity NAME or set APPLE_SIGNING_IDENTITY (no Developer ID for team ${XIUM_TEAM_ID})" >&2
   echo >&2
   echo "Certificates on this machine:" >&2
   security find-identity -v -p codesigning >&2 || true
@@ -160,7 +167,7 @@ if [ "$fail" = 1 ]; then
   echo >&2
   echo "!! a binary in the bundle is not signed by team $team." >&2
   echo "   Notarisation rejects this at upload, minutes in, naming a path and" >&2
-  echo "   not a cause. If it is fury-agent, the sidecar was built without" >&2
+  echo "   not a cause. If it is xiumbrowser-agent, the sidecar was built without" >&2
   echo "   APPLE_SIGNING_IDENTITY — rebuild without --skip-build." >&2
   exit 1
 fi
@@ -224,7 +231,7 @@ if [ "$notarize" = 1 ]; then
   # notarytool does not take a bare .app. ditto is what Apple documents for
   # this; `zip -r` mangles symlinks and extended attributes inside a bundle,
   # and the resulting submission fails in a way that reads as a signing fault.
-  zip="$here/target/release/bundle/macos/Fury.zip"
+  zip="$here/target/release/bundle/macos/XiumBrowser.zip"
   rm -f "$zip"
   ditto -c -k --keepParent "$app" "$zip"
 
@@ -259,13 +266,13 @@ if [ "$dmg" = 1 ]; then
   # have produced, so package.sh finds it where it always looked.
   version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
   case "$(uname -m)" in arm64) dmg_arch="aarch64" ;; *) dmg_arch="$(uname -m)" ;; esac
-  dmg_path="$here/target/release/bundle/dmg/Fury_${version}_${dmg_arch}.dmg"
+  dmg_path="$here/target/release/bundle/dmg/XiumBrowser_${version}_${dmg_arch}.dmg"
   stage="$(mktemp -d)"
-  ditto "$app" "$stage/Fury.app"
+  ditto "$app" "$stage/XiumBrowser.app"
   ln -s /Applications "$stage/Applications"
   mkdir -p "$(dirname "$dmg_path")"
   rm -f "$dmg_path"
-  hdiutil create -volname Fury -srcfolder "$stage" -ov -format UDZO "$dmg_path" >/dev/null
+  hdiutil create -volname XiumBrowser -srcfolder "$stage" -ov -format UDZO "$dmg_path" >/dev/null
   rm -rf "$stage"
   codesign --force --sign "$identity" --timestamp "$dmg_path"
   if [ "$notarize" = 1 ]; then

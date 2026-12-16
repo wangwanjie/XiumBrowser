@@ -9,7 +9,7 @@
 # WHY. The two files a release needs come out of the build eight directories
 # apart and under names nobody would guess:
 #
-#   target\release\bundle\nsis\Fury_0.1.0_x64-setup.exe
+#   target\release\bundle\nsis\XiumBrowser_0.1.0_x64-setup.exe
 #   core\src\out\windows-x64.noindex\  ->  packed by pack-core-windows.sh
 #
 # The first of those is where cargo-tauri puts it, the second is where ninja
@@ -33,7 +33,7 @@ if [ -z "$version" ]; then
 fi
 [ -n "$version" ] || { echo "!! could not read a version -- pass one" >&2; exit 1; }
 
-dest="${FURY_RELEASE_DIR:-/c/Fury-Release}"
+dest="${XIUMBROWSER_RELEASE_DIR:-/c/XiumBrowser-Release}"
 mkdir -p "$dest"
 
 say() { printf '  %s\n' "$1"; }
@@ -42,13 +42,13 @@ echo "== collecting $version into $(cygpath -w "$dest" 2>/dev/null || echo "$des
 
 # --- the installer ----------------------------------------------------------
 # Matched by version rather than by "the newest one": a stale installer from an
-# earlier version sits in the same directory -- Fury_0.0.1_x64-setup.exe was
-# still there beside Fury_0.1.0 -- and picking the wrong one is a release that
+# earlier version sits in the same directory -- XiumBrowser_0.0.1_x64-setup.exe was
+# still there beside XiumBrowser_0.1.0 -- and picking the wrong one is a release that
 # installs last week's software under this week's name.
-nsis="$here/target/release/bundle/nsis/Fury_${version}_x64-setup.exe"
+nsis="$here/target/release/bundle/nsis/XiumBrowser_${version}_x64-setup.exe"
 if [ -f "$nsis" ]; then
-  cp "$nsis" "$dest/fury-$version-windows-x64-setup.exe"
-  say "installer   fury-$version-windows-x64-setup.exe"
+  cp "$nsis" "$dest/xiumbrowser-$version-windows-x64-setup.exe"
+  say "installer   xiumbrowser-$version-windows-x64-setup.exe"
 else
   say "installer   MISSING -- run: cd desktop && npm run app:build"
 fi
@@ -59,14 +59,14 @@ fi
 # dist/ -- and dist-release/ is where a PAST release was staged while dist/ is
 # where pack-core-windows.sh writes. So after a rebase and a fresh pack, the
 # collector kept picking a four-week-old core: measured 10.09.2026, three
-# releases' worth of "fury-core-<version>-windows-x64.tar.xz" all came out
+# releases' worth of "xiumbrowser-core-<version>-windows-x64.tar.xz" all came out
 # byte-identical to the one packed on 16.08, and nothing said so.
 #
 # Shipping that would have paired a 150 core with a 153 agent -- a browser
 # introducing itself as one version while being another, which is the exact
 # contradiction the patch series exists to prevent.
 core=""
-for candidate in "$here/dist/fury-core-windows.tar.xz" "$here/dist-release/fury-core-windows.tar.xz"; do
+for candidate in "$here/dist/xiumbrowser-core-windows.tar.xz" "$here/dist-release/xiumbrowser-core-windows.tar.xz"; do
   [ -f "$candidate" ] || continue
   if [ -z "$core" ] || [ "$candidate" -nt "$core" ]; then
     core="$candidate"
@@ -83,39 +83,39 @@ else
     say "              OUT_DIR=core/src/out/windows-x64.noindex tools/release/pack-core-windows.sh"
     exit 1
   fi
-  cp "$core" "$dest/fury-core-$version-windows-x64.tar.xz"
-  say "core        fury-core-$version-windows-x64.tar.xz  (from $(basename "$(dirname "$core")")/)"
+  cp "$core" "$dest/xiumbrowser-core-$version-windows-x64.tar.xz"
+  say "core        xiumbrowser-core-$version-windows-x64.tar.xz  (from $(basename "$(dirname "$core")")/)"
 fi
 
 # --- checksums --------------------------------------------------------------
 # So that a file copied between machines can be shown to have arrived intact,
 # and so the release page can carry the same numbers.
-( cd "$dest" && sha256sum fury-*"$version"* > "SHA256SUMS-$version.txt" 2>/dev/null || true )
+( cd "$dest" && sha256sum xiumbrowser-*"$version"* > "SHA256SUMS-$version.txt" 2>/dev/null || true )
 say "checksums   SHA256SUMS-$version.txt"
 
 # --- the copy somebody will actually see ------------------------------------
 desktop="$USERPROFILE/Desktop"
 desktop="${desktop//\\//}"
-if [ -d "$desktop" ] && [ -f "$dest/fury-$version-windows-x64-setup.exe" ]; then
+if [ -d "$desktop" ] && [ -f "$dest/xiumbrowser-$version-windows-x64-setup.exe" ]; then
   # A short ASCII name, and both halves of that are deliberate.
   #
   # SHORT, because the Desktop truncates: the release name arrived there as
-  # "fury-0.1.0-w..." and the version, the platform and the word setup were all
+  # "xiumbrowser-0.1.0-w..." and the version, the platform and the word setup were all
   # in the part that got cut.
   #
   # ASCII, because a Cyrillic name written from here does not survive the trip.
   # A .ps1 saved as UTF-8 without a byte-order mark is read by PowerShell 5.1 as
-  # Windows-1252, so "Fury установка" reached the Desktop as
-  # "Fury ÑƒÑÑ‚Ð°Ð½Ð¾Ð²ÐºÐ°" -- a thing this repository already documents in
+  # Windows-1252, so "XiumBrowser установка" reached the Desktop as
+  # "XiumBrowser ÑƒÑÑ‚Ð°Ð½Ð¾Ð²ÐºÐ°" -- a thing this repository already documents in
   # tools/verify-windows.ps1 and which I then did anyway.
   #
   # ONE, because a copy per release is not a copy somebody will see: by 0.4.11
   # the Desktop held 67 identical flame icons, and the newest was the one
   # hardest to find. Every installer is still in $dest; the Desktop only gets
   # the latest.
-  rm -f "$desktop"/Fury-Setup-*.exe
-  cp "$dest/fury-$version-windows-x64-setup.exe" "$desktop/Fury-Setup-$version.exe"
-  say "and Fury-Setup-$version.exe is on the Desktop (older copies removed)"
+  rm -f "$desktop"/XiumBrowser-Setup-*.exe
+  cp "$dest/xiumbrowser-$version-windows-x64-setup.exe" "$desktop/XiumBrowser-Setup-$version.exe"
+  say "and XiumBrowser-Setup-$version.exe is on the Desktop (older copies removed)"
   # Windows caches a file's icon BY PATH. An installer built before the icon was
   # configured leaves that icon behind for every later build written to the same
   # place, which reads as "the logo did not work" when the logo is in the file.

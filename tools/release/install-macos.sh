@@ -3,14 +3,14 @@
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 #
 # Install the freshly built shell into /Applications, and leave exactly one
-# Fury behind.
+# XiumBrowser behind.
 #
 #     tools/release/install-macos.sh
 #
 # WHY THIS IS A SCRIPT. Every step here was done by hand, three times, and the
-# machine ended up with two Fury icons every time -- reported three times, and
+# machine ended up with two XiumBrowser icons every time -- reported three times, and
 # twice I blamed the wrong thing before measuring. The cause is dull: `tauri
-# build` writes target/release/bundle/macos/Fury.app, LaunchServices registers
+# build` writes target/release/bundle/macos/XiumBrowser.app, LaunchServices registers
 # any application bundle it sees, and Spotlight then offers two. Unregistering
 # it works until the next build recreates it.
 #
@@ -29,8 +29,8 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-built="$here/target/release/bundle/macos/Fury.app"
-dest="/Applications/Fury.app"
+built="$here/target/release/bundle/macos/XiumBrowser.app"
+dest="/Applications/XiumBrowser.app"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 [ -d "$built" ] || { echo "!! no build at $built -- run: cd desktop && npm run app:build" >&2; exit 1; }
@@ -40,7 +40,7 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 # bundle_dmg.sh mounts one while making the .dmg and detaches it at the end. A
 # build that dies in between leaves it mounted, and the NEXT build then fails at
 # the packaging step with nothing but "failed to run bundle_dmg.sh" -- met on
-# 17.08.2026. It also registers its copy of Fury.app, which is one of the ways
+# 17.08.2026. It also registers its copy of XiumBrowser.app, which is one of the ways
 # two of them keep appearing.
 for v in /Volumes/dmg.*; do
   [ -d "$v" ] || continue
@@ -49,12 +49,12 @@ for v in /Volumes/dmg.*; do
 done
 rm -f "$here/target/release/bundle/macos"/rw.*.dmg
 
-echo "== closing Fury if it is running"
-osascript -e 'quit app "Fury"' 2>/dev/null || true
+echo "== closing XiumBrowser if it is running"
+osascript -e 'quit app "XiumBrowser"' 2>/dev/null || true
 sleep 2
 # The agent outlives the window on purpose, and holds the socket the next one
 # wants. Same reason the Windows installer has a hook for this.
-pkill -f 'Fury.app/Contents/MacOS/fury-' 2>/dev/null || true
+pkill -f 'XiumBrowser.app/Contents/MacOS/' 2>/dev/null || true
 sleep 1
 
 echo "== installing"
@@ -88,18 +88,18 @@ else
   codesign -v --deep --strict "$dest" 2>&1 && echo "   ad-hoc signature valid"
 fi
 
-echo "== leaving one Fury"
+echo "== leaving one XiumBrowser"
 rm -rf "$built"
 "$LSREGISTER" -u "$built" 2>/dev/null || true
 # Stale scratch volumes from bundle_dmg.sh, and any real one left mounted.
-"$LSREGISTER" -dump 2>/dev/null | awk '/path: *\/Volumes\/.*Fury\.app/ { print $2 }' | sort -u |
+"$LSREGISTER" -dump 2>/dev/null | awk '/path: *\/Volumes\/.*XiumBrowser\.app/ { print $2 }' | sort -u |
   while read -r v; do "$LSREGISTER" -u "$v" 2>/dev/null || true; done
-for v in /Volumes/Fury /Volumes/dmg.*; do
+for v in /Volumes/XiumBrowser /Volumes/dmg.*; do
   [ -e "$v" ] || "$LSREGISTER" -u "$v" 2>/dev/null || true
 done
 
 echo "== what the system knows about now"
-"$LSREGISTER" -dump 2>/dev/null | grep -i "path:.*Fury" | grep -v Helper | grep -v furycrm | sort -u | sed 's/^/   /'
+"$LSREGISTER" -dump 2>/dev/null | grep -i "path:.*XiumBrowser" | grep -v Helper | grep -v xiumbrowsercrm | sort -u | sed 's/^/   /'
 
 open -a "$dest"
 echo

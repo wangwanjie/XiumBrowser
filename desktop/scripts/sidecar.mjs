@@ -57,21 +57,22 @@ if (!triple) {
   process.exit(1)
 }
 
-// Tauri looks for `fury-agent-<triple><exe suffix>` and the suffix is not
+// Tauri looks for `xiumbrowser-agent-<triple><exe suffix>` and the suffix is not
 // optional on Windows: a sidecar named without `.exe` is a sidecar the bundler
 // reports as missing, in a message that names the triple and not the extension.
 const exe = triple.includes('windows') ? '.exe' : ''
 
-console.log('==> cargo build --release -p fury-agent')
-run('cargo', ['build', '--release', '-p', 'fury-agent'], { stdio: 'inherit' })
+console.log('==> cargo build --release -p xiumbrowser-agent')
+run('cargo', ['build', '--release', '-p', 'xiumbrowser-agent'], { stdio: 'inherit' })
 
 const binaries = join(repo, 'desktop', 'src-tauri', 'binaries')
 mkdirSync(binaries, { recursive: true })
 copyFileSync(
-  join(repo, 'target', 'release', `fury-agent${exe}`),
-  join(binaries, `fury-agent-${triple}${exe}`),
+  join(repo, 'target', 'release', `xiumbrowser-agent${exe}`),
+  // XiumBrowser：crate 仍叫 xiumbrowser-agent，随应用分发的 sidecar 改名为 xiumbrowser-agent
+  join(binaries, `xiumbrowser-agent-${triple}${exe}`),
 )
-console.log(`==> sidecar: fury-agent-${triple}${exe}`)
+console.log(`==> sidecar: xiumbrowser-agent-${triple}${exe}`)
 
 // Sign the sidecar HERE, before `tauri build` runs, and not afterwards.
 //
@@ -95,7 +96,7 @@ console.log(`==> sidecar: fury-agent-${triple}${exe}`)
 // ID, or library validation refuses the bundle. One variable cannot drift from
 // itself; two would.
 if (triple.includes('darwin')) {
-  const sidecar = join(binaries, `fury-agent-${triple}${exe}`)
+  const sidecar = join(binaries, `xiumbrowser-agent-${triple}${exe}`)
   const identity = process.env.APPLE_SIGNING_IDENTITY
   if (identity) {
     console.log(`==> signing sidecar with ${identity}`)

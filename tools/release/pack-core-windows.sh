@@ -7,7 +7,7 @@
 #     tools/release/pack-core-windows.sh        # from Git Bash, on Windows
 #
 # package.sh cannot do this and the reason is structural rather than an
-# oversight: its core path runs "$app/Contents/MacOS/Fury" --version to prove the
+# oversight: its core path runs "$app/Contents/MacOS/XiumBrowser" --version to prove the
 # bundle starts, and a Windows core is a directory of loose files with no bundle
 # and no console output. Rather than teach that function two shapes, this is the
 # Windows half, and package.sh stays the thing that assembles a release from
@@ -120,14 +120,14 @@ for f in "${files[@]}"; do
 done
 [ "$missing" = 0 ] || exit 1
 
-# Staged under a directory named "Fury" so the archive expands to one folder
+# Staged under a directory named "XiumBrowser" so the archive expands to one folder
 # with a name, the same shape the macOS tarball has.
-rm -rf "$here/dist-core" && mkdir -p "$here/dist-core/Fury"
-cp "${files[@]}" "$here/dist-core/Fury/"
-for d in "${dirs[@]}"; do [ -d "$d" ] && cp -r "$d" "$here/dist-core/Fury/"; done
+rm -rf "$here/dist-core" && mkdir -p "$here/dist-core/XiumBrowser"
+cp "${files[@]}" "$here/dist-core/XiumBrowser/"
+for d in "${dirs[@]}"; do [ -d "$d" ] && cp -r "$d" "$here/dist-core/XiumBrowser/"; done
 
 echo "== staged"
-du -sh "$here/dist-core/Fury" | cut -f1
+du -sh "$here/dist-core/XiumBrowser" | cut -f1
 
 # No --version check here. chrome.exe is a GUI-subsystem binary: it writes
 # nothing to a console and its exit code says nothing useful, so "it did not
@@ -136,5 +136,5 @@ du -sh "$here/dist-core/Fury" | cut -f1
 
 echo "== packing"
 mkdir -p "$dist"
-tar -cJf "$dist/fury-core-windows.tar.xz" -C "$here/dist-core" Fury
-ls -la "$dist/fury-core-windows.tar.xz" | awk '{printf "   %.0f MB\n", $5/1000000}'
+tar -cJf "$dist/xiumbrowser-core-windows.tar.xz" -C "$here/dist-core" XiumBrowser
+ls -la "$dist/xiumbrowser-core-windows.tar.xz" | awk '{printf "   %.0f MB\n", $5/1000000}'
