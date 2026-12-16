@@ -10,6 +10,8 @@ import "./styles/tokens.css";
 import "./styles.css";
 // 工作台骨架（导航、标题行、工具行、表格、底栏、浮层），覆盖 styles.css 中的旧规则。
 import "./styles/workspace.css";
+// R7 其余工作流（登录步骤、范围说明、回收站来源）的样式。
+import "./styles/flows.css";
 
 async function boot() {
   // 开发期验收：`vite dev` 下地址带 ?mock 且不在 Tauri 内时，先装上模拟层（见 dev/tauriMock.ts）。

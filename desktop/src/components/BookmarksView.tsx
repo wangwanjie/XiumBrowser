@@ -9,12 +9,14 @@
 // instant. The screen says so, because "I saved it and the bookmark is not
 // there" is otherwise the first thing anybody reports.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { api, type BookmarkNode, type BookmarkSet, type Profile } from "../api";
 import { useI18n } from "../i18n";
 import { useAsk } from "./Ask";
 import { IconButton } from "./Icon";
+import { RangeLine, ScopedPicker, toPickItems } from "./ScopedPicker";
+import { isDirty } from "../workspace/scope";
 
 const blank = (): BookmarkSet => ({ id: "", name: "", nodes: [], profiles: [], all_profiles: false });
 
@@ -35,7 +37,18 @@ function editAt(nodes: BookmarkNode[], path: number[], change: (list: BookmarkNo
 export function BookmarksView({ profiles }: { profiles: Profile[] }) {
   const { t, say } = useI18n();
   const [sets, setSets] = useState<BookmarkSet[]>([]);
-  const [editing, setEditing] = useState<BookmarkSet | null>(null);
+  const [editing, setEditingState] = useState<BookmarkSet | null>(null);
+  // 打开编辑时的原样，用于判断是否有未保存的修改、撤销修改（docs/27 A17）。
+  const [original, setOriginal] = useState<BookmarkSet | null>(null);
+  const setEditing = (s: BookmarkSet | null) => setEditingState(s);
+  const startEditing = (s: BookmarkSet) => {
+    setOriginal(structuredClone(s));
+    setEditingState(structuredClone(s));
+  };
+  const dirty = editing !== null && original !== null && isDirty(original, editing);
+  // 书签对任何环境都可下发（打开时由 Agent 写入），所以全部可选。
+  const items = useMemo(() => toPickItems(profiles, () => true), [profiles]);
+  const chosen = useMemo(() => new Set(editing?.profiles ?? []), [editing?.profiles]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,6 +74,7 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
     try {
       await api.saveBookmarkSet(editing);
       setEditing(null);
+      setOriginal(null);
       setSaved(true);
       await load();
     } catch (e) {
@@ -68,6 +82,24 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** 取消编辑：有未保存的修改时先确认，避免切换集合或误点取消丢掉改动。 */
+  const leave = async () => {
+    if (dirty) {
+      const go = await ask({
+        title: t("bm.discardTitle", { name: editing?.name || t("bm.new") }),
+        detail: t("bm.discardDetail"),
+        confirmLabel: t("bm.discard"),
+        danger: true,
+      });
+      if (go === null) {
+        return;
+      }
+    }
+    setError(null);
+    setEditing(null);
+    setOriginal(null);
   };
 
   const remove = async (s: BookmarkSet) => {
@@ -91,6 +123,7 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
     <section className="bookmarks">
       {dialog}
       <p className="muted">{t("bm.intro")}</p>
+      <RangeLine items={items} />
 
       {/* While the editor is open the error goes to its pinned footer instead:
           up here it was out of sight of a Save pressed at the bottom of a
@@ -131,7 +164,7 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
                 </div>
               </div>
               <div className="bmActions">
-                <button className="ghost" onClick={() => { setSaved(false); setEditing(structuredClone(s)); }}>
+                <button className="ghost" onClick={() => { setSaved(false); startEditing(s); }}>
                   {t("row.edit")}
                 </button>
                 <button className="ghost danger" onClick={() => void remove(s)}>
@@ -140,7 +173,7 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
               </div>
             </div>
           ))}
-          <button className="primary" onClick={() => { setSaved(false); setEditing(blank()); }}>
+          <button className="primary" onClick={() => { setSaved(false); startEditing(blank()); }}>
             {t("bm.new")}
           </button>
         </>
@@ -173,12 +206,17 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
             />
             {t("bm.allProfiles")}
           </label>
-          {!editing.all_profiles && (
-            <ProfilePicker
-              profiles={profiles}
-              chosen={editing.profiles}
-              onChange={(ids) => setEditing({ ...editing, profiles: ids })}
-            />
+          {/* 作用范围写清楚：「全部」是动态范围（以后新建的也包括），「指定」只含勾选项；
+              不在当前列表里的旧选择原样保留并单独计数。 */}
+          {editing.all_profiles ? (
+            <p className="scopeSummary small">{t("bm.scopeAll", { n: profiles.length })}</p>
+          ) : profiles.length === 0 ? (
+            <p className="muted">{t("bm.noProfiles")}</p>
+          ) : (
+            <>
+              <p className="muted small">{t("bm.scopeSome")}</p>
+              <ScopedPicker items={items} chosen={chosen} openSkips={false} onChange={(next) => setEditing({ ...editing, profiles: [...next] })} />
+            </>
           )}
 
           <div className="bmFoot">
@@ -187,7 +225,13 @@ export function BookmarksView({ profiles }: { profiles: Profile[] }) {
                 {error}
               </span>
             )}
-            <button className="ghost" onClick={() => { setError(null); setEditing(null); }} disabled={busy}>
+            {dirty && <span className="muted small bmDirty">{t("bm.unsaved")}</span>}
+            {dirty && (
+              <button className="ghost" onClick={() => original && setEditing(structuredClone(original))} disabled={busy}>
+                {t("bm.revert")}
+              </button>
+            )}
+            <button className="ghost" onClick={() => void leave()} disabled={busy}>
               {t("ui.cancel")}
             </button>
             <button className="primary" onClick={() => void save()} disabled={busy || editing.name.trim() === ""}>
@@ -279,54 +323,6 @@ function NodeList({
             + {t("bm.addFolder")}
           </button>
         )}
-      </div>
-    </div>
-  );
-}
-
-function ProfilePicker({
-  profiles,
-  chosen,
-  onChange,
-}: {
-  profiles: Profile[];
-  chosen: string[];
-  onChange: (ids: string[]) => void;
-}) {
-  const { t } = useI18n();
-  const [query, setQuery] = useState("");
-  const shown = profiles.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const has = (id: string) => chosen.includes(id);
-  const allShown = shown.length > 0 && shown.every((p) => has(p.id));
-
-  if (profiles.length === 0) return <p className="muted">{t("bm.noProfiles")}</p>;
-  return (
-    <div className="bmPicker">
-      <div className="bmPickerHead">
-        <input value={query} placeholder={t("bm.search")} aria-label={t("bm.search")} onChange={(e) => setQuery(e.target.value)} />
-        <label className="bmCheck">
-          <input
-            type="checkbox"
-            checked={allShown}
-            onChange={(e) => {
-              const ids = shown.map((p) => p.id);
-              onChange(e.target.checked ? [...new Set([...chosen, ...ids])] : chosen.filter((id) => !ids.includes(id)));
-            }}
-          />
-          {t("bm.selectShown", { n: shown.length })}
-        </label>
-      </div>
-      <div className="bmPickerList">
-        {shown.map((p) => (
-          <label key={p.id} className="bmCheck">
-            <input
-              type="checkbox"
-              checked={has(p.id)}
-              onChange={(e) => onChange(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))}
-            />
-            {p.name}
-          </label>
-        ))}
       </div>
     </div>
   );

@@ -7,6 +7,8 @@ import { useI18n, type Key } from "../i18n";
 import { api, type Invitation, type Me } from "../api";
 import { DEFAULT_SERVER } from "../defaults";
 import { PasswordPair } from "./PasswordPair";
+import { AuthSteps } from "./AuthSteps";
+import { classifyAuthFailure, enrolSteps } from "../workspace/authFlow";
 
 /** Spelled out rather than composed as `role.${x}`: the roles come from the
  *  server as free text, and a key built from one would neither typecheck nor
@@ -159,16 +161,25 @@ export function Enrol({
     try {
       onDone(await api.enrol(url, code, password, invitation!.creates_org_key, proof));
     } catch (e) {
+      // 网络类失败保留两次输入的密码，直接重试；被服务器拒绝时清掉（docs/27 A15）。
+      if (classifyAuthFailure(e, "password").clearSecret) {
+        setPassword("");
+        setAgain("");
+      }
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
+  // 步骤：邀请码 →（服务器要求时）邮件验证码 → 设置密码。邀请码核对前不知道是否需要邮件，先按两步显示。
+  const order = enrolSteps(!!invitation?.email_check);
+
   if (!invitation) {
     return (
       <form className="login" onSubmit={check}>
         <Brand version={version} />
+        <AuthSteps order={order} current="invite" next={t("flow.nextInvite")} />
         <p className="muted center">{t("enrol.intro")}</p>
         <input
           type="text"
@@ -208,6 +219,7 @@ export function Enrol({
     return (
       <form className="login" onSubmit={verify}>
         <Brand version={version} />
+        <AuthSteps order={order} current="letter" server={url} next={t("flow.nextLetter", { email: invitation.email })} />
         <p className="center">
           {t("enrol.joining", {
             email: invitation.email,
@@ -246,6 +258,7 @@ export function Enrol({
   return (
     <form className="login" onSubmit={enrol}>
       <Brand version={version} />
+      <AuthSteps order={order} current="setPassword" server={url} next={t("flow.nextSetPassword")} />
       <p className="center">
         {t("enrol.joining", {
           email: invitation.email,

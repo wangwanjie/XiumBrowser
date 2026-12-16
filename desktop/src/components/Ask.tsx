@@ -81,7 +81,7 @@ export function useAsk(): {
           <div className="name" id={titleId} style={{ marginBottom: "var(--s-2)" }}>
             {request.title}
           </div>
-          {request.detail && <p className="hint" id={detailId} style={{ margin: 0 }}>{request.detail}</p>}
+          {request.detail && <p className="hint" id={detailId} style={{ margin: 0, whiteSpace: "pre-line" }}>{request.detail}</p>}
           {request.placeholder !== undefined && (
             <input
               style={{ marginTop: "var(--s-3)" }}

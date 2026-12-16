@@ -144,7 +144,7 @@ export function SystemCard({
   const { t, say, resolved } = useI18n();
   const dl = shell.core_download ?? null;
   const { coreBusy, setCoreBusy } = sys;
-  const { update, installing, installError, installUpdate, dismissUpdate, dismissServer } = updates;
+  const { update, installing, installError, installUpdate, dismissUpdate, dismissServer, failure } = updates;
 
   // A button rather than a command to paste. The browser is a second, 134 MB
   // download — that split is deliberate and stays. Only ever on press: an
@@ -280,9 +280,12 @@ export function SystemCard({
                 {t("app.updateDownload")}
               </button>
             )}
-            <button className="primary" disabled={!!installing} onClick={() => void installUpdate()}>
-              {t("app.updateInstall")}
-            </button>
+            {/* 失败后同一个按钮重试（下载中断、安装未完成）；签名未通过时不再提供重试，只留手动下载核对。 */}
+            {failure !== "signature" && (
+              <button className="primary" disabled={!!installing} onClick={() => void installUpdate()}>
+                {installError ? t("upd.retry") : t("app.updateInstall")}
+              </button>
+            )}
             <button className="ghost" disabled={!!installing} onClick={() => dismissUpdate(update.latest)}>
               {t("app.updateLater")}
             </button>

@@ -5,7 +5,7 @@ import { memo } from "react";
 import { languageNames, useI18n, type Key } from "../../i18n";
 import type { BatchKind } from "../../workspace/batches";
 
-const KIND_SHORT: Record<BatchKind, Key> = { open: "act.footOpen", close: "act.footClose", proxyCheck: "act.footCheck" };
+const KIND_SHORT: Record<BatchKind, Key> = { open: "act.footOpen", close: "act.footClose", proxyCheck: "act.footCheck", automation: "act.footAutomation" };
 
 /** 底栏（固定 28 px）：左侧本页数量与数据时间，中间活动摘要，右侧 Agent 与内核状态。
  *  状态用圆点加文字，颜色只表状态；时间按界面语言格式化。

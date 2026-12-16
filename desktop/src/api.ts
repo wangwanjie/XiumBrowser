@@ -1650,6 +1650,17 @@ export const api = {
     cmd("automations_import_b64", { name, dataB64 }),
   automationsExportB64: (automationId: string): Promise<string> =>
     cmd("automations_export_b64", { automationId }),
+
+  // ---- R7：回收站分来源读取（docs/27 A19） ----------------------------------
+  /** 与 `trash` 相同的行，另附每一侧是否读到：本机（Agent）与团队（服务器）分开报告失败，
+   *  团队一侧在本机模式下不查询。旧版壳没有这个命令时回退到 `trash`，并把两侧都记为「未知」。 */
+  trashBySource: (): Promise<TrashBySource> =>
+    cmd<TrashBySource>("trash_by_source").catch(async (e) => {
+      if (e instanceof ApiError && /trash_by_source/.test(e.message)) {
+        return { rows: await cmd<Profile[]>("trash"), local_error: null, team_checked: false, team_error: null, legacy: true };
+      }
+      throw e;
+    }),
 };
 
 // ---------------------------------------------------------------------------
@@ -1835,3 +1846,11 @@ export const routesApi = {
   bindProfile: (origin: RouteOrigin, profileId: string, binding: NetworkBinding): Promise<{ network: NetworkBinding }> =>
     cmd("bind_profile_network", { origin, profileId, binding }),
 };
+/** 回收站分来源的结果（R7）。`legacy` 为真表示壳太旧、两侧是否完整未知。 */
+export interface TrashBySource {
+  rows: Profile[];
+  local_error: string | null;
+  team_checked: boolean;
+  team_error: string | null;
+  legacy?: boolean;
+}

@@ -26,6 +26,9 @@ export function AssistantsView() {
   // until the person turns it on: the socket it opens is one any program of
   // theirs can reach.
   const [team, setTeam] = useState<AssistantsTeam | null>(null);
+  // 连接或断开后尚未重启的客户端（docs/27 A18：重启要求写清楚）。只在本次打开期间记住：
+  // 本页无法得知客户端是否已重启，所以不落盘，也不假装知道。
+  const [restart, setRestart] = useState<Record<string, "connect" | "disconnect">>({});
 
   useEffect(() => {
     api.assistants().then(setSt, (e) => setError(say(e)));
@@ -41,13 +44,14 @@ export function AssistantsView() {
     }
   };
 
-  const run = async (f: () => Promise<Assistants>, done: string) => {
+  const run = async (f: () => Promise<Assistants>, done: string, after?: () => void) => {
     setBusy(true);
     setError(null);
     setNote(null);
     try {
       setSt(await f());
       setNote(done);
+      after?.();
     } catch (e) {
       setError(say(e));
     } finally {
@@ -104,13 +108,20 @@ export function AssistantsView() {
                             : t("ai.notFound")}
                     </span>
                   </div>
+                  {restart[c.id] && (
+                    <div className="warn small" data-restart={c.id}>
+                      {restart[c.id] === "connect" ? t("ai.restartToUse", { app: name(c.id) }) : t("ai.restartToDrop", { app: name(c.id) })}
+                    </div>
+                  )}
                   <div className="muted small mono" style={{ overflowWrap: "anywhere" }}>{c.config}</div>
+                  {/* 作用域：写的是本机当前用户的这份客户端配置文件，其他电脑与其他用户不变。 */}
+                  <div className="muted small">{t("ai.scopeClient", { app: name(c.id) })}</div>
                 </div>
                 {c.connected ? (
                   <button
                     className="ghost"
                     disabled={busy}
-                    onClick={() => run(() => api.assistantsDisconnect(c.id), t("ai.disconnectedNote", { app: name(c.id) }))}
+                    onClick={() => run(() => api.assistantsDisconnect(c.id), t("ai.disconnectedNote", { app: name(c.id) }), () => setRestart((r) => ({ ...r, [c.id]: "disconnect" })))}
                   >
                     {t("ai.disconnect")}
                   </button>
@@ -118,7 +129,7 @@ export function AssistantsView() {
                   <button
                     className="primary"
                     disabled={busy || st.agent_problem !== null}
-                    onClick={() => run(() => api.assistantsConnect(c.id), t("ai.connectedNote", { app: name(c.id) }))}
+                    onClick={() => run(() => api.assistantsConnect(c.id), t("ai.connectedNote", { app: name(c.id) }), () => setRestart((r) => ({ ...r, [c.id]: "connect" })))}
                   >
                     {c.stale ? t("ai.reconnect") : t("ai.connectButton")}
                   </button>
@@ -135,6 +146,8 @@ export function AssistantsView() {
                 <code className="mono" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{st.claude_code}</code>
                 <button className="ghost" onClick={() => void copy(st.claude_code!)}>{t("ai.copy")}</button>
               </div>
+              {/* 复制前说明内容敏感性：只有本机程序路径（可能含用户名），没有密钥或口令。 */}
+              <p className="hint small">{t("ai.copySensitivity")}</p>
               <div className="row" style={{ alignItems: "center" }}>
                 <span className="muted small" style={{ flex: 1 }}>
                   {st.skill_installed ? t("ai.skillInstalled", { path: st.skill_path }) : t("ai.skillHint")}
@@ -157,6 +170,7 @@ export function AssistantsView() {
               <pre className="mono" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "0 0 var(--s-2)" }}>
                 {st.snippet}
               </pre>
+              <p className="hint small">{t("ai.copySensitivity")}</p>
               <button className="ghost" onClick={() => void copy(st.snippet!)}>{t("ai.copy")}</button>
             </div>
           )}
@@ -176,6 +190,8 @@ export function AssistantsView() {
                     <span>{t("ai.teamToggle")}</span>
                   </label>
                   <p className="hint">{t("ai.teamHint")}</p>
+                  {/* 作用域与生效时机：保存在本机 XiumBrowser 设置里，立即生效、无需重启；关掉即停止新的请求。 */}
+                  <p className="hint small" data-scope="team">{t("ai.teamScope")}</p>
                 </>
               ) : (
                 <p className="hint">{t("ai.teamNoServer")}</p>

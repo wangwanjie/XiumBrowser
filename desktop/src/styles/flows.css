@@ -1,0 +1,258 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Copyright 2026 Bogdan Shapovalov and the Fury authors */
+
+/* R7 其余工作流（docs/27 A15–A19）：登录前步骤条、首次使用选择、扩展 / 自动化 / 回收站的范围说明。
+ * 只引用 tokens.css 的变量；用逻辑方向属性，阿拉伯文下自动镜像。 */
+
+/* ── 登录前步骤条（AuthSteps） ── */
+.authSteps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-block-end: var(--s-1);
+}
+
+.authServer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--s-1);
+  text-align: center;
+}
+
+.authServer .mono {
+  overflow-wrap: anywhere;
+}
+
+.authStepOf {
+  text-align: center;
+}
+
+.authStepList {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+
+.authStepList li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.authStepList li .dot {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--control-border);
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.authStepList li.done .dot {
+  border-color: var(--success-text);
+  color: var(--success-text);
+}
+
+.authStepList li.current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.authStepList li.current .dot {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+}
+
+.authNext {
+  margin: var(--s-1) 0 0;
+  padding: var(--s-2) var(--s-3);
+  border-inline-start: 3px solid var(--action-bg);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+  color: var(--text);
+  line-height: 1.45;
+}
+
+/* 文字按钮：要压过 `.login button` 的填充样式（类 + 元素），所以同样写成 `.login button.authLink`。 */
+.authLink,
+.login button.authLink {
+  padding: 0 var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--action-bg);
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* 首次使用：本机与团队两条路径并列。 */
+.authChoice {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.authChoice section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}
+
+.authChoice h3 {
+  margin: 0;
+  font-size: var(--fs-section);
+}
+
+.authChoice p {
+  margin: 0;
+}
+
+/* ── 目标选择器（ScopedPicker）：扩展与书签共用 ── */
+.scopeRange {
+  margin: 0 0 var(--s-2);
+}
+
+.scopePicker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block-end: var(--s-3);
+}
+
+.scopeSummary {
+  margin: 0;
+}
+
+.scopeExcluded {
+  margin: 0;
+  padding-inline-start: var(--s-4);
+  color: var(--warning-text);
+}
+
+.scopeTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.scopeTools input {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.scopeGroups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  max-height: 360px;
+  overflow-y: auto;
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.scopeGroupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.scopeGroupHead input,
+.scopeRow input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--action-bg);
+}
+
+.scopeGroupToggle {
+  display: inline-flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: 2px var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.scopeGroupToggle:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.scopeRows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  padding-inline-start: var(--s-5);
+  padding-block: var(--s-1);
+}
+
+.scopeRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+}
+
+.scopeRow.disabled {
+  color: var(--text-muted);
+}
+
+.bmDirty {
+  margin-inline-end: auto;
+  color: var(--warning-text);
+}
+
+/* ── 回收站危险区（Trash） ── */
+.dangerZone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block-start: var(--s-4);
+  padding: var(--s-3);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--r);
+  background: var(--danger-bg);
+}
+
+.dangerZone h3 {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-section);
+}
+
+.dangerZone p {
+  margin: 0;
+}
+
+.dangerZone .row {
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.updateBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}

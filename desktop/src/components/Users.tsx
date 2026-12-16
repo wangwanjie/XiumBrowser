@@ -279,7 +279,8 @@ export function Users({
   const me = team.members.find((m) => m.is_you);
   // Enrolled and not yet let in: the one thing on this page that waits on
   // the person reading it, so it is counted on the Team tab.
-  const waiting = team.members.filter((m) => !m.has_key).length;
+  // 只对能放行的人计数：成员看到「请点允许加入」却没有这个按钮，会以为界面坏了（docs/27 A16）。
+  const waiting = isAdmin ? team.members.filter((m) => !m.has_key).length : 0;
   const tabs: UsersTab[] = isAdmin
     ? ["team", "access", "roles", "sites", "security", "audit"]
     : ["team", "access", "roles"];
@@ -451,12 +452,19 @@ export function Users({
               {t("team.people")} <span className="count">{team.members.length}</span>
             </h2>
             <div className="spacer" />
-            {!inviting && !code && (
+            {/* 只有所有者和管理员能邀请（create_invitation 在服务端同样拒绝其他角色），
+                其他角色不显示这个会被拒绝的按钮，改为说明（docs/27 A16）。 */}
+            {isAdmin && !inviting && !code && (
               <button className="primary" onClick={() => setInviting(true)}>
                 {t("team.inviteButton")}
               </button>
             )}
           </div>
+          {!isAdmin && myRole && (
+            <p className="hint small" style={{ marginTop: 0 }}>
+              {t("team.memberView", { role: t(roleKey(myRole)) })}
+            </p>
+          )}
 
           {waiting > 0 && !inviting && !code && (
             <p className="hint small" style={{ marginTop: 0 }}>{t("team.waitingNote", { n: waiting })}</p>
@@ -830,7 +838,7 @@ export function Users({
             </>
           )}
 
-          {team.members.length > 1 && (
+          {isAdmin && team.members.length > 1 && (
             <details className="howTo">
               <summary>{t("team.howTitle")}</summary>
               <ol className="steps">

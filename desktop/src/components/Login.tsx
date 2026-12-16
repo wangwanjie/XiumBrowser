@@ -5,7 +5,10 @@ import { Brand } from "./Brand";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { RecoveryFlow } from "./RecoveryFlow";
+import { ServerSetup } from "./ServerSetup";
+import { AuthSteps } from "./AuthSteps";
 import { api, type Shell } from "../api";
+import { classifyAuthFailure } from "../workspace/authFlow";
 
 export function Login({
   onSuccess,
@@ -63,14 +66,36 @@ export function Login({
     if (!awaitingKey) return;
     void api.ownVerifyCode().then(setOwnCode, () => setOwnCode(null));
   }, [awaitingKey]);
-  const { t } = useI18n();
+  const { t, resolved } = useI18n();
   // "Forgot password?" (docs/25): a screen of its own while it lasts.
   const [recovering, setRecovering] = useState(false);
+  // 目标服务器始终显示（docs/27 A15）：登录页自己读一次 Shell，不需要 App 多传参数。
+  const [server, setServer] = useState<string | null>(null);
+  // 服务器是否开放注册（只用于说明，注册页自己还会再问一次）。
+  const [openSignup, setOpenSignup] = useState<boolean | null>(null);
+  useEffect(() => {
+    void api.shell().then(
+      (s) => {
+        setServer(s.server_url);
+        if (s.server_url) {
+          void api.serverInfo(s.server_url).then((i) => setOpenSignup(i ? !!i.open_signup : null), () => setOpenSignup(null));
+        }
+      },
+      () => setServer(null),
+    );
+  }, []);
+  // 「更换服务器」：在本页内换成服务器设置，设置成功后按新的 Shell 重新进入登录。
+  const [changingServer, setChangingServer] = useState(false);
+  // 等待密钥时最近一次核对的时间，让用户知道自动检查确实在进行。
+  const [checkedAt, setCheckedAt] = useState<number | null>(null);
+  // 上一次失败是否已清掉秘密输入（凭据被拒）；用于告诉用户为何密码框空了。
+  const [cleared, setCleared] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setCleared(false);
     try {
       const outcome = challenge
         ? await api.loginTotp(email, password, challenge, code)
@@ -111,7 +136,20 @@ export function Login({
       // refusal of an organisation key older than this machine has used,
       // both read as a mistyped password to somebody who had typed it right.
       const err = e as { code?: string; status?: number; message?: string } | null;
-      if (err?.status === 401) setError(challenge ? t("auth.wrongCode") : t("auth.wrong"));
+      // 被拒绝的秘密不留在内存里：错的密码或验证码清掉，邮箱与服务器保留；
+      // 网络类失败什么都不清，直接再按一次即可（docs/27 A15）。
+      const verdict = classifyAuthFailure(e, challenge ? "code" : "password");
+      if (verdict.clearSecret) {
+        if (challenge) {
+          setCode("");
+        } else {
+          setPassword("");
+        }
+        setCleared(true);
+      }
+      if (verdict.kind === "network") {
+        setError(t("flow.failNetwork"));
+      } else if (err?.status === 401) setError(challenge ? t("auth.wrongCode") : t("auth.wrong"));
       else if (err?.code === "err.ipNotAllowed" || err?.code === "err.staleOrgKey") setError(t(err.code));
       else setError(err?.message || (challenge ? t("auth.wrongCode") : t("auth.wrong")));
     } finally {
@@ -162,6 +200,7 @@ export function Login({
         onSuccess();
         return;
       }
+      setCheckedAt(Date.now());
       setWaited(true);
     } catch (e) {
       setError(String(e));
@@ -182,7 +221,10 @@ export function Login({
     if (!awaitingKey) return;
     const timer = setInterval(() => {
       void api.shell().then((s) => {
-        if (arrived(s)) onSuccess();
+        setCheckedAt(Date.now());
+        if (arrived(s)) {
+          onSuccess();
+        }
       }, () => {});
     }, 10_000);
     return () => clearInterval(timer);
@@ -229,7 +271,15 @@ export function Login({
           </div>
         )}
         {ownCode === null && <p className="hint small center">{t("auth.verifyCodeAfterSignIn")}</p>}
+        {/* 已注册 → 等待放行 → 解锁：用户所在的是第二步，要做的事在别人那里。放在验证码下方，「上方验证码」才指得对。 */}
+        <AuthSteps order={["account", "key", "unlock"]} current="key" server={server} next={t("flow.nextKeyWait")} />
         <p className="warn small center">{t("auth.awaitingKey")}</p>
+        <p className="muted small center">{t("flow.keyWho")}</p>
+        <p className="muted small center" aria-live="polite">
+          {checkedAt
+            ? t("flow.lastChecked", { time: new Date(checkedAt).toLocaleTimeString(resolved, { hour: "2-digit", minute: "2-digit", second: "2-digit" }), s: 10 })
+            : t("flow.autoCheck", { s: 10 })}
+        </p>
         {error && <p className="error center">{error}</p>}
         {waited && <p className="hint">{t("auth.stillWaiting")}</p>}
         <button type="button" className="primary" disabled={busy} onClick={() => void recheck()}>
@@ -243,6 +293,25 @@ export function Login({
         </button>
         <p className="hint">{t("auth.workLocallyNote")}</p>
       </div>
+    );
+  }
+
+  if (changingServer) {
+    // 换服务器沿用首次设置页；新地址保存成功后按新的 Shell 重新判断该显示哪一屏。
+    return (
+      <ServerSetup
+        version={version}
+        onDone={() => {
+          setChangingServer(false);
+          onSuccess();
+        }}
+        onSignup={onSignup}
+        onEnrol={onEnrol}
+        onLocal={onLocal}
+        lastServer={server}
+        lastEmail={email || lastEmail}
+        onBack={() => setChangingServer(false)}
+      />
     );
   }
 
@@ -260,6 +329,14 @@ export function Login({
   return (
     <form className="login" onSubmit={submit}>
       <Brand version={version} />
+      {/* 有二次验证时分两步：密码已通过 → 验证码；解锁是「已注册、已放行」之后的最后一步。 */}
+      <AuthSteps
+        order={challenge ? ["password", "code"] : unlockFor ? ["account", "key", "unlock"] : ["password"]}
+        current={challenge ? "code" : unlockFor ? "unlock" : "password"}
+        server={server}
+        onChangeServer={unlockFor || challenge ? undefined : () => setChangingServer(true)}
+        next={challenge ? t("flow.nextCode") : unlockFor ? t("flow.nextUnlock") : t("flow.nextPassword")}
+      />
       {unlockFor && <p className="muted center">{t("auth.unlockWhy")}</p>}
       <input
         type="email"
@@ -272,9 +349,11 @@ export function Login({
         type="password"
         placeholder={t("auth.password")}
         value={password}
+        autoComplete="current-password"
         disabled={challenge !== null}
         onChange={(e) => setPassword(e.target.value)}
       />
+      {cleared && !challenge && <p className="hint small">{t("flow.secretCleared")}</p>}
       {challenge && (
         <>
           <p className="muted center small">{t("auth.codeWhy")}</p>
@@ -289,7 +368,7 @@ export function Login({
           />
         </>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <button type="submit" disabled={busy || !email || !password || (challenge !== null && code.length !== 6)}>
         {busy ? t("auth.signingIn") : challenge ? t("auth.confirmCode") : unlockFor ? t("auth.unlock") : t("auth.signIn")}
       </button>
@@ -315,6 +394,8 @@ export function Login({
           <button type="button" className="alt" onClick={onSignup}>
             {t("signup.start")}
           </button>
+          {/* 服务器允许的注册方式，提前说明，免得点进去才发现只能受邀加入。 */}
+          {openSignup !== null && <p className="hint">{openSignup ? t("flow.signupOpen") : t("flow.signupInviteOnly")}</p>}
           {/* The way back out, and it was missing.
 
               api.disconnectServer() has existed all along — and lived in

@@ -11,15 +11,26 @@ import {
 } from "../api";
 import { useI18n, type Key } from "../i18n";
 import { AutomationRunDialog } from "./AutomationRunDialog";
+import type { Activity } from "../hooks/useActivity";
+import { watchAutomationJob } from "../hooks/automationWatch";
+import { profileKey } from "../profileActions";
+import { applyJob, redactLines, takeRunFocus, targetNames } from "../workspace/automationRuns";
+import { redactText } from "../redact";
 
 export function AutomationsView({
   profiles,
   initialProfileIds,
+  activity,
 }: {
   profiles: Profile[];
   initialProfileIds?: string[];
+  /** 活动中心（R4）：每次运行登记为一个批次，切页后可从活动中心回到这里的运行记录。 */
+  activity?: Activity;
 }) {
   const { say, t } = useI18n();
+  // 任务涉及的环境写名字（当前列表里没有的保留 ID），日志与错误一律脱敏后再显示或复制（docs/27 A17）。
+  const namesOf = (ids: string[]) => targetNames(ids, profiles).join(", ");
+  const safeLogs = (lines: string[]) => redactLines(lines);
 
   // 上次加载的脚本与任务先画出来，再在后台刷新（R3 切页提速）。
   const [automations, setAutomationsState] = useState<AutomationManifest[]>(() => viewCache.automations ?? []);
@@ -83,6 +94,24 @@ export function AutomationsView({
       } catch {}
     }, 1000);
     return () => clearInterval(interval);
+  }, []);
+
+  // 从活动中心「查看运行记录」进入：打开对应任务的日志。
+  useEffect(() => {
+    const jobId = takeRunFocus();
+    if (!jobId) {
+      return;
+    }
+    void Promise.all([api.automationsList(), api.automationsStatus()]).then(([list, jobs]) => {
+      setActiveJobs(jobs);
+      const job = jobs.find((j) => j.id === jobId);
+      const auto = job ? list.find((a) => a.id === job.automation_id) : undefined;
+      if (job && auto) {
+        setSelectedJobId(job.id);
+        setViewingLogs(auto);
+      }
+    }, () => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -191,7 +220,12 @@ export function AutomationsView({
           </p>
           <span className="muted" style={{ fontSize: "0.85em" }}>
             {t("auto.count", { n: automations.length })}
-            {initialProfileIds && initialProfileIds.length > 0 && ` · ${t("auto.preselected", { n: initialProfileIds.length })}`}
+            {/* 从勾选行进入：写出预选了哪些环境（前 3 个名字），运行对话框里同样预选。 */}
+            {initialProfileIds && initialProfileIds.length > 0 &&
+              ` · ${t("xfer.itemWhy", {
+                name: t("auto.preselected", { n: initialProfileIds.length }),
+                why: targetNames(initialProfileIds.slice(0, 3), profiles).join(", ") + (initialProfileIds.length > 3 ? t("scope.andMore", { n: initialProfileIds.length - 3 }) : ""),
+              })}`}
           </span>
         </div>
 
@@ -278,7 +312,7 @@ export function AutomationsView({
                       {t(`auto.status.${job.status}` as Key)}
                     </span>
                     <span className="muted" style={{ fontSize: "0.8em" }}>
-                      {t("auto.profilesList", { list: job.profile_ids.length > 0 ? job.profile_ids.join(", ") : t("auto.none") })}
+                      {t("auto.profilesList", { list: job.profile_ids.length > 0 ? namesOf(job.profile_ids) : t("auto.none") })}
                     </span>
                   </div>
 
@@ -322,7 +356,7 @@ export function AutomationsView({
                     overflowY: "auto",
                   }}
                 >
-                  {job.logs.slice(-6).map((line, idx) => (
+                  {safeLogs(job.logs.slice(-6)).map((line, idx) => (
                     <div key={idx}>{line}</div>
                   ))}
                 </div>
@@ -507,7 +541,7 @@ export function AutomationsView({
                         <span style={{ fontSize: "0.8em", color: "var(--accent)" }}>{t("auto.viewLog")}</span>
                       </div>
                       <div style={{ maxHeight: 60, overflow: "hidden", color: "#e4e4e7", lineHeight: 1.4 }}>
-                        {latestJob.logs.slice(-3).map((line, idx) => (
+                        {safeLogs(latestJob.logs.slice(-3)).map((line, idx) => (
                           <div key={idx} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {line}
                           </div>
@@ -596,6 +630,18 @@ export function AutomationsView({
             const target = runningTarget;
             const jobs = await api.automationsStatus();
             setActiveJobs(jobs);
+            // 登记为活动中心的一个批次并在后台跟随任务状态，离开本页也会推进（docs/27 A17）。
+            const job = jobs.find((j) => j.id === jobId);
+            if (activity && job && target) {
+              const targets = job.profile_ids.map((id) => {
+                const p = profiles.find((x) => x.id === id);
+                return { key: p ? profileKey(p) : `local:${id}`, label: p?.name ?? id };
+              });
+              const batchId = activity.track("automation", targets, { jobId: job.id, title: target.name });
+              if (batchId) {
+                watchAutomationJob(job.id, (j) => activity.sync(batchId, (b) => applyJob(b, j, Date.now(), t("auto.jobMissing"))));
+              }
+            }
             if (target) {
               setSelectedJobId(jobId || null);
               setViewingLogs(target);
@@ -750,12 +796,19 @@ export function AutomationsView({
                           {t(`auto.status.${latestJob.status}` as Key)}
                         </span>
                         <span className="muted" style={{ fontSize: "0.85em" }}>
-                          {t("auto.profilesList", { list: latestJob.profile_ids.length > 0 ? latestJob.profile_ids.join(", ") : t("auto.none") })}
+                          {t("auto.profilesList", { list: latestJob.profile_ids.length > 0 ? namesOf(latestJob.profile_ids) : t("auto.none") })}
                         </span>
                         {latestJob.id && (
                           <span className="muted" style={{ fontSize: "0.78em" }}>
                             {t("auto.job", { id: latestJob.id.slice(0, 8) })}
                           </span>
+                        )}
+                        {/* 这次运行在活动中心有对应批次时说明，切页后可从那里回到这里。 */}
+                        {activity?.batches.some((b) => b.meta?.jobId === latestJob.id) && (
+                          <span className="muted" style={{ fontSize: "0.78em" }}>{t("auto.inActivity")}</span>
+                        )}
+                        {latestJob.status === "failed" && latestJob.error && (
+                          <span className="error" style={{ fontSize: "0.85em" }}>{redactText(latestJob.error)}</span>
                         )}
                       </div>
 
@@ -773,7 +826,8 @@ export function AutomationsView({
                           className="secondary"
                           style={{ fontSize: "0.85em", padding: "4px 10px" }}
                           onClick={() => {
-                            navigator.clipboard.writeText(latestJob.logs.join("\n"));
+                            // 复制的也是脱敏后的日志：剪贴板会被粘到别处。
+                            navigator.clipboard.writeText(safeLogs(latestJob.logs).join("\n"));
                             setCopySuccess(true);
                             setTimeout(() => setCopySuccess(false), 2000);
                           }}
@@ -806,7 +860,7 @@ export function AutomationsView({
                       {latestJob.logs.length === 0 ? (
                         <div style={{ color: "#71717a" }}>{t("auto.waiting")}</div>
                       ) : (
-                        latestJob.logs.map((line, idx) => {
+                        safeLogs(latestJob.logs).map((line, idx) => {
                           const isErr = line.startsWith("[err]") || line.includes("FAILED") || line.includes("error:");
                           const isSuccess = line.includes("Warm-up complete") || line.includes("cleanly") || line.includes("Connected to");
                           const isAction = line.includes("Navigating to") || line.includes("Exploring") || line.includes("Reading");

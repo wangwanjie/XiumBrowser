@@ -2,10 +2,16 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { IconButton } from "./Icon";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type CatalogueEntry, type ExtensionEverywhere, type ExtensionPackage, type KeySource, type Profile, type StoreInstallResult } from "../api";
 import { useI18n } from "../i18n";
 import { keyNote, PackageButtons, packageError, skipReason } from "./ExtensionPackage";
+import { RangeLine, ScopedPicker, toPickItems } from "./ScopedPicker";
+import { useAsk } from "./Ask";
+import { effectiveTargets, shortList } from "../workspace/scope";
+
+/** 每个扩展行先列出的环境名数量；更多的点开再显示（2000 个环境时不一次画出全部标签）。 */
+const TAGS_SHOWN = 12;
 
 /** Every extension on this machine, which profiles carry it, and a catalogue
  *  to install from.
@@ -57,7 +63,13 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
   // profiles only, so a tester whose one profile was a team profile saw every
   // button greyed and no reason, and was told to close profiles he had never
   // opened (08.10.2026).
-  const eligible = profiles.filter((p) => p.origin === "local" || p.permissions.includes("edit_profile"));
+  const canEdit = (p: Profile) => p.origin === "local" || p.permissions.includes("edit_profile");
+  const eligible = profiles.filter(canEdit);
+  // 选择器的项：按项目分组，带「能否作为目标」（docs/27 A17：范围与排除项一并列出）。
+  const items = useMemo(() => toPickItems(profiles, canEdit), [profiles]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 带状态复制时来源环境不是目标；其余模式不排除。
+  const [expandedTags, setExpandedTags] = useState<Set<string>>(() => new Set());
+  const { ask, dialog } = useAsk();
   const isTeam = (id: string) => profiles.find((p) => p.id === id)?.origin === "team";
   const [targets, setTargets] = useState<Set<string>>(() => new Set(eligible.map((p) => p.id)));
   const [picking, setPicking] = useState<Pick | null>(null);
@@ -109,7 +121,7 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
     setError(null);
     setNote(null);
     try {
-      report(await api.installExtensionMany([...targets], pkg), label);
+      report(await api.installExtensionMany(effectiveTargets(items, targets), pkg), label);
       setPicking(null);
       await load();
     } catch (e) {
@@ -124,8 +136,9 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
     setError(null);
     setNote(null);
     try {
-      const mine = [...targets].filter((x) => !isTeam(x));
-      const team = [...targets].filter(isTeam);
+      const chosenNow = effectiveTargets(items, targets);
+      const mine = chosenNow.filter((x) => !isTeam(x));
+      const team = chosenNow.filter(isTeam);
       const a = mine.length > 0 ? await api.installExtensionFromStore(mine, id) : null;
       const b = team.length > 0 ? await api.installExtensionFromStoreTeam(team, id) : null;
       report(
@@ -151,7 +164,7 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
     setError(null);
     setNote(null);
     try {
-      const r = await api.copyExtensionWithState(p.from, p.id, [...targets].filter((x) => x !== p.from));
+      const r = await api.copyExtensionWithState(p.from, p.id, effectiveTargets(items, targets, new Set([p.from])));
       const skippedOpen = r.skipped.filter((s) => s.reason === "open").length;
       const others = r.skipped.filter((s) => s.reason !== "open");
       setNote(
@@ -182,14 +195,56 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
 
   const nameOf = (id: string) => profiles.find((p) => p.id === id)?.name ?? id;
   const carriers = (extId: string) => rows?.find((x) => x.id === extId)?.profiles.length ?? 0;
-  const targetsWithoutProxy = [...targets].filter((id) => {
+  // 当前实际目标（已选、可编辑、不是复制来源），按钮上的数字与提交内容一致。
+  const sourceSet = useMemo(() => new Set(picking?.mode === "copy" ? [picking.from] : []), [picking]);
+  const chosenTargets = effectiveTargets(items, targets, sourceSet);
+  const targetsWithoutProxy = chosenTargets.filter((id) => {
     const p = profiles.find((x) => x.id === id);
     return !p?.proxy_id && !p?.proxy;
   }).length;
   const pastedId = byId.match(ID_IN_TEXT)?.[0] ?? null;
 
+  /** 「从所有环境移除」：先确认范围（本机 / 团队、无编辑权不动），再逐项移除并按结果说明。 */
+  const removeEverywhere = async (x: ExtensionEverywhere) => {
+    const carriersNow = x.profiles.map((p) => profiles.find((q) => q.id === p.id)).filter((p): p is Profile => !!p);
+    const mine = carriersNow.filter(canEdit);
+    const notMine = carriersNow.filter((p) => !canEdit(p));
+    const local = mine.filter((p) => p.origin === "local").length;
+    const listed = shortList(notMine.map((p) => p.name));
+    const go = await ask({
+      title: t("exv.removeTitle", { name: x.name }),
+      detail: [
+        t("exv.removeScope", { n: mine.length, local, team: mine.length - local }),
+        notMine.length > 0 ? t("exv.removeExcluded", { n: notMine.length, names: listed.shown.join(t("xfer.sep")) + (listed.rest > 0 ? t("scope.andMore", { n: listed.rest }) : "") }) : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      confirmLabel: t("exv.removeEverywhere"),
+      danger: true,
+    });
+    if (go === null) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    // 逐项移除，单项失败不中断其余；结果写明成功数与失败项。
+    const failed: string[] = [];
+    for (const p of mine) {
+      try {
+        await api.removeExtension(p.id, x.id);
+      } catch (e) {
+        failed.push(`${p.name}: ${say(e)}`);
+      }
+    }
+    setNote(t("exv.removedOf", { name: x.name, ok: mine.length - failed.length, n: mine.length }) + (failed.length > 0 ? " " + failed.join(t("xfer.sep")) : ""));
+    await load();
+    setBusy(false);
+  };
+
   return (
     <>
+      {dialog}
+      <RangeLine items={items} />
       <div className="toolbar">
         <button
           className="primary"
@@ -219,60 +274,44 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
             </div>
           )}
           <p style={{ margin: "0 0 var(--s-2)" }}>
-            {t("exv.pickTargets", { n: picking.mode === "copy" ? [...targets].filter((x) => x !== picking.from).length : targets.size })}
+            {t("exv.pickTargets", { n: chosenTargets.length })}
           </p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--s-2) var(--s-4)", marginBottom: "var(--s-3)" }}>
-            {eligible.filter((p) => picking.mode !== "copy" || p.id !== picking.from).map((p) => (
-              <label key={p.id} className="row">
-                <input
-                  type="checkbox"
-                  style={{ width: 14, height: 14, accentColor: "var(--accent)" }}
-                  checked={targets.has(p.id)}
-                  onChange={(e) =>
-                    setTargets((cur) => {
-                      const next = new Set(cur);
-                      if (e.target.checked) next.add(p.id);
-                      else next.delete(p.id);
-                      return next;
-                    })
-                  }
-                />
-                <span>{p.name}</span>
-                {p.origin === "team" && <span className="muted small">{t("exv.team")}</span>}
-                {p.running && <span className="muted small">{t("exv.open")}</span>}
-              </label>
-            ))}
-          </div>
+          {/* 分组、可搜索、按页渲染的目标选择器：顶部写明作用范围与排除项（docs/27 A17）。 */}
+          <ScopedPicker
+            items={items}
+            chosen={targets}
+            onChange={setTargets}
+            exclude={sourceSet}
+            excludeNote={picking.mode === "copy" ? t("scope.excludedSource", { name: nameOf(picking.from) }) : undefined}
+          />
           <div className="row">
-            <button className="linky" onClick={() => setTargets(new Set(eligible.map((p) => p.id)))}>{t("exv.all")}</button>
-            <button className="linky" onClick={() => setTargets(new Set())}>{t("exv.clear")}</button>
             <div className="spacer" />
             {picking.mode === "file" ? (
               <PackageButtons
                 primary
-                disabled={busy || targets.size === 0}
-                fileLabel={busy ? t("ck.working") : t("exv.chooseFileAny", { n: targets.size })}
-                folderLabel={t("exv.chooseFolder", { n: targets.size })}
+                disabled={busy || chosenTargets.length === 0}
+                fileLabel={busy ? t("ck.working") : t("exv.chooseFileAny", { n: chosenTargets.length })}
+                folderLabel={t("exv.chooseFolder", { n: chosenTargets.length })}
                 onPicked={(pkg, label) => void installPackage(pkg, label)}
                 onError={(e) => setError(packageError(t, say, e))}
               />
             ) : picking.mode === "store" ? (
               <button
                 className="primary"
-                disabled={busy || targets.size === 0}
+                disabled={busy || chosenTargets.length === 0}
                 onClick={() => void installStore(picking.id, picking.name)}
               >
-                {busy ? t("ck.working") : t("exv.storeTarget", { name: picking.name, n: targets.size })}
+                {busy ? t("ck.working") : t("exv.storeTarget", { name: picking.name, n: chosenTargets.length })}
               </button>
             ) : (
               <button
                 className="primary"
-                disabled={busy || [...targets].filter((x) => x !== picking.from).length === 0}
+                disabled={busy || chosenTargets.length === 0}
                 onClick={() => void copyWithState(picking)}
               >
                 {busy
                   ? t("ck.working")
-                  : t("exv.copyTarget", { name: picking.name, n: [...targets].filter((x) => x !== picking.from).length })}
+                  : t("exv.copyTarget", { name: picking.name, n: chosenTargets.length })}
               </button>
             )}
             <button className="ghost" disabled={busy} onClick={() => setPicking(null)}>{t("ui.cancel")}</button>
@@ -379,12 +418,31 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
                   </td>
                   <td>
                     <div className="tags">
-                      {x.profiles.map((p) => (
+                      {(expandedTags.has(x.id) ? x.profiles : x.profiles.slice(0, TAGS_SHOWN)).map((p) => (
                         <span key={p.id} title={p.version !== x.version ? t("exv.older", { v: p.version }) : undefined}>
                           {nameOf(p.id)}
                           {p.version !== x.version && ` · ${p.version}`}
                         </span>
                       ))}
+                      {x.profiles.length > TAGS_SHOWN && (
+                        <button
+                          type="button"
+                          className="linky small"
+                          onClick={() =>
+                            setExpandedTags((cur) => {
+                              const next = new Set(cur);
+                              if (next.has(x.id)) {
+                                next.delete(x.id);
+                              } else {
+                                next.add(x.id);
+                              }
+                              return next;
+                            })
+                          }
+                        >
+                          {expandedTags.has(x.id) ? t("exv.fewer") : t("scope.andMore", { n: x.profiles.length - TAGS_SHOWN })}
+                        </button>
+                      )}
                     </div>
                     {eligible.length > x.profiles.length && (
                       <div className="muted small" style={{ marginTop: "var(--s-1)" }}>
@@ -410,21 +468,7 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
                     <button
                       className="ghost danger"
                       disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError(null);
-                        try {
-                          for (const p of x.profiles) {
-                            await api.removeExtension(p.id, x.id);
-                          }
-                          setNote(t("exv.removed", { name: x.name, n: x.profiles.length }));
-                          await load();
-                        } catch (e) {
-                          setError(say(e));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
+                      onClick={() => void removeEverywhere(x)}
                     >
                       {t("exv.removeEverywhere")}
                     </button>
