@@ -463,6 +463,8 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
     // Idempotent, and an APFS clone, so a launch does not wait on 19 MB.
     // Not for the agent's own headless errands (rekey.rs), which load no page;
     // a headless profile a script drives does, and gets one like a window.
+    // 拆开计时（debug 级别）：CDM 暂存、Dock 克隆、exec 各占多少。
+    let mut stages = crate::timing::Stages::new("spawn", &spec.user_data_dir.display().to_string());
     #[cfg(target_os = "macos")]
     if !spec.headless || spec.monitor.is_some() {
         match crate::widevine::stage_into_profile(spec.user_data_dir) {
@@ -478,6 +480,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
     // After the CDM: both are best effort, and neither may stop a launch.
     // Kept to the end of this function, past the spawn: until the browser runs
     // from the copy, dock::tidy would see a copy nothing uses and delete it.
+    stages.mark("widevine");
     #[cfg(target_os = "macos")]
     let named = spec.dock_name.and_then(|(id, name)| {
         match crate::dock::named_core(spec.core_binary, id, name) {
@@ -488,6 +491,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
             }
         }
     });
+    stages.mark("dock_clone");
     #[cfg(target_os = "macos")]
     let core_binary = named.as_ref().map_or(spec.core_binary, |n| n.exe.as_path());
     #[cfg(not(target_os = "macos"))]
@@ -521,6 +525,8 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
     let child = cmd.spawn()?;
     drop(config);
     drop(oscrypt);
+    stages.mark("exec");
+    stages.finish();
     Ok(child)
 }
 

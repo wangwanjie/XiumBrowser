@@ -223,6 +223,21 @@ fn reqwest_failure(e: &reqwest::Error) -> (&'static str, String) {
 }
 
 /// A profile that is open right now.
+/// 关闭时轮询进程是否退出的间隔。
+const CLOSE_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// 请求关闭后最多等多久，到点强杀；过半时对开了调试端口的再经 CDP 请求一次。
+const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`Agent::begin_stop`] 的结果。
+enum BeginStop {
+    /// 没有这个 profile 的浏览器在运行。
+    NotRunning,
+    /// 已经有人请求关闭它，正在等它退出或收尾。
+    AlreadyClosing,
+    /// 刚发出关闭请求；值为系统层面的请求（SIGHUP / WM_CLOSE）是否送达。
+    Asked(bool),
+}
+
 struct Running {
     child: std::process::Child,
     /// Set when this launch came from a team server: what to push back to, and
@@ -254,6 +269,9 @@ struct Running {
     /// Started in the background (MCP's `background: true`). The page tools
     /// then tell the page it has focus while they act on it; see browse.rs.
     background: bool,
+    /// 已请求关闭的时刻；None 表示正常运行。关闭中的条目仍留在表里（目录还被
+    /// 浏览器占着），只是列表不再报告它为打开。见 `Agent::stop_detached`。
+    closing: Option<std::time::Instant>,
     /// Must be aborted explicitly when the profile closes.
     ///
     /// Dropping a JoinHandle does not stop the task — tokio detaches it — so
@@ -571,7 +589,11 @@ impl Agent {
     async fn idle(&self) -> bool {
         let none_open = {
             let mut running = self.running.lock().await;
-            running.iter_mut().all(|(_, e)| matches!(e.child.try_wait(), Ok(Some(_))))
+            // 关闭中的条目还没收尾完（后台的 finish_stop 会在退出后移出它），
+            // 也算未空闲。
+            running
+                .iter_mut()
+                .all(|(_, e)| e.closing.is_none() && matches!(e.child.try_wait(), Ok(Some(_))))
         };
         none_open && !self.core_download.lock().await.running
     }
@@ -600,6 +622,8 @@ impl Agent {
                     let mut running = agent.running.lock().await;
                     running
                         .iter_mut()
+                        // 关闭中的由发起关闭的那一方收尾，这里不重复。
+                        .filter(|(_, entry)| entry.closing.is_none())
                         .filter_map(|(id, entry)| match entry.child.try_wait() {
                             Ok(Some(_)) => Some(id.clone()),
                             _ => None,
@@ -651,6 +675,9 @@ impl Agent {
         let mut listener = xiumbrowser_platform::Listener::bind(&endpoint)?;
 
         tracing::info!(agent = %endpoint, "agent listening");
+        // 第一次打开 profile 才初始化的东西提前在后台备好：时区边界数据、GeoIP
+        // 库映射、TLS 根证书。实测第一次出口查询里光这些就占了约 0.8 s。
+        tokio::task::spawn_blocking(crate::geoip::warm_up);
 
         loop {
             // Out of descriptors is waited out, not returned. Returning it
@@ -1982,7 +2009,10 @@ impl Agent {
                     .await
                     .iter_mut()
                     .filter_map(|(id, entry)| {
-                        matches!(entry.child.try_wait(), Ok(None)).then(|| id.clone())
+                        // 已请求关闭的立即报告为未打开：界面上的「关闭」不用等
+                        // 进程真正退出（见 stop_detached）。
+                        (entry.closing.is_none() && matches!(entry.child.try_wait(), Ok(None)))
+                            .then(|| id.clone())
                     })
                     .collect();
                 let rotating = self.store.rotating_proxy_ids().await?;
@@ -3044,7 +3074,17 @@ impl Agent {
                 )
                 .await
             }
-            "profile.stop" => self.stop(&str_param(&params, "id")?).await,
+            // `detach`：桌面端的「关闭」按钮带上它，本机 profile 发出关闭请求即
+            // 返回，等待与收尾在后台完成（stop_detached）。不带它的调用者（本地
+            // HTTP API、MCP、脚本）照旧等到浏览器退出、收尾完成才返回。
+            "profile.stop" => {
+                let id = str_param(&params, "id")?;
+                if params.get("detach").and_then(|v| v.as_bool()) == Some(true) {
+                    Box::pin(self.stop_detached(&id)).await
+                } else {
+                    Box::pin(self.stop(&id)).await
+                }
+            }
 
             // The page of an open profile, for an assistant over MCP. See
             // browse.rs. Only a profile this agent opened with the debugging
@@ -3151,6 +3191,8 @@ impl Agent {
         upstream: Option<crate::relay::Upstream>,
         checker_url: Option<&str>,
     ) -> anyhow::Result<ExitFacts> {
+        // 出口查询内部的耗时拆分（debug 级别）：建中继、请求、查库。
+        let mut stages = crate::timing::Stages::new("exit lookup", "-");
         let checker = crate::geoip::checker(checker_url);
 
         // Through the relay, as the profile's own traffic and the check go:
@@ -3167,14 +3209,22 @@ impl Agent {
             // proxy environment by default, and a profile told to go out
             // without a proxy must not pick one up from a shell variable.
             None => {
-                direct = reqwest::Client::builder().timeout(timeout).no_proxy().build()?;
+                direct = reqwest::Client::builder()
+                    .timeout(timeout)
+                    .no_proxy()
+                    // 同 relay::via：TLS 配置进程内只建一次。
+                    .use_preconfigured_tls(crate::relay::https_client_tls())
+                    .build()?;
                 &direct
             }
         };
 
+        stages.mark("via");
         let res = client.get(&checker.endpoint).send().await?;
+        stages.mark("request_headers");
         let status = res.status().as_u16();
         let text = res.text().await?;
+        stages.mark("request_body");
         // An answer with no IP is an error here, not empty facts: the caller
         // keeps the exit it remembered rather than recording blanks over it
         // (issue 39).
@@ -3196,6 +3246,8 @@ impl Agent {
         if let Some(e) = &exit.db_error {
             tracing::warn!(error = %e, "the GeoIP database was not used for this launch");
         }
+        stages.mark("geo_overlay");
+        stages.finish();
         Ok(ExitFacts {
             ip: exit.ip,
             country: exit.country,
@@ -3215,6 +3267,12 @@ impl Agent {
         background: bool,
         headless: bool,
     ) -> anyhow::Result<serde_json::Value> {
+        // 各阶段耗时，debug 级别，见 timing.rs。
+        let mut stages = crate::timing::Stages::new("launch", profile_id);
+        // 刚点过「关闭」、旧浏览器还在退出：等它退出、收尾完再启动。两个 Chromium
+        // 同时用一个 user-data-dir 会损坏 cookie 库（见 Running::ws_endpoint）。
+        self.wait_closed(profile_id).await;
+        stages.mark("wait_closing");
         let profile_key = team.as_ref().map(|t| t.profile_key);
         let key_generation = team.as_ref().and_then(|t| t.key_generation);
         // The lock is renewed from here, before the exit check and the bundle
@@ -3267,6 +3325,7 @@ impl Agent {
                 tracing::warn!(profile = %profile_id, error = format!("{e:#}"), "could not tidy up after it");
             }
         }
+        stages.mark("claim");
 
         // A team profile does not exist in this machine's store — it lives on
         // the server, and the shell has already fetched it, opened the proxy
@@ -3350,6 +3409,7 @@ impl Agent {
                 errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n  ")
             );
         }
+        stages.mark("profile_persona");
 
         let upstream = match proxy {
             // The persona's OS goes with it: through WireGuard the site's view
@@ -3393,6 +3453,7 @@ impl Agent {
         let relay = crate::relay::Relay::new(upstream).blocking(blocked);
         let start_page = relay.start_url();
         let (relay_port, relay_task) = relay.serve(0).await?;
+        stages.mark("lists_relay");
         // The detect-suite probe, on the relay's own loopback address rather
         // than on `xiumbrowser.invalid`, and the difference is not cosmetic: loopback
         // is a potentially trustworthy origin, so the page is a secure context
@@ -3439,24 +3500,46 @@ impl Agent {
         //
         // Asked on every launch through a proxy since 0071 (13.11.2026), for
         // the address above; before, a launch with all three stored skipped it.
-        if proxy.is_some()
+        let ask_exit = proxy.is_some()
             || (want_timezone && exit_timezone.is_none())
             || (want_languages && exit_country.is_none())
-            || exit_location.is_none()
-        {
-            // With no proxy the question is still worth asking, and the answer
-            // is this machine. A profile that follows its exit and then claims
-            // UTC from a Warsaw address is the contradiction all of this exists
-            // to avoid, and it does not stop being one because the address is
-            // the operator's own. The request goes out directly — which is
-            // where every request from this profile is about to go anyway.
+            || exit_location.is_none();
+        // With no proxy the question is still worth asking, and the answer
+        // is this machine. A profile that follows its exit and then claims
+        // UTC from a Warsaw address is the contradiction all of this exists
+        // to avoid, and it does not stop being one because the address is
+        // the operator's own. The request goes out directly — which is
+        // where every request from this profile is about to go anyway.
+        let exit_lookup = async {
+            if !ask_exit {
+                return None;
+            }
             let exit_started = std::time::Instant::now();
             let resolved = Self::resolve_exit(
                 exit_upstream.clone(),
                 proxy.and_then(|p| p.checker_url.as_deref()),
             )
             .await;
-            let exit_ms = exit_started.elapsed().as_millis() as u64;
+            Some((resolved, exit_started.elapsed().as_millis() as u64))
+        };
+        // 团队 profile 的 bundle 下载与出口查询互不依赖，同时进行：原来是先查出口
+        // （经代理一个往返，实测约 1 s）再下载，两段网络时间相加。这里只下载到内存；
+        // 解包仍在下面的 cookie 密钥核对之后，顺序不变。
+        let bundle_fetch = async {
+            let srv = server.as_ref()?;
+            // Timed, both halves. A tester's launch took two minutes between the
+            // exit check and "pulled bundle" while his server said it answered
+            // in 0.1 s, and the log could not say whether the time went on the
+            // wire or on writing the profile to disk. Now it says.
+            let fetch_started = std::time::Instant::now();
+            let held = crate::unsynced::held(&profile.id);
+            let fetched = srv.fetch_bundle(&profile.id, held).await;
+            Some((held, fetched, fetch_started.elapsed().as_millis() as u64))
+        };
+        // 装箱：两个网络请求的状态机直接内联进 launch 的 future，测试线程的栈
+        // 会溢出（stop 里 CDP 握手装箱是同一个原因）。
+        let (exit_answer, bundle_fetched) = tokio::join!(Box::pin(exit_lookup), Box::pin(bundle_fetch));
+        if let Some((resolved, exit_ms)) = exit_answer {
             match resolved {
                 Ok(facts) => {
                     // Remembered against the proxy row, when there is one.
@@ -3488,6 +3571,7 @@ impl Agent {
                 }
             }
         }
+        stages.mark("exit_lookup_and_fetch");
 
         let timezone = profile.timezone.clone().unwrap_or_else(|| {
             // UTC only when the exit could not be reached at all. It is a guess,
@@ -3637,16 +3721,13 @@ impl Agent {
             }
         }
 
+        stages.mark("config_keys");
+
         let mut pulled_version = 0;
-        if let Some(srv) = server.as_ref() {
-            // Timed, both halves. A tester's launch took two minutes between the
-            // exit check and "pulled bundle" while his server said it answered
-            // in 0.1 s, and the log could not say whether the time went on the
-            // wire or on writing the profile to disk. Now it says.
-            let fetch_started = std::time::Instant::now();
-            let held = crate::unsynced::held(&profile.id);
-            let fetched = srv.fetch_bundle(&profile.id, held).await?;
-            let fetch_ms = fetch_started.elapsed().as_millis() as u64;
+        if let Some((held, fetched, fetch_ms)) = bundle_fetched {
+            // 下载已与出口查询一起完成（见上面的 bundle_fetch），失败在这里报出，
+            // 与原来的位置相同：出口已记下，浏览器尚未启动。
+            let fetched = fetched?;
             use crate::sync::Fetched;
             match fetched {
                 // The copy here is the server's current one, so there is
@@ -3716,6 +3797,7 @@ impl Agent {
             // above. Removed again for those.
             let _ = std::fs::remove_file(dir.join("DevToolsActivePort"));
         }
+        stages.mark("bundle_pull");
 
         // The bookmark sets this profile has, onto its bookmarks bar. Never a
         // reason not to open the browser: a profile without its working links
@@ -3744,6 +3826,7 @@ impl Agent {
                 .into_iter()
                 .map(|e| std::path::PathBuf::from(e.path))
                 .collect();
+        stages.mark("profile_dir");
 
         let child = launcher::spawn(&launcher::LaunchSpec {
             dock_name: Some((&profile.id, &profile.name)),
@@ -3774,6 +3857,7 @@ impl Agent {
         })?;
 
         let pid = child.id();
+        stages.mark("spawn");
 
         // The address a script attaches to, if one was asked for.
         //
@@ -3812,6 +3896,7 @@ impl Agent {
                 key_generation,
                 lock_token,
                 heartbeat,
+                closing: None,
             },
         );
 
@@ -3830,6 +3915,8 @@ impl Agent {
             }
         }
 
+        stages.mark("register");
+        stages.finish();
         tracing::info!(profile = %profile.name, pid, relay_port, "launched");
         // The probe address travels with the launch result and is kept on the
         // running entry, so "what does a site see in this profile" can be
@@ -3845,20 +3932,81 @@ impl Agent {
         Ok(out)
     }
 
+    /// 关闭浏览器并完成全部收尾，返回时一切都已结束。
+    ///
+    /// 分成 [`Self::begin_stop`]（请求关闭，立即返回）和 [`Self::finish_stop`]
+    /// （等它退出、收尾），是为了让桌面端的「关闭」按钮可以只等前一半：见
+    /// [`Self::stop_detached`]。
     async fn stop(&self, profile_id: &str) -> anyhow::Result<serde_json::Value> {
+        match self.begin_stop(profile_id).await {
+            BeginStop::NotRunning => Ok(serde_json::json!({ "stopped": false })),
+            // 另一个调用者已经在关它了（例如界面的「关闭」刚发出，收割循环或
+            // 第二次点击又到）：等那一次做完，不重复收尾。
+            BeginStop::AlreadyClosing => {
+                self.wait_closed(profile_id).await;
+                Ok(serde_json::json!({ "stopped": true }))
+            }
+            // 装箱，理由同 launch 里的 join：收尾的状态机不小。
+            BeginStop::Asked(asked) => Box::pin(self.finish_stop(profile_id, asked)).await,
+        }
+    }
+
+    /// 桌面端「关闭」按钮的关闭：本机 profile 发出关闭请求后立即返回，等待退出、
+    /// 强杀兜底与收尾在后台完成。
+    ///
+    /// 原先按钮要等完整个序列：等浏览器退出（轮询 200 ms 一次，最长 10 s 后强杀），
+    /// 实测正常 0.2-0.8 s，内核关闭卡住时整整 10 s，界面一直转圈。现在：
+    ///
+    /// - 条目留在 `running` 里并标记为关闭中，直到进程真正退出。所以「打不开第二个
+    ///   Chromium 在同一目录」「profile 打开着就拒绝清理、导出、删除」等所有判断
+    ///   照旧成立；只有列表里的 `running` 立即变成 false。
+    /// - 关闭中再点「打开」，`launch` 会等旧进程退出后再启动，不会撞上同一个
+    ///   user-data-dir。
+    /// - 团队 profile 不走这里：关闭后要打包上传、归还锁，界面需要知道上传结果，
+    ///   照旧同步等完。
+    async fn stop_detached(&self, profile_id: &str) -> anyhow::Result<serde_json::Value> {
+        let team = {
+            let running = self.running.lock().await;
+            match running.get(profile_id) {
+                Some(entry) => entry.server.is_some(),
+                None => return Ok(serde_json::json!({ "stopped": false })),
+            }
+        };
+        let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
+            return self.stop(profile_id).await;
+        };
+        if team {
+            return self.stop(profile_id).await;
+        }
+        match self.begin_stop(profile_id).await {
+            BeginStop::NotRunning => Ok(serde_json::json!({ "stopped": false })),
+            BeginStop::AlreadyClosing => Ok(serde_json::json!({ "stopped": true, "closing": true })),
+            BeginStop::Asked(asked) => {
+                let id = profile_id.to_string();
+                tokio::spawn(async move {
+                    if let Err(e) = me.finish_stop(&id, asked).await {
+                        tracing::warn!(profile = %id, error = format!("{e:#}"), "closing in the background failed");
+                    }
+                });
+                Ok(serde_json::json!({ "stopped": true, "closing": true }))
+            }
+        }
+    }
+
+    /// 请求浏览器关闭，不等它退出。条目留在 `running` 里，只打上关闭中的标记。
+    async fn begin_stop(&self, profile_id: &str) -> BeginStop {
         // A browser that closes leaves the synchronised group; its socket is
         // about to die anyway, and a member with no browser is a target that
         // swallows every mirrored action.
         self.mirror.leave(profile_id).await;
-        // Taken out of the map before the upload, which can take a while: the
-        // list must stop reporting it as open the moment the browser is gone.
-        let mut entry = {
-            let mut running = self.running.lock().await;
-            match running.remove(profile_id) {
-                Some(e) => e,
-                None => return Ok(serde_json::json!({ "stopped": false })),
-            }
+        let mut running = self.running.lock().await;
+        let Some(entry) = running.get_mut(profile_id) else {
+            return BeginStop::NotRunning;
         };
+        if entry.closing.is_some() {
+            return BeginStop::AlreadyClosing;
+        }
+        entry.closing = Some(std::time::Instant::now());
         // Terminate, not kill. Chromium flushes its cookie jar on exit, and a
         // profile directory taken from a SIGKILLed browser holds the last write
         // it happened to manage rather than the session the operator just
@@ -3874,8 +4022,40 @@ impl Agent {
         // `ask_to_close` is a SIGHUP on macOS and a WM_CLOSE on Windows; see
         // xiumbrowser_platform::process for why it is a function both platforms have
         // to implement rather than a `#[cfg(unix)]` one of them can skip.
-        let asked = xiumbrowser_platform::ask_to_close(&entry.child);
-        let close_started = std::time::Instant::now();
+        BeginStop::Asked(xiumbrowser_platform::ask_to_close(&entry.child))
+    }
+
+    /// 等一个关闭中的 profile 收尾完成（条目离开 `running`）。有上限：收尾自身
+    /// 最多 10 s 强杀，再加上传，这里给到 6 分钟，与桌面端等 `profile.stop`
+    /// 的上限一致；到点仍未结束就不再等，由调用方照常继续（会得到「已打开」之类
+    /// 的拒绝，而不是挂住）。
+    async fn wait_closed(&self, profile_id: &str) {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(360) {
+            let closing = self
+                .running
+                .lock()
+                .await
+                .get(profile_id)
+                .is_some_and(|e| e.closing.is_some());
+            if !closing {
+                return;
+            }
+            tokio::time::sleep(CLOSE_POLL).await;
+        }
+    }
+
+    /// [`Self::begin_stop`] 之后：等浏览器退出（必要时经 CDP 再请求一次，
+    /// 到点强杀），把条目移出 `running`，再做原来的全部收尾。
+    async fn finish_stop(&self, profile_id: &str, asked: bool) -> anyhow::Result<serde_json::Value> {
+        let mut stages = crate::timing::Stages::new("stop", profile_id);
+        let (close_started, ws_endpoint) = {
+            let running = self.running.lock().await;
+            match running.get(profile_id) {
+                Some(e) => (e.closing.unwrap_or_else(std::time::Instant::now), e.ws_endpoint.clone()),
+                None => return Ok(serde_json::json!({ "stopped": false })),
+            }
+        };
         // A WM_CLOSE needs a window to go to. Started from Session 0 or over
         // SSH there is none this process can see, `asked` comes back false,
         // and the wait below used to end in a kill that lost the cookie jar
@@ -3886,20 +4066,52 @@ impl Agent {
         // stop()'s future overflowed the test thread's stack.
         let mut cdp_asked = false;
         if !asked {
-            cdp_asked = Box::pin(close_over_cdp(entry.ws_endpoint.as_deref())).await;
+            cdp_asked = Box::pin(close_over_cdp(ws_endpoint.as_deref())).await;
         }
         // Bounded: a browser that will not close must not hold the UI.
+        //
+        // 轮询间隔由 200 ms 缩到 50 ms：正常关闭实测 0.2 s 以内就退出，原来
+        // 平均要多等半个间隔。总上限（10 s）和中途改走 CDP 的时间点（5 s）不变。
         let mut exited = false;
-        for round in 0..50 {
-            if entry.child.try_wait()?.is_some() {
-                exited = true;
+        // 中途改走 CDP 只试一次：失败了也不在每次轮询里重试。
+        let mut cdp_retried = false;
+        loop {
+            let status = {
+                let mut running = self.running.lock().await;
+                match running.get_mut(profile_id) {
+                    Some(e) => e.child.try_wait(),
+                    // 不该发生：关闭中的条目只由这里移出。当作已退出处理。
+                    None => Ok(Some(std::process::ExitStatus::default())),
+                }
+            };
+            match status {
+                Ok(Some(_)) => {
+                    exited = true;
+                    break;
+                }
+                Ok(None) => {}
+                // 查询失败：不再等，按超时处理（强杀并收尾），免得条目永远卡在关闭中。
+                Err(e) => {
+                    tracing::warn!(profile = %profile_id, error = %e, "could not ask whether the browser exited");
+                    break;
+                }
+            }
+            let waited = close_started.elapsed();
+            if waited >= CLOSE_TIMEOUT {
                 break;
             }
-            if round == 25 && !cdp_asked {
-                cdp_asked = Box::pin(close_over_cdp(entry.ws_endpoint.as_deref())).await;
+            if waited >= CLOSE_TIMEOUT / 2 && !cdp_asked && !cdp_retried {
+                cdp_retried = true;
+                cdp_asked = Box::pin(close_over_cdp(ws_endpoint.as_deref())).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            tokio::time::sleep(CLOSE_POLL).await;
         }
+        // Taken out of the map only now, once the browser is gone: until then
+        // every "is it open?" check (clean-up, export, delete) still says yes.
+        // The list stopped reporting it as open when the close was asked for.
+        let Some(mut entry) = self.running.lock().await.remove(profile_id) else {
+            return Ok(serde_json::json!({ "stopped": false }));
+        };
         // Said either way. A kill loses whatever the browser had not written
         // yet, and "closing took ten seconds and the cookies were gone" is a
         // report that needs this line to be explained rather than guessed at.
@@ -3917,6 +4129,7 @@ impl Agent {
         }
         let _ = entry.child.kill();
         let _ = entry.child.wait();
+        stages.mark("close_wait");
 
         // Its copy of the core goes too, so Finder's Open With does not list a
         // XiumBrowser per profile (dock.rs). Not awaited: closing does not wait on it.
@@ -4023,8 +4236,10 @@ impl Agent {
             if let Err(e) = srv.release_lock(profile_id, &token).await {
                 tracing::warn!(profile = %profile_id, error = %e, "could not release the lock");
             }
+            stages.mark("push_release");
             pushed = serde_json::json!(pushed_result?);
         }
+        stages.finish();
         Ok(serde_json::json!({ "stopped": true, "uploaded_version": pushed }))
     }
 }
@@ -4588,6 +4803,58 @@ mod exit_check_tests {
     ///
     /// So the test is the negative one. A dead proxy must produce a failure; a
     /// check that succeeds through a port with nothing behind it went direct.
+    /// 桌面端的关闭（detach）：请求发出即返回，列表立即不再报告为打开；
+    /// 条目在进程真正退出前仍在 `running` 里，所以「打开着就拒绝」的判断照旧成立，
+    /// 退出后由后台收尾移出。`sleep` 代替浏览器，SIGHUP 即退出。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_detached_stop_answers_at_once_and_tidies_up_after() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-detach-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = super::Agent::new().await.expect("an agent in a scratch home");
+        let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        agent.running.lock().await.insert(
+            "p1".into(),
+            super::Running {
+                child,
+                server: None,
+                profile_key: None,
+                key_generation: None,
+                lock_token: None,
+                heartbeat: None,
+                relay_port: 0,
+                ws_endpoint: None,
+                background: false,
+                closing: None,
+                relay: tokio::spawn(async {}),
+            },
+        );
+
+        let started = std::time::Instant::now();
+        let r = agent
+            .dispatch("profile.stop", serde_json::json!({ "id": "p1", "detach": true }))
+            .await
+            .unwrap();
+        assert_eq!(r["stopped"], true, "{r}");
+        assert_eq!(r["closing"], true, "{r}");
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "the answer waited for the exit");
+
+        // 再点一次关闭：不重复收尾。
+        let again = agent
+            .dispatch("profile.stop", serde_json::json!({ "id": "p1", "detach": true }))
+            .await
+            .unwrap();
+        assert_eq!(again["stopped"], true, "{again}");
+
+        agent.wait_closed("p1").await;
+        assert!(!agent.is_running("p1").await, "the entry should leave once the process is gone");
+        assert!(started.elapsed() < super::CLOSE_TIMEOUT, "a process that exits on SIGHUP was waited out");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
     /// The shell quitting with a profile open must not take the profile's
     /// agent with it: the agent waits for the browser, a shell or launch that
     /// comes back cancels the wait, and once the browser is gone it is idle.
@@ -4614,6 +4881,7 @@ mod exit_check_tests {
                 relay_port: 0,
                 ws_endpoint: None,
                 background: false,
+                closing: None,
                 relay: tokio::spawn(async {}),
             },
         );

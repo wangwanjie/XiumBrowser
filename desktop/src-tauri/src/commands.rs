@@ -1915,21 +1915,20 @@ async fn take_and_launch(
 ) -> R<(LockGrant, serde_json::Value)> {
     // A profile on a machine a colleague captured: the persona has to be
     // here before the agent looks it up by id.
-    sync_org_personas(state).await;
-
+    //
+    // 与取锁同时进行：两者都是到服务器的一个往返，互不依赖，原来串行相加。
+    // 人设仍在交给 agent 启动之前写好（join 之后才往下走）。
     let body = serde_json::json!({
         "machine_id": state.machine_id(),
         "machine_name": settings::machine_name(),
         "force": force,
     });
-    let grant: LockGrant = state
-        .call(
-            reqwest::Method::POST,
-            &format!("/v1/profiles/{profile_id}/lock"),
-            Body::Json(body),
-            true,
-        )
-        .await?;
+    let lock_path = format!("/v1/profiles/{profile_id}/lock");
+    let ((), grant) = tokio::join!(
+        sync_org_personas(state),
+        state.call::<LockGrant>(reqwest::Method::POST, &lock_path, Body::Json(body), true),
+    );
+    let grant = grant?;
 
     state
         .locks
@@ -2097,7 +2096,15 @@ pub async fn stop(
     origin: Option<String>,
 ) -> R<serde_json::Value> {
     if local_for(&state, origin.as_deref()) {
-        return Ok(crate::agent::call("profile.stop", serde_json::json!({ "id": profile_id })).await?);
+        // `detach`：agent 发出关闭请求就返回，等浏览器退出、超时强杀与收尾在
+        // agent 后台完成；列表立即显示为已关闭，关闭中再打开会等旧进程退出。
+        // 原先这里要等完整个序列（正常 0.2-0.8 s，内核卡住时 10 s）。团队
+        // profile 不走这里，要等上传结果，见下。
+        return Ok(crate::agent::call(
+            "profile.stop",
+            serde_json::json!({ "id": profile_id, "detach": true }),
+        )
+        .await?);
     }
 
     // The token proves this machine is the holder. Without one there is nothing

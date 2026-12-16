@@ -43,6 +43,7 @@ mod sync;
 #[cfg(test)]
 mod sync_tests;
 mod take;
+mod timing;
 #[cfg(test)]
 mod tmp;
 mod unsynced;
