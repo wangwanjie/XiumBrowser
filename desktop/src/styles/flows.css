@@ -119,3 +119,103 @@
 .authChoice p {
   margin: 0;
 }
+
+/* ── 目标选择器（ScopedPicker）：扩展与书签共用 ── */
+.scopeRange {
+  margin: 0 0 var(--s-2);
+}
+
+.scopePicker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block-end: var(--s-3);
+}
+
+.scopeSummary {
+  margin: 0;
+}
+
+.scopeExcluded {
+  margin: 0;
+  padding-inline-start: var(--s-4);
+  color: var(--warning-text);
+}
+
+.scopeTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.scopeTools input {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.scopeGroups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  max-height: 360px;
+  overflow-y: auto;
+  padding: var(--s-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+.scopeGroupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.scopeGroupHead input,
+.scopeRow input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--action-bg);
+}
+
+.scopeGroupToggle {
+  display: inline-flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: 2px var(--s-1);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.scopeGroupToggle:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.scopeRows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  padding-inline-start: var(--s-5);
+  padding-block: var(--s-1);
+}
+
+.scopeRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+}
+
+.scopeRow.disabled {
+  color: var(--text-muted);
+}
+
+.bmDirty {
+  margin-inline-end: auto;
+  color: var(--warning-text);
+}

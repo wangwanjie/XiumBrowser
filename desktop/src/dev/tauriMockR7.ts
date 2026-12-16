@@ -23,6 +23,10 @@ const role = query.get("role");
 const xfer = query.get("xfer");
 /** `noManage=id-3,id-5`：这些团队环境去掉「管理访问」权限（授权时应列为排除项）。 */
 const noManage = new Set((query.get("noManage") ?? "").split(",").filter(Boolean));
+/** `noEdit=id-3,id-5`：这些团队环境去掉「编辑」权限（扩展目标应列为排除项）。 */
+const noEdit = new Set((query.get("noEdit") ?? "").split(",").filter(Boolean));
+/** `ext=1`：扩展页与书签页的样本数据（A17）。 */
+const ext = query.has("ext");
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const refuse = (status: number, message: string, code?: string) => ({ status, body: null, message, code: code ?? null });
@@ -146,6 +150,11 @@ const MEMBERS = [
 /** 转移计数：按调用顺序决定第几项出什么结果（xfer=partial）。 */
 let uploads = 0;
 let takes = 0;
+/** 书签样本：一个指定环境的集合（含一个不在当前列表里的旧 ID），一个「全部环境」集合。 */
+const bookmarkSets = [
+  { id: "bm-1", name: "常用后台", nodes: [{ title: "后台", children: [{ title: "订单", url: "https://admin.example.test/orders" }] }, { title: "帮助", url: "https://help.example.test/" }], profiles: ["id-1", "id-2", "id-gone"], all_profiles: false },
+  { id: "bm-2", name: "全员导航", nodes: [{ title: "首页", url: "https://example.test/" }], profiles: [], all_profiles: true },
+];
 /** 给验收脚本读的计数。 */
 const counts = { upload: 0 };
 Object.assign(window, { __mockR7Counts: counts });
@@ -198,7 +207,55 @@ async function teamCommand(cmd: string, args: Record<string, unknown>, base: Han
     }
     case "profiles": {
       const rows = (await base(cmd, args)) as { id: string; origin: string; permissions: string[] }[];
-      return rows.map((r) => (noManage.has(r.id) && r.origin === "team" ? { ...r, permissions: r.permissions.filter((p) => p !== "manage_access") } : r));
+      return rows.map((r) => {
+        if (r.origin !== "team") {
+          return r;
+        }
+        let perms = r.permissions;
+        if (noManage.has(r.id)) {
+          perms = perms.filter((p) => p !== "manage_access");
+        }
+        if (noEdit.has(r.id)) {
+          perms = perms.filter((p) => p !== "edit_profile");
+        }
+        return perms === r.permissions ? r : { ...r, permissions: perms };
+      });
+    }
+    case "all_extensions_with": {
+      if (!ext) {
+        return base(cmd, args);
+      }
+      // 一个扩展装在前 40 个环境里（含团队环境与无编辑权的 id-3），第二个只在 id-2。
+      const rows = (await teamCommand("profiles", { projectId: null }, base)) as { id: string; name: string }[];
+      return [
+        { id: "a".repeat(32), name: "示例钱包", version: "1.2.0", profiles: rows.slice(0, 40).map((r, i) => ({ id: r.id, name: r.name, version: i === 1 ? "1.1.0" : "1.2.0" })) },
+        { id: "b".repeat(32), name: "验证码助手", version: "0.9.1", profiles: rows.slice(1, 2).map((r) => ({ id: r.id, name: r.name, version: "0.9.1" })) },
+      ];
+    }
+    case "remove_extension":
+      await sleep(60);
+      if (ext && args.profileId === "id-5") {
+        throw refuse(0, "该环境正在打开（模拟）");
+      }
+      return null;
+    case "bookmarks_list": {
+      if (!ext) {
+        return base(cmd, args);
+      }
+      return { sets: bookmarkSets };
+    }
+    case "bookmarks_save": {
+      if (!ext) {
+        return base(cmd, args);
+      }
+      const set = args.set as { id: string };
+      const i = bookmarkSets.findIndex((x) => x.id === set.id);
+      if (i >= 0) {
+        bookmarkSets[i] = set as (typeof bookmarkSets)[number];
+      } else {
+        bookmarkSets.push({ ...(set as (typeof bookmarkSets)[number]), id: `bm-${bookmarkSets.length + 1}` });
+      }
+      return { id: set.id || `bm-${bookmarkSets.length}` };
     }
     case "profile_shares":
       return [];
@@ -221,7 +278,7 @@ async function teamCommand(cmd: string, args: Record<string, unknown>, base: Han
 
 /** 把 R7 场景包在原处理外面；没有任何 R7 参数时原样返回 `base`。 */
 export function withR7(base: Handler): Handler {
-  if (!auth && !role && !xfer && noManage.size === 0) {
+  if (!auth && !role && !xfer && noManage.size === 0 && noEdit.size === 0 && !ext) {
     return base;
   }
   return async (cmd, args) => {
