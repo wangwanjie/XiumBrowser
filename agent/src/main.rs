@@ -597,7 +597,9 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// only where something platform-dependent was drawn and keyed by content
 /// (0030), navigator and screen getters read the persona once (0010, 0012,
 /// 0020). anti.bot, pixelscan and BrowserScan measured it.
-pub const CORE_BUILD: &str = "0.9.0";
+/// XiumBrowser 0.1.0：首个自建内核（Chrome 158.0.8127.89，补丁与上游 0.9.0 相同，品牌改为 XiumBrowser）。
+/// 版本号从 0.1.0 重新起算，下面的 CORE_BUILD_ENGINE 哈希要换成本仓库构建出的内核。
+pub const CORE_BUILD: &str = "0.1.0";
 
 /// `0.2.10` as (0, 2, 10); None for anything else.
 pub fn parse_release(s: &str) -> Option<(u32, u32, u32)> {
