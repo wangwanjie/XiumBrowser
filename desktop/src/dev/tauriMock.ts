@@ -392,3 +392,5 @@ let callbackId = 0;
   transformCallback: () => ++callbackId,
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
 };
+// 事件插件：listen 返回的取消函数会调用它；模拟层不派发原生事件，空实现即可。
+(window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
