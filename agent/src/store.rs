@@ -113,6 +113,19 @@ pub struct Proxy {
     pub group: Option<Box<ProxyGroup>>,
 }
 
+/// 一条「环境 → 代理」绑定（见 `Store::proxy_bindings`）。
+#[derive(Debug, Clone)]
+pub struct ProxyBinding {
+    pub profile_id: String,
+    pub proxy_id: String,
+    /// 环境在回收站里。
+    pub profile_trashed: bool,
+    /// 代理已删除（软删除）或不存在。
+    pub proxy_gone: bool,
+    /// 代理已停用。
+    pub proxy_disabled: bool,
+}
+
 /// 代理所属的分组。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProxyGroup {
@@ -437,6 +450,9 @@ impl Store {
             "ALTER TABLE proxies ADD COLUMN group_id TEXT",
             "ALTER TABLE proxies ADD COLUMN group_name TEXT",
             "ALTER TABLE proxies ADD COLUMN source_url TEXT",
+            // 停用（docs/27b §2 R6）：可逆，非空表示停用时间。停用的代理不接受新绑定，
+            // 绑定它的环境也不能启动；已有绑定保留，恢复启用后照常使用。
+            "ALTER TABLE proxies ADD COLUMN disabled_at TEXT",
         ] {
             let _ = sqlx::query(stmt).execute(&self.pool).await;
         }
@@ -950,6 +966,134 @@ impl Store {
     }
 
     // -----------------------------------------------------------------------
+    // 代理引用与停用（docs/27b §2 R6「统计口径」）
+    // -----------------------------------------------------------------------
+
+    /// 每一条「环境 → 代理」绑定及两端的状态，按代理 ID 聚合引用数用。
+    ///
+    /// 覆盖本机全部环境（不随项目过滤），回收站里的环境单独标出；代理已删除或
+    /// 从未存在（`proxy_gone`）与已停用（`proxy_disabled`）也一并给出，
+    /// 让列表能把「网络待修复」的环境标出来。
+    pub async fn proxy_bindings(&self) -> anyhow::Result<Vec<ProxyBinding>> {
+        let rows: Vec<(String, String, bool, bool, bool)> = sqlx::query_as(
+            "SELECT f.id, f.proxy_id, f.deleted_at IS NOT NULL, \
+                    (x.id IS NULL OR x.deleted_at IS NOT NULL), \
+                    (x.id IS NOT NULL AND x.disabled_at IS NOT NULL) \
+             FROM profiles f LEFT JOIN proxies x ON x.id = f.proxy_id \
+             WHERE f.proxy_id IS NOT NULL AND f.proxy_id != ''",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(profile_id, proxy_id, profile_trashed, proxy_gone, proxy_disabled)| ProxyBinding {
+                profile_id,
+                proxy_id,
+                profile_trashed,
+                proxy_gone,
+                proxy_disabled,
+            })
+            .collect())
+    }
+
+    /// 一个环境的代理绑定；没有绑定任何代理时为 `None`。启动前用它拒绝
+    /// 「绑定的代理已删除 / 已停用」的环境（回收站恢复后缺节点保持阻断）。
+    pub async fn proxy_binding_of(&self, profile_id: &str) -> anyhow::Result<Option<ProxyBinding>> {
+        Ok(self.proxy_bindings().await?.into_iter().find(|b| b.profile_id == profile_id))
+    }
+
+    /// 列表补充字段：每个未删除代理的最近检测时间与停用时间。
+    /// 不放进 `Proxy` 结构体：它在 `ipc::dispatch` 里有大量临时值，加字段会撑大调试构建的栈。
+    pub async fn proxy_marks(&self) -> anyhow::Result<Vec<(String, Option<String>, Option<String>)>> {
+        Ok(sqlx::query_as("SELECT id, checked_at, disabled_at FROM proxies WHERE deleted_at IS NULL")
+            .fetch_all(&self.pool)
+            .await?)
+    }
+
+    /// 停用或恢复启用。返回是否找到了这个（未删除的）代理。
+    pub async fn set_proxy_disabled(&self, id: &str, disabled: bool) -> anyhow::Result<bool> {
+        let done = sqlx::query(
+            "UPDATE proxies SET disabled_at = CASE WHEN ? THEN COALESCE(disabled_at, ?) ELSE NULL END \
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(disabled)
+        .bind(now())
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// 凭据（口令或轮换链接）此刻打不开的代理 ID，与 `unreadable_proxies` 同一判定。
+    pub async fn unreadable_proxy_ids(&self) -> anyhow::Result<Vec<String>> {
+        let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT id, password, rotate_url FROM proxies WHERE deleted_at IS NULL",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, pw, rot)| [pw, rot].into_iter().flatten().any(|v| !self.vault.opens(v)))
+            .map(|(id, _, _)| id)
+            .collect())
+    }
+
+    /// 带复核的删除：界面在确认框里给出了引用预览，`expect_refs` 是预览时的有效引用数。
+    /// 计数与软删除在同一事务里完成；数量变了（期间有人绑定或解绑）就不删，
+    /// 返回 `Ok(Err(此刻的数量))` 让界面重新预览。`expect_refs` 为 `None` 时与 `delete_proxy` 相同。
+    pub async fn delete_proxy_checked(&self, id: &str, expect_refs: Option<i64>) -> anyhow::Result<Result<(), i64>> {
+        let mut tx = self.pool.begin().await?;
+        let used: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM profiles WHERE proxy_id = ? AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if let Some(expected) = expect_refs {
+            if expected != used {
+                return Ok(Err(used));
+            }
+        }
+        sqlx::query("UPDATE proxies SET deleted_at = ? WHERE id = ?")
+            .bind(now())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Ok(()))
+    }
+
+    /// 新绑定到已停用代理的保存一律拒绝；已有的绑定照常保存（改名、改标签不受影响）。
+    /// 单独成函数并由调用方装箱等待，理由同 `upsert_proxy`。
+    async fn refuse_disabled_binding(&self, profile_id: &str, proxy_id: Option<&str>) -> anyhow::Result<()> {
+        let Some(proxy_id) = proxy_id.filter(|v| !v.is_empty()) else {
+            return Ok(());
+        };
+        let current: Option<Option<String>> = sqlx::query_scalar("SELECT proxy_id FROM profiles WHERE id = ?")
+            .bind(profile_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        if current.flatten().as_deref() == Some(proxy_id) {
+            return Ok(());
+        }
+        let disabled: Option<Option<String>> =
+            sqlx::query_scalar("SELECT disabled_at FROM proxies WHERE id = ? AND deleted_at IS NULL")
+                .bind(proxy_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        if disabled.flatten().is_some() {
+            return Err(crate::ipc::Coded {
+                code: "err.proxyDisabled",
+                message: "this proxy is disabled: it takes no new profiles and launches nothing \
+                          until it is enabled again"
+                    .into(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
     // profiles
     // -----------------------------------------------------------------------
 
@@ -1052,6 +1196,13 @@ impl Store {
     pub async fn upsert_profile(&self, p: &Profile) -> anyhow::Result<String> {
         let id = if p.id.is_empty() { new_id() } else { p.id.clone() };
         let seed = if p.fp_seed == 0 { random_seed() } else { p.fp_seed };
+        // 停用的代理不接受新绑定（docs/27b §2）：所有写入路径（界面、批量、本地 API）都经过这里。
+        let wanted = p
+            .proxy_id
+            .clone()
+            .filter(|v| !v.is_empty())
+            .or_else(|| p.proxy.as_ref().map(|x| x.id.clone()));
+        Box::pin(self.refuse_disabled_binding(&id, wanted.as_deref())).await?;
         sqlx::query(
             "INSERT INTO profiles
                 (id, project_id, name, notes, tags, blocklists, persona_id, fp_seed, proxy_id,
@@ -1631,6 +1782,100 @@ mod tests {
         let after = s.profiles(Some(&project)).await.unwrap();
         assert_eq!(after.len(), 1, "the profile went with the proxy");
         assert!(after[0].proxy.is_none());
+    }
+
+    /// 测试用：一个只有地址的代理。
+    async fn a_proxy(s: &Store, name: &str) -> String {
+        s.upsert_proxy(&Proxy {
+            id: String::new(),
+            name: name.into(),
+            kind: "socks5".into(),
+            host: format!("{name}.example.test"),
+            port: 1080,
+            username: None,
+            password: None,
+            last_country: None,
+            last_ip: None,
+            last_timezone: None,
+            last_location: None,
+            rotate_url: None,
+            checker_url: None,
+            group: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    /// docs/27b N05：引用按代理 ID 覆盖本机全部环境（两个项目都算），回收站单独计数。
+    #[tokio::test]
+    async fn references_cover_every_project_and_count_the_trash_apart() {
+        let s = store().await;
+        let a = s.create_project("项目 A", "").await.unwrap();
+        let b = s.create_project("项目 B", "").await.unwrap();
+        let shared = a_proxy(&s, "shared").await;
+        let idle = a_proxy(&s, "idle").await;
+        for (project, name) in [(&a, "a-1"), (&b, "b-1"), (&b, "b-2")] {
+            let mut p = blank(project, name);
+            p.proxy_id = Some(shared.clone());
+            s.upsert_profile(&p).await.unwrap();
+        }
+        let mut gone = blank(&b, "b-trash");
+        gone.proxy_id = Some(shared.clone());
+        gone.id = s.upsert_profile(&gone).await.unwrap();
+        s.delete_profile(&gone.id).await.unwrap();
+
+        let bindings = s.proxy_bindings().await.unwrap();
+        let of = |id: &str| bindings.iter().filter(|x| x.proxy_id == id).collect::<Vec<_>>();
+        assert_eq!(of(&shared).iter().filter(|x| !x.profile_trashed).count(), 3, "两个项目的引用都要算上");
+        assert_eq!(of(&shared).iter().filter(|x| x.profile_trashed).count(), 1, "回收站单独计数");
+        assert!(of(&idle).is_empty(), "没人用的代理没有绑定");
+    }
+
+    /// docs/27b N07：删除前预览的引用数与此刻不同（期间有人绑定）就拒绝，什么都不删。
+    #[tokio::test]
+    async fn a_delete_with_a_stale_preview_is_refused() {
+        let s = store().await;
+        let project = s.default_project().await.unwrap();
+        let px = a_proxy(&s, "busy").await;
+        let mut p = blank(&project, "shop");
+        p.proxy_id = Some(px.clone());
+        s.upsert_profile(&p).await.unwrap();
+
+        assert_eq!(s.delete_proxy_checked(&px, Some(0)).await.unwrap(), Err(1), "预览说 0 个，实际 1 个");
+        assert!(s.proxy(&px).await.unwrap().is_some(), "被拒绝时代理必须还在");
+        assert_eq!(s.delete_proxy_checked(&px, Some(1)).await.unwrap(), Ok(()));
+        assert!(s.proxy(&px).await.unwrap().is_none());
+    }
+
+    /// 停用：不接受新绑定，已有绑定照常保存；恢复启用后可以绑定。删除后的绑定读作缺失。
+    #[tokio::test]
+    async fn a_disabled_proxy_takes_no_new_profiles_and_a_deleted_one_reads_as_missing() {
+        let s = store().await;
+        let project = s.default_project().await.unwrap();
+        let px = a_proxy(&s, "paused").await;
+        let mut old = blank(&project, "old");
+        old.proxy_id = Some(px.clone());
+        old.id = s.upsert_profile(&old).await.unwrap();
+
+        assert!(s.set_proxy_disabled(&px, true).await.unwrap());
+        // 已有绑定：改名照常保存。
+        old.name = "old renamed".into();
+        s.upsert_profile(&old).await.unwrap();
+        // 新绑定：拒绝，并带可翻译的代码。
+        let mut fresh = blank(&project, "fresh");
+        fresh.proxy_id = Some(px.clone());
+        let err = s.upsert_profile(&fresh).await.unwrap_err();
+        assert_eq!(err.downcast_ref::<crate::ipc::Coded>().map(|c| c.code), Some("err.proxyDisabled"));
+        let b = s.proxy_binding_of(&old.id).await.unwrap().unwrap();
+        assert!(b.proxy_disabled && !b.proxy_gone);
+
+        assert!(s.set_proxy_disabled(&px, false).await.unwrap());
+        s.upsert_profile(&fresh).await.unwrap();
+
+        s.delete_proxy(&px).await.unwrap();
+        let b = s.proxy_binding_of(&old.id).await.unwrap().unwrap();
+        assert!(b.proxy_gone, "删除后的绑定读作缺失，环境保持「网络待修复」");
+        assert!(!s.set_proxy_disabled(&px, true).await.unwrap(), "已删除的代理不能再停用");
     }
 
     #[tokio::test]
