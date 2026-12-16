@@ -1,0 +1,170 @@
+/* XiumBrowser 设计令牌（docs/27a §5、§6，R3）。
+ *
+ * 颜色分三类，各管各的事，不再互相兼任：
+ *  1. 表面与文字：--bg / --surface / --raised / --hover，--text / --text-muted。
+ *     正文与交互底色分开定义，表头与次级说明一律用 --text-muted（≥4.5:1）。
+ *  2. 交互：--action-bg / --action-fg 只给当前工作区的一个高强调动作；
+ *     --focus 焦点环，--selected 勾选行底。取自应用图标 X 的靛蓝（#5B6CFF）。
+ *  3. 状态：--success-text / --warning-text / --danger-text 只表达状态与风险，
+ *     不再借用为主按钮色（原来的橙色强调同时充当主色与警告，已拆开）。
+ *
+ * 数值经 tests/contrast.test.ts 按 sRGB 复验：普通文字 ≥4.5:1，
+ * 必要图标、交互边界与焦点指示 ≥3:1。迁移期间保留旧变量名作为别名（文件末尾），
+ * 旧样式和尚未迁移的页面无需改动即可跟随新配色。 */
+
+:root {
+  /* 表面：由远到近，台阶刻意很小。 */
+  --bg: #0e1013;
+  --surface: #14171c;
+  --raised: #1a1e24;
+  --hover: #20242b;
+
+  /* 分隔线只作装饰；可操作控件的边界单独设色（≥3:1）。 */
+  --line: #262b33;
+  --line-strong: #333a45;
+  --control-border: #626c7d;
+
+  --text: #e8eaed;
+  --text-muted: #95a1b4;
+
+  /* 高强调动作：深色底配深色字（白字在浅靛蓝上不足 4.5:1）。 */
+  --action-bg: #a6afff;
+  --action-fg: #101423;
+  --action-hover: #b5bfff;
+
+  --focus: #a6afff;
+  --selected: #26314f;
+
+  --success-text: #57dabb;
+  --warning-text: #f7c06b;
+  --danger-text: #ff999e;
+  --danger-bg: #2a171a;
+  --danger-border: #6b2a33;
+
+  /* 品牌：应用图标 X 的两片切面与底色。只用于侧栏标识、登录页与网络细线。 */
+  --brand-indigo: #5b6cff;
+  --brand-cyan: #2ed3b7;
+  --brand-ink: #12143a;
+
+  --scrim: rgba(6, 8, 10, 0.6);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+  /* 圆角与间距（4、8、12、16、24、32）。 */
+  --r-sm: 6px;
+  --r: 10px;
+  --r-lg: 14px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+
+  /* 排版：系统字体，中文显式回退 PingFang SC 与 Microsoft YaHei UI。
+   * 国旗字体放最前：它的 unicode-range 只含区域指示符字母。 */
+  --font: "Twemoji Country Flags", -apple-system, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
+  --fs-title: 20px;
+  --lh-title: 28px;
+  --fs-section: 16px;
+  --lh-section: 24px;
+  --fs-body: 13px;
+  --lh-body: 18px;
+  --fs-small: 12px;
+  --lh-small: 16px;
+
+  /* 动效（docs/27a §6）：常规进入、退出与短反馈。只动画 transform、opacity 与小范围颜色。 */
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-feedback: ease-out;
+  --dur-press: 90ms;
+  --dur-swap: 100ms;
+  --dur-menu-in: 120ms;
+  --dur-menu-out: 80ms;
+  --dur-panel-in: 180ms;
+  --dur-panel-out: 130ms;
+  --dur-modal: 160ms;
+
+  color-scheme: dark;
+}
+
+/* 浅色主题：同一层级关系需要不同的距离——分隔线变深、强调色降低亮度。 */
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --raised: #f0f2f5;
+  --hover: #e9ecf1;
+
+  --line: #e2e5ea;
+  --line-strong: #cbd1d9;
+  --control-border: #7d8797;
+
+  --text: #14171c;
+  --text-muted: #586476;
+
+  --action-bg: #4554d6;
+  --action-fg: #ffffff;
+  --action-hover: #3846bd;
+
+  --focus: #3846bd;
+  --selected: #e7ebff;
+
+  --success-text: #096b59;
+  --warning-text: #825208;
+  --danger-text: #b52a42;
+  --danger-bg: #fdecef;
+  --danger-border: #e9b3bd;
+
+  --scrim: rgba(20, 23, 28, 0.28);
+  --shadow-pop: 0 12px 32px rgba(20, 23, 28, 0.16);
+
+  color-scheme: light;
+}
+
+/* ── 迁移期旧变量别名 ──
+ * 旧样式与各页面内联样式仍引用这些名字；新代码请用上面的语义变量。
+ * --accent 原为橙色，同时兼任主按钮与警告；现在指向交互色，警告改用 --warn。 */
+:root,
+:root[data-theme="light"] {
+  --text-dim: var(--text-muted);
+  /* 原「最淡」一档对比度不足（深 / 浅 3.79 / 4.10:1），并入次级文字。 */
+  --text-faint: var(--text-muted);
+  --accent: var(--action-bg);
+  --accent-hover: var(--action-hover);
+  --accent-dim: var(--danger-bg);
+  --ok: var(--success-text);
+  --warn: var(--warning-text);
+}
+
+/* 减少动态效果：单一规则覆盖全部动画与过渡（含代理检测的旋转），
+ * 关闭平滑滚动与循环；状态由数据推进，不依赖位移或旋转表达。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-swap: 0ms;
+    --dur-menu-in: 0ms;
+    --dur-menu-out: 0ms;
+    --dur-panel-in: 0ms;
+    --dur-panel-out: 0ms;
+    --dur-modal: 0ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 高对比模式：交给系统颜色，焦点与选中用轮廓表达。 */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+  .grid tbody tr.picked td {
+    outline: 1px solid Highlight;
+  }
+}
