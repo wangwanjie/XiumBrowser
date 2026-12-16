@@ -19,6 +19,7 @@ export function ServerSetup({
   lastServer,
   lastEmail,
   version,
+  onBack,
 }: {
   /** This build's version, shown under the name (Brand). */
   version?: string;
@@ -64,6 +65,8 @@ export function ServerSetup({
    *  keychain and nothing left to say which server they belonged to. */
   lastServer?: string | null;
   lastEmail?: string | null;
+  /** 从登录页「更换服务器」进入时的返回路径；首次使用时没有。 */
+  onBack?: () => void;
 }) {
   // Prefilled, not hidden: see defaults.ts. The server this machine used last
   // wins over the offered one — somebody coming back is far commoner here than
@@ -72,6 +75,8 @@ export function ServerSetup({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { t } = useI18n();
+  // 真正的首次使用：没有记住的服务器与账号，也不是从登录页过来换服务器。
+  const firstRun = !(lastServer && lastEmail) && !onBack;
 
   const goLocal = async () => {
     setBusy(true);
@@ -96,6 +101,7 @@ export function ServerSetup({
     try {
       onDone(await api.setServer(url));
     } catch (e) {
+      // 地址保留在输入框里，改一个字符即可重试（docs/27 A15）。
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -105,6 +111,23 @@ export function ServerSetup({
   return (
     <form className="login" onSubmit={submit}>
       <Brand version={version} />
+      {/* 首次使用：并列两条路径（docs/27a「首次使用」）。本机路径零账号步骤，放在前面；
+          团队路径是下面的地址表单。回到自己账号的人不需要这段选择。 */}
+      {firstRun && (
+        <div className="authChoice">
+          <section>
+            <h3>{t("flow.localTitle")}</h3>
+            <p className="muted small">{t("flow.localWhat")}</p>
+            <button type="button" className="alt" onClick={goLocal} disabled={busy}>
+              {t("auth.workLocally")}
+            </button>
+          </section>
+          <section>
+            <h3>{t("flow.teamTitle")}</h3>
+            <p className="muted small">{t("flow.teamWhat")}</p>
+          </section>
+        </div>
+      )}
       {/* The first-run explanation is for a first run. Somebody coming back to
           their own account does not need to be told that XiumBrowser is self-hosted
           and that the address below is one offered to people with no server —
@@ -149,10 +172,20 @@ export function ServerSetup({
       <button type="button" className="alt" onClick={onSignup} disabled={busy}>
         {t("signup.start")}
       </button>
-      <button type="button" className="quiet" onClick={goLocal} disabled={busy}>
-        {t("auth.workLocally")}
-      </button>
-      <p className="hint">{t("auth.workLocallyNote")}</p>
+      {/* 首次使用时本机入口已在上方卡片里，这里不再重复。 */}
+      {!firstRun && (
+        <>
+          <button type="button" className="quiet" onClick={goLocal} disabled={busy}>
+            {t("auth.workLocally")}
+          </button>
+          <p className="hint">{t("auth.workLocallyNote")}</p>
+        </>
+      )}
+      {onBack && (
+        <button type="button" className="quiet" onClick={onBack} disabled={busy}>
+          {t("enrol.back")}
+        </button>
+      )}
     </form>
   );
 }

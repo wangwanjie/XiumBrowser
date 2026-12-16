@@ -10,6 +10,7 @@ import { reasonText, type BatchPlan } from "../../profileActions";
 import { Select } from "../Select";
 import { Icon } from "../Icon";
 import { Popover } from "./Popover";
+import { describeTransfer, runTransfer, summarizeTransfer, type TransferDirection, type TransferItem } from "../../workspace/transfer";
 
 type Ask = (req: { title: string; detail?: string; confirmLabel: string; danger?: boolean }) => Promise<string | null>;
 
@@ -155,11 +156,31 @@ function BulkMore(
     if (here.length + team.length === 0) {
       return null;
     }
+    // 源位置：所选环境所在的文件夹（多个时列出前两个与总数），确认页写明「从哪里到哪里」（docs/27a「转移与共享」）。
+    const fromFolders = (() => {
+      const names = [...new Set(chosen.map((p) => p.project_name || t("bar.moveOut")))];
+      return names.length <= 2 ? names.join(t("xfer.sep")) : t("xfer.manyFolders", { first: names.slice(0, 2).join(t("xfer.sep")), n: names.length });
+    })();
+    /** 跨来源转移后按逐项实际结果说明：全部成功给短提示，其余留在错误区直到关闭。 */
+    const report = (dir: TransferDirection, items: TransferItem[], where: string) => {
+      const lines = describeTransfer(dir, items, where, t as (k: string, v?: Record<string, string | number>) => string);
+      if (lines.length === 0) {
+        return;
+      }
+      if (summarizeTransfer(items).tone === "ok") {
+        props.notify(lines.join(" "));
+      } else {
+        setError(lines.join(" "));
+      }
+    };
     const sendToTeam = async (target: string) => {
       const project = projects.find((p) => p.id === target)?.name ?? "";
       const go = await ask({
         title: t("bar.moveTo"),
-        detail: t("up.moveConfirm", { n: String(chosen.length), project }),
+        detail:
+          t("xfer.route", { from: `${t("ws.sourceLocal")} · ${fromFolders}`, to: `${t("ws.sourceTeam")} · ${project}`, n: chosen.length }) +
+          "\n" +
+          t("up.moveConfirm", { n: String(chosen.length), project }),
         confirmLabel: t("up.moveGo"),
       });
       if (go === null) {
@@ -167,34 +188,38 @@ function BulkMore(
       }
       setBusy(true);
       setError(null);
-      let moved = 0;
-      let proxyMoved = false;
+      let items: TransferItem[] = [];
       try {
-        for (const p of chosen) {
+        // 两步逐项执行：副本到服务器后才删本机原件；删除失败时两边都在，单独说明。
+        items = await runTransfer(chosen, async (p) => {
           const r = await api.uploadProfile(p.id, target);
-          proxyMoved = proxyMoved || r.proxy_moved;
-          // Only once it is on the server: a failed send leaves the profile where it was.
-          await api.deleteProfile(p.id, "local");
-          moved += 1;
-        }
-      } catch (e) {
-        setError(say(e));
+          try {
+            await api.deleteProfile(p.id, "local");
+            return { copied: true, sourceRemoved: true, proxyMoved: r.proxy_moved };
+          } catch (e) {
+            return { copied: true, sourceRemoved: false, proxyMoved: r.proxy_moved, reason: say(e) };
+          }
+        }, undefined, say);
       } finally {
         props.clear();
         await props.reload();
         setBusy(false);
       }
-      if (moved > 0) {
-        props.notify(t("up.moved", { n: moved, project }) + (proxyMoved ? " " + t("up.proxyMoved") : ""));
-      }
+      report("toTeam", items, project);
     };
     // Values of the "here" options for a team selection, kept apart from
     // project ids by a prefix no id can start with.
     const HERE = "\u0001here:";
     const takeHere = async (target: string | null) => {
+      const folder = target ? (here.find((p) => p.id === target)?.name ?? "") : t("bar.moveHereNone");
       const go = await ask({
         title: t("bar.moveTo"),
-        detail: t("up.takeConfirm", { n: String(chosen.length) }),
+        detail:
+          t("xfer.route", { from: `${t("ws.sourceTeam")} · ${fromFolders}`, to: `${t("ws.sourceLocal")} · ${folder}`, n: chosen.length }) +
+          "\n" +
+          t("up.takeConfirm", { n: String(chosen.length) }) +
+          " " +
+          t("xfer.grantsPause"),
         confirmLabel: t("up.takeGo"),
       });
       if (go === null) {
@@ -202,26 +227,19 @@ function BulkMore(
       }
       setBusy(true);
       setError(null);
-      let moved = 0;
-      let stayed = 0;
+      let items: TransferItem[] = [];
       try {
-        for (const p of chosen) {
+        // left_team 为 false：本机已有副本，服务器没让团队原件进回收站，两边都在。
+        items = await runTransfer(chosen, async (p) => {
           const r = await api.takeProfile(p.id, target);
-          moved += 1;
-          if (!r.left_team) {
-            stayed += 1;
-          }
-        }
-      } catch (e) {
-        setError(say(e));
+          return { copied: true, sourceRemoved: r.left_team, reason: r.left_team ? undefined : (r.team_error ?? undefined) };
+        }, undefined, say);
       } finally {
         props.clear();
         await props.reload();
         setBusy(false);
       }
-      if (moved > 0) {
-        props.notify(t("up.taken", { n: moved }) + (stayed > 0 ? " " + t("up.takenStayed", { n: stayed }) : ""));
-      }
+      report("toLocal", items, folder);
     };
     return (
       <Select

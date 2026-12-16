@@ -25,6 +25,8 @@
  *  `login` / `logout` 可切换账号：邮箱以 other 开头的登录为另一个组织的另一个用户。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
+// R7 场景（auth / role / xfer 等参数）包在外层，不带这些参数时不改变任何现有行为。
+import { withR7 } from "./tauriMockR7";
 
 const scenario = new URLSearchParams(location.search).get("mock") ?? "";
 const ME = { user_id: "u-me", email: "me@example.test", org_id: "org-1", role: "owner" as const, server_version: "0.1.0" };
@@ -502,8 +504,9 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
 }
 
 let callbackId = 0;
+const dispatch = withR7(handle);
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-  invoke: (cmd: string, args: Record<string, unknown> = {}) => handle(cmd, args),
+  invoke: (cmd: string, args: Record<string, unknown> = {}) => dispatch(cmd, args),
   transformCallback: () => ++callbackId,
   metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
 };

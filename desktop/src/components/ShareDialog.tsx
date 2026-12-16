@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../api";
 import { useI18n } from "../i18n";
 
@@ -43,6 +43,15 @@ export function ShareDialog({
   const [holders, setHolders] = useState<
     { user_id: string; email: string; permissions: number }[]
   >([]);
+
+  // 权限与服务器一致（docs/27 A16）：团队环境需要「管理访问」才能授权，没有的列为排除项并跳过；
+  // 本机环境由本人上传后成为团队环境，按上传结果处理。
+  const eligible = profiles.filter((p) => p.origin === "local" || p.permissions.includes("manage_access"));
+  const excluded = profiles.filter((p) => !eligible.includes(p));
+  // 本对话框内已复制到服务器的本机环境（本机 ID → 团队 ID）。再次授权时直接复用，避免重复上传出第二份副本。
+  const copiedRef = useRef(new Map<string, string>());
+  const [copied, setCopied] = useState(0);
+  const [notTried, setNotTried] = useState(0);
 
   const one = profiles.length === 1 ? profiles[0] : null;
 
@@ -104,6 +113,11 @@ export function ShareDialog({
     const moved = new Map<string, string>();
 
     for (const p of locals) {
+      // 已复制过的不再上传（上一次授权中途失败后重试的情况）。
+      if (copiedRef.current.has(p.id)) {
+        moved.set(p.id, copiedRef.current.get(p.id)!);
+        continue;
+      }
       // Its own folder's name if it had one, so a structure somebody built here
       // survives the trip instead of everything landing in one bucket.
       const wanted = p.project_name?.trim() || t("share.autoProject");
@@ -113,8 +127,15 @@ export function ShareDialog({
         target = made.id;
         team.push({ id: made.id, name: wanted, profile_count: 0, origin: "team" });
       }
-      const r = await api.uploadProfile(p.id, target);
-      moved.set(p.id, r.id);
+      try {
+        const r = await api.uploadProfile(p.id, target);
+        moved.set(p.id, r.id);
+        copiedRef.current.set(p.id, r.id);
+        setCopied(copiedRef.current.size);
+      } catch (e) {
+        // 带上名字抛出：已复制的副本留在服务器（原件在本机），说明里会写出已复制数量。
+        throw new Error(t("share.stopped", { name: p.name, why: (e as Error).message }));
+      }
     }
 
     return rows.map((p) => (moved.has(p.id) ? { ...p, id: moved.get(p.id)!, origin: "team" } : p));
@@ -134,9 +155,10 @@ export function ShareDialog({
     if (canEdit) permissions.push("edit_profile");
     if (canReveal) permissions.push("reveal_secrets");
 
+    setNotTried(0);
     let targets: Profile[];
     try {
-      targets = await ensureOnServer(profiles);
+      targets = await ensureOnServer(eligible);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -151,10 +173,12 @@ export function ShareDialog({
         setDone([...ok]);
       } catch (err) {
         setError(
-          profiles.length === 1
+          targets.length === 1
             ? (err as Error).message
             : t("share.stopped", { name: p.name, why: (err as Error).message }),
         );
+        // 停在这一项：后面的没有尝试，单独计数，避免被误读成「已授权」。
+        setNotTried(targets.length - ok.length - 1);
         break;
       }
     }
@@ -240,8 +264,13 @@ export function ShareDialog({
                   </div>
                 )}
                 <p className="hint">{team.length > 0 ? t("share.whoHintTeam") : t("share.whoHint")}</p>
-                {profiles.some((p) => p.origin === "local") && (
+                {eligible.some((p) => p.origin === "local") && (
                   <p className="hint">{t("share.willCopy")}</p>
+                )}
+                {excluded.length > 0 && (
+                  <p className="warn small">
+                    {t("share.excluded", { n: excluded.length, names: excluded.map((p) => p.name).join(t("xfer.sep")) })}
+                  </p>
                 )}
               </div>
             </div>
@@ -285,10 +314,13 @@ export function ShareDialog({
         </div>
 
         <div className="modalFoot">
-          {error && <span className="error">{error}</span>}
-          {!error && done.length > 0 && (
-            <span className="muted small">{t("share.doneN", { n: String(done.length) })}</span>
-          )}
+          {/* 按实际返回逐类说明：先复制了几份、授权了几项、停在哪一项、几项未尝试。 */}
+          <span className="small" role="status" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            {copied > 0 && <span className="muted">{t("share.copiedN", { n: copied })}</span>}
+            {done.length > 0 && <span className="muted">{t("share.doneOf", { n: done.length, total: eligible.length })}</span>}
+            {error && <span className="error">{error}</span>}
+            {notTried > 0 && <span className="muted">{t("xfer.notTried", { n: notTried })}</span>}
+          </span>
           <div className="spacer" />
           <button type="button" className="ghost" onClick={onClose} disabled={busy}>
             {t("ui.close")}
@@ -297,7 +329,7 @@ export function ShareDialog({
             type="submit"
             form="shareForm"
             className="primary"
-            disabled={busy || !email.includes("@")}
+            disabled={busy || !email.includes("@") || eligible.length === 0}
           >
             {busy ? t("share.sharing") : t("share.give")}
           </button>
