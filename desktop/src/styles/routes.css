@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* R9 线路页（docs/27b §3.2）：页签、编辑器的跳序、分段检测结果、环境行的线路标记。只引用令牌变量。 */
+
+.proxyTabs {
+  padding-bottom: 0;
+}
+
+.routeEditor .form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.routeField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 入口 → 出口：左侧一条竖线表示顺序，交换按钮夹在两跳之间。 */
+.routeHops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: var(--s-1) 0;
+  padding-inline-start: var(--s-3);
+  border-inline-start: 2px solid var(--line);
+}
+
+.routeHopRow {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.routeHopLabel {
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+}
+
+.routeSwap {
+  padding-inline-start: calc(96px + var(--s-2));
+}
+
+.routeResult {
+  margin-top: var(--s-1);
+}
+
+.routeHeadline {
+  margin: var(--s-1) 0;
+  font-weight: 600;
+}
+
+.routeResult .linky,
+.routeHeadline .linky {
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
+
+.routeStages {
+  margin: var(--s-1) 0;
+  padding-inline-start: 22px;
+}
+
+.routeStages li {
+  padding: 2px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.routeStageName {
+  display: inline-block;
+  min-width: 13em;
+  margin-inline-end: var(--s-2);
+  font-size: var(--fs-small);
+}
+
+.routeResult .ok,
+.routeEditor .ok,
+.routeInspector .ok,
+.routeCell .ok,
+.routeBindList ~ .ok {
+  color: var(--ok);
+}
+
+.routeBindList {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.routeMark {
+  margin-inline-end: 4px;
+  color: var(--text-muted);
+}
+
+.routeGrid td .pxaCheck {
+  gap: 1px;
+}
+
+/* 检查器里的节点别名按钮：与正文同字号。 */
+.routeInspector .inspectorKv .linky {
+  padding: 0;
+  font-size: inherit;
+}

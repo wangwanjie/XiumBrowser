@@ -125,6 +125,12 @@ pub struct LocalProfile {
     /// 绑定的代理已删除（`missing`）或已停用（`disabled`）；旧 agent 不发，读作正常。
     #[serde(default)]
     pub proxy_problem: Option<String>,
+    /// R9：环境的网络绑定（single / route / direct / pending），原样转给界面；旧 agent 不发。
+    #[serde(default)]
+    pub network: Option<serde_json::Value>,
+    /// R9：运行中会话实际采用的线路版本；未经线路或旧 agent 时为空。
+    #[serde(default)]
+    pub network_run: Option<serde_json::Value>,
 }
 
 /// Where the agent is, and where its data lives.

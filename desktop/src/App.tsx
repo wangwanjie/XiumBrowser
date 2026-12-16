@@ -35,7 +35,7 @@ import { useWorkspaceData } from "./hooks/useWorkspaceData";
 import { useBackgroundActivity } from "./hooks/useBackgroundActivity";
 import { useUpdates } from "./hooks/useUpdates";
 import { useProxyActions } from "./hooks/useProxyActions";
-import { openProxyPage } from "./proxyAssets";
+import { fixRouteOf, showNetworkOf, useRouteGate } from "./routes/routeStore";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { profileDiagnosis } from "./proxyDiagnostics";
 import { useActivity } from "./hooks/useActivity";
@@ -302,9 +302,11 @@ export function App() {
   // ── 环境状态、选择与执行（docs/27 R1）──
   // 放在所有提前返回之前：hook 的调用顺序必须固定。派生值按依赖记忆，
   // 轮询内容不变时（结构共享）整条链都不重算。
+  // 绑定线路的环境（R9）：启动闸读本机线路目录，修复入口在线路详情。
+  const routeGate = useRouteGate(profiles);
   const actionCtx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds, stale: data.stale }),
-    [local, me?.user_id, shell?.machine_name, personaIds, data.stale],
+    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds, stale: data.stale, routeGate }),
+    [local, me?.user_id, shell?.machine_name, personaIds, data.stale, routeGate],
   );
   // 筛选后的完整有序结果集：选择、表头和批量都以它为「可见」。
   const shown = useMemo(() => filterProfiles(profiles, { query, tag, stage, openOnly }, actionCtx), [profiles, query, tag, stage, openOnly, actionCtx]);
@@ -787,7 +789,11 @@ export function App() {
               onStop={ops.stop}
               onRecheck={() => void refreshProfiles()}
               onFix={(p) => {
-                // 缺代理时直接定位到代理页签，其余问题打开编辑器首页。
+                // 线路问题去线路详情；缺代理时直接定位到代理页签，其余问题打开编辑器首页。
+                if (fixRouteOf(p, profileState(p, actionCtx).reason)) {
+                  setView("proxies");
+                  return;
+                }
                 setEditTab(needsProxyFix(profileState(p, actionCtx).reason) ? "Proxy" : undefined);
                 setEditing(p);
               }}
@@ -835,7 +841,7 @@ export function App() {
                 onEdit={(p) => { setEditTab(undefined); setEditing(p); }}
                 onNetwork={setNetFor}
                 onCheckProxy={proxy.checkProfileProxy}
-                onShowProxy={(p) => { openProxyPage(p.origin === "team" ? "team" : "local", p.proxy?.id ?? null); setView("proxies"); }}
+                onShowProxy={(p) => { showNetworkOf(p); setView("proxies"); }}
               />
             )}
           </div>

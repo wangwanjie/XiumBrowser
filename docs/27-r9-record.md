@@ -187,3 +187,64 @@ Tauri 命令（都要求 `origin: "local"`，`api.ts` 的 `routesApi` 已封装�
 ## 回退
 
 按提交逆序 `git revert`。存储改动是增量的（新表、新列、触发器），回退代码后旧代码照常读写；若要连触发器一起移除，需要在没有线路绑定的库上手动 `DROP TRIGGER xb_*`。已有线路绑定的数据在回退后的程序里表现同 §8 的旧程序：启动明确拒绝，绑定不被改写。
+
+## 12. 界面（线路页）
+
+基线 `171c2c6`（`refactor/ui-workspace`，含 R1–R4、R6–R9 后端）· 2026-12-17 · 本节只做界面，后端未改动。
+
+### 12.1 改动边界
+
+| 范围 | 文件 |
+| --- | --- |
+| 桌面壳 | `agent.rs` / `commands.rs`：`LocalProfile`、`UiProfile` 原样转发 agent 的 `network` / `network_run`（此前壳把它们丢掉了，界面无法识别线路环境） |
+| 纯逻辑 | `routes/routeModel.ts`（能力、候选与原因、草稿校验、状态、发布 / 绑定闸、分段与归因、历史、环境启动闸）、`routes/routeStore.ts`（模块级线路目录、进行中检测、跳转意图）；`api.ts` 末尾用接口合并给 `Profile` 补两个字段；`profileActions.ts` 的 `ActionContext.routeGate` 与 5 个线路原因 |
+| 页面 | `components/routes/`：`ProxyTabs`、`RoutesTab`、`RouteEditor`、`RouteCheckResult`、`RouteInspector`、`RouteBindDialog`、`RouteNetwork`、`NodeRoutes`；`styles/routes.css` |
+| 接入点（小改） | `Proxies.tsx`（页签与线路页签的早返回）、`useProxyAssets.ts`（节点列表不含线路占位）、`ProxyInspector.tsx`（引用该节点的线路）、`ProfileTable.tsx`（网络列、行菜单对线路环境隐藏单节点操作、启动闸）、`workspace/Inspector.tsx`（网络段）、`workspace/ProxyAssign.tsx`（候选去掉占位、线路分组、线路环境改绑走 `bind_profile_network`）、`App.tsx`（启动闸、去修复 / 在代理页查看跳线路；1068 → 1074 行） |
+| 文案 | 161 个键 × 18 种语言（20 个错误码、6 个阶段、17 个失败代码、界面文案） |
+| 模拟层 | `dev/tauriMockR9.ts`：`&r9`、`&r9off`、`&r9old`、`&r9checkMs`，默认场景不变 |
+| 测试 | `tests/routes.test.ts` 16 项 |
+
+未改动 `ProfileDialog.tsx`、`BulkProfiles.tsx`、`CsvImport.tsx`、`Logins.tsx`、`ProfileExtensions.tsx` 与活动中心批次（R5 并行）。
+
+### 12.2 验收（vite + `?mock`，1280×800，简中深色；脚本在仓库外 `/tmp/xb-tools-node/`，截图在 `/tmp/xb-r9ui/shots/`）
+
+| 编号 | 界面结果 | 证据 |
+| --- | --- | --- |
+| N08 | 通过。选择器只列本机节点，可用（HTTPS）在前；SOCKS5 / HTTP / Mihomo 写「线路不支持该协议」、线路占位写「线路不能嵌套线路」、停用、口令无法打开都列出且不可选。同节点与同地址（大小写不同）在提交前写「入口与出口必须是两个不同的节点，且地址不同」；保存时节点已被删除，后端 `err.routeNodeMissing` 显示为「线路使用的节点已删除…」；团队来源进入线路页签写「线路只保存在本机，团队节点不能组成线路」。合法线路可保存（待验证）、检测、复测。键盘可完成新建：Tab 到「新建线路」→ 输入名称 → 方向键选入口 / 出口 → Tab 到「保存线路」Enter → Esc 关闭；页签左右方向键切换 | `n08-routes-list`、`n08-entry-options`、`n08-dup-address`、`n08-node-missing`、`n08-swapped`、`n08-keyboard-saved`、`smoke-routes` |
+| N09 | 界面部分通过：检测前写明「检测路径：入口 → 出口 → 检测服务，检测服务只能看到出口地址」，结果只显示后端返回的阶段，缺的阶段写「未执行」。原生浏览器经线路访问未测（同后端待办） | `n10-*` |
+| N10 | 通过（模拟层 + 原生入口不可达）。出口认证失败：「第 5 步需要处理 · 测试出口认证失败 · 编辑节点」，第 6 步「未执行」；入口不可达：第 1 步、其后全部未执行；检测服务不可用：「验证未完成 · 检测服务没有应答」，不归咎出口；检测通过：端到端耗时与出口国家 / IP；耗时注明「各步耗时分段测得」；检测期间节点被改，写「本次结果不算数」 | `n10-exit-auth`、`n10-entry-unreachable`、`n10-incomplete`、`n10-office-v2-passed`、`n10-checking` |
+| N11 | 通过（撤权不适用）。线路检查器：两节点别名与协议、启动版本与验证时间、新版本状态、「关联 6 个环境，其中 2 个正在运行」、运行中环境「运行中使用版本 1」；发布版本 2 后运行中会话仍写版本 1，并提示「2 个运行中的会话使用旧版本，关闭前保持不变」；编辑已绑定线路的节点时预览影响；未通过验证的线路「绑定到环境…」禁用并写原因，通过的逐个经 `bind_profile_network` 绑定并列出失败项；环境行网络列写线路名与「已验证 · 入口 → 出口」，节点改动的线路写「线路中的节点有变动，请重新检测线路」，行状态「需要处理 · 去修复」，点去修复打开同一条线路的检查器 | `n11-inspector-office`、`n11-office-published`、`n11-bind-dialog`、`n11-bound`、`n11-profiles-rows`、`n11-fix-to-route` |
+| N13（界面侧） | 通过。实验关闭：线路页签仍在（有线路时），横幅写开关名与「只读、启动被阻断」，没有新建 / 编辑 / 检测 / 绑定 / 删除入口；环境行写「线路实验已关闭，启动被阻断」并「去修复」。旧 Agent：没有线路页签，线路环境写「当前运行的本机服务不支持线路」 | `n13-off-routes`、`n13-off-inspector`、`n13-off-profiles`、`n13-old-agent` |
+
+另：英文窄窗口（900 宽）下检查器为覆盖式（`en-narrow-inspector`）。凭据与节点内容不上屏：线路界面只显示别名与协议；已保存的自定义检测地址不回传、不显示，填写时只显示主机名。
+
+### 12.3 原生检查
+
+`tauri dev`（`devUrl` 指向 5301），`HOME=/tmp/xb-r9ui-home`、`XIUMBROWSER_HOME=/tmp/xb-r9ui-home/data`、`XIUMBROWSER_EXPERIMENT_ROUTES=1`，构建目录 `/tmp/xb-r9ui-target`。经隔离 Agent 的套接字写入 4 个虚构节点（入口指向 `127.0.0.1:9`，出口为 `*.example.test`）与 2 个环境，然后在界面里：
+
+- 代理页出现「节点 4 / 线路 0」，线路页签空状态（`native-2-proxies`、`native-3-routes-empty`）；
+- 新建线路：选择器把 SOCKS 列为不可用并写原因（`native-5-entry-options`）；「保存并检测」后真实整线检测返回第 1 步入口无法连接、其余未执行（`native-6-check-entry-unreachable`）；
+- 线路检查器读到真实的 `route_checks` 历史，绑定按钮禁用并写「还没有通过验证的版本」（`native-7-inspector`）；
+- 同一 Agent 上直接调用：同节点 `err.routeSameNode`、https → socks5 `err.routeUnsupported`、缺节点 `err.routeNodeMissing`、团队来源 `err.routeOrigin`、嵌套 `err.routeNested`、绑定未验证线路 `err.routeUnverified`，均有对应文案。
+
+截图在 `/tmp/xb-r9ui/native/`。未取得能通过验证的真实 HTTPS 双跳（测试 CA 只在 Rust 测试里受信任），因此原生没有验证「通过 → 发布 → 绑定 → 启动」这一段，只在模拟层验证。期间没有出现钥匙串授权框（节点未设口令）。结束后已退出本次启动的 `tauri dev`、桌面壳与 `xiumbrowser-agent serve`，删除其套接字与临时侧车文件，释放 `/tmp/xb-app.lock`；未接触真实数据目录、Claude-2 / Claude-New 与真实代理。
+
+### 12.4 测试
+
+`npm test`：142 通过（新增 `routes.test.ts` 16 项）；`tsc --noEmit -p .` 通过；`cargo build -p xiumbrowser-desktop` 通过（只有原有警告）。
+
+### 12.5 保守决定
+
+- 后端只接受已保存版本的检测，编辑器在有未保存改动时把按钮写成「保存并检测整条线路」，先存为待验证版本再检测，不偷偷保存。
+- 已保存的自定义检测地址后端不回传：编辑时要保留必须重新填写，留空并保持「自定义」会拦下，改选默认会产生新版本。
+- 停用的节点在界面上也不能选作一跳（后端没有这条拒绝，按 R6「停用 = 禁止新绑定」处理）。
+- 启动闸只在线路目录读到之后判断；读到之前不提前阻断，以 agent 的启动拒绝为准。后端线路 `state = stale` 也覆盖「启动版本复测未完成 / 未通过」，界面只在节点代次改动时写「节点有变动」，其余写「尚未通过验证」。
+- 线路环境的单节点操作（编辑代理、检测、轮换）从行菜单隐藏；改回单节点走批量栏的代理菜单（`bind_profile_network`）。
+- 「检测中可以关闭检查器」用模块级目录实现（结果回到目录，再打开接着显示）；没有接入活动中心批次（R5 正在改）。
+
+### 12.6 待办
+
+- 活动中心接入整线检测（等 R5 的批次改动合入后再加）。
+- 环境编辑器（`ProfileDialog.tsx`）的网络选择器「单节点 / 线路」分组：本轮按约定没有改；当前编辑器仍会把线路占位当作一个代理列出，改选会被后端拒绝（`err.routeBindingLocked`，已有文案指向批量栏与线路详情）。建议 R5 合入后：选择器过滤 `isRoutePlaceholder`，线路分组的值走 `routesApi.bindProfile`。
+- 原生「通过 → 发布 → 绑定 → 启动」与真实内核经线路访问（N09 第三项）。
+- 线路改名后环境行显示要等下一次目录刷新（环境列表刷新时超过 10 秒重读）。

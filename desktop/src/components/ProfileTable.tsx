@@ -29,6 +29,9 @@ import { HEADER_H } from "../workspace/layout";
 import { useElementSize } from "../hooks/useElementSize";
 import type { RowError } from "../hooks/useActivity";
 import { isComposing, registerRowFocus } from "../workspace/overlay";
+import { profileRouteId } from "../routes/routeModel";
+import { RouteNetwork } from "./routes/RouteNetwork";
+import { useRouteGate } from "../routes/routeStore";
 
 const SORT_KEYS = ["name", "project", "proxy", "status", "lastOpened"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
@@ -147,9 +150,11 @@ export function ProfileTable(props: ProfileTableProps) {
   // Marked whenever there IS a server: the question the source mark answers
   // is "is this on the server", and it exists as soon as there is a server.
   const hasServer = !local;
+  // 绑定线路的环境（R9）：与 App 的 ActionContext 同一个启动闸，行上的「去修复」才与网络列一致。
+  const routeGate = useRouteGate(given);
   const ctx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null, stale }),
-    [local, me?.user_id, thisMachine, pending, personas, stale],
+    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null, stale, routeGate }),
+    [local, me?.user_id, thisMachine, pending, personas, stale, routeGate],
   );
   const selectable = selected !== undefined && props.onToggle !== undefined && onToggleAll !== undefined;
   const canCheckRole = me?.role === "owner" || me?.role === "admin";
@@ -755,7 +760,9 @@ const ProfileRow = memo(function ProfileRow({
   if (available.clone && canEdit) {
     menu.push({ key: "clone", label: t("bp.clone"), icon: "copy", disabled: busy, onSelect: () => h.onClone(p) });
   }
-  if (available.editProxy && canEdit && p.proxy) {
+  // 绑定线路的环境（R9）：单节点的「编辑代理 / 检测 / 轮换」不适用，线路在代理页「线路」页签里管理。
+  const onRoute = profileRouteId(p) !== null;
+  if (available.editProxy && canEdit && p.proxy && !onRoute) {
     menu.push({ key: "proxy", label: t("px.edit"), icon: "route", disabled: busy, onSelect: () => h.onEditProxy(p) });
   }
   if (available.share && state.allowed.share) {
@@ -768,10 +775,10 @@ const ProfileRow = memo(function ProfileRow({
   if (available.network && p.proxy) {
     menu.push({ key: "net", label: t("net.current"), icon: "globe", onSelect: () => h.onNetwork(p) });
   }
-  if (available.checkProxy && canCheckProxy && p.proxy) {
+  if (available.checkProxy && canCheckProxy && p.proxy && !onRoute) {
     menu.push({ key: "check", label: checkLabel, title: checkTitle, icon: "probe", disabled: busy || proxyAction?.status === "pending", onSelect: () => h.onCheckProxy(p) });
   }
-  if (available.rotateProxy && canRotateProxy) {
+  if (available.rotateProxy && canRotateProxy && !onRoute) {
     menu.push({ key: "rotate", label: rotationLabel, title: rotationTitle, icon: "refresh", disabled: busy || proxyAction?.status === "pending", onSelect: () => h.onRotateProxy(p) });
   }
   if (menu.length > dataStart && dataStart > 0) {
@@ -863,7 +870,9 @@ const ProfileRow = memo(function ProfileRow({
     ),
     network: (
       <td key="network">
-        {p.proxy ? (
+        {profileRouteId(p) !== null ? (
+          <RouteNetwork p={p} />
+        ) : p.proxy ? (
           <div className="cellLines proxyCell">
             <span className="proxyLabelRow">
               {available.checkProxy && canCheckProxy && (

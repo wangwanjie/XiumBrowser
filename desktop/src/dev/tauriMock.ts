@@ -45,6 +45,8 @@
 import type { LocalProxy, Profile, Project } from "../api";
 // R7 场景（auth / role / xfer 等参数）包在外层，不带这些参数时不改变任何现有行为。
 import { withR7 } from "./tauriMockR7";
+// R9 线路场景（r9 / r9off / r9old）同样包在外层，不带参数时直接交回。
+import { withR9 } from "./tauriMockR9";
 
 const scenario = new URLSearchParams(location.search).get("mock") ?? "";
 const ME = { user_id: "u-me", email: "me@example.test", org_id: "org-1", role: "owner" as const, server_version: "0.1.0" };
@@ -940,7 +942,7 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
 }
 
 let callbackId = 0;
-const dispatch = withR7(handle);
+const dispatch = withR9(withR7(handle));
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
   invoke: (cmd: string, args: Record<string, unknown> = {}) => dispatch(cmd, args),
   transformCallback: () => ++callbackId,

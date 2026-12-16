@@ -37,6 +37,10 @@ import { ProxyRow } from "./proxies/ProxyRow";
 import { ProxyToolbar, type RefFilter } from "./proxies/ProxyToolbar";
 import { ProxyInspector } from "./proxies/ProxyInspector";
 import { MoveToGroup } from "./proxies/MoveToGroup";
+import { ProxyTabs, type ProxyTab } from "./routes/ProxyTabs";
+import { RoutesTab } from "./routes/RoutesTab";
+import { showRoutesTab } from "../routes/routeModel";
+import { takeRouteIntent, useRouteDirectory } from "../routes/routeStore";
 import "../styles/proxies.css";
 
 const SORT_KEYS = ["name", "address", "lastSeen", "usedBy"] as const;
@@ -75,6 +79,10 @@ export function Proxies({
   const canSwitch = !local && me !== null;
   // 从环境检查器进入：继承那个环境的来源，并直接打开它的代理。
   const [intent] = useState(() => takeProxyIntent());
+  // 从环境「去修复」进入线路（R9）：直接打开线路页签与那条线路。
+  const [routeIntent] = useState(() => takeRouteIntent());
+  const [tab, setTab] = useState<ProxyTab>(routeIntent ? "routes" : "nodes");
+  const routeDir = useRouteDirectory();
   const [origin, setOrigin] = useState<ProxyOrigin>(() => (intent && (canSwitch || intent.origin === "local") ? intent.origin : local ? "local" : "team"));
   const sessionKey = `${shell.mode}|${shell.server_url ?? ""}|${me?.org_id ?? ""}|${me?.user_id ?? ""}`;
   const assets = useProxyAssets(origin, sessionKey, say);
@@ -443,8 +451,29 @@ export function Proxies({
   const onDeleteOne = (p: LocalProxy) => void deleteMany([p], t("row.delete"));
   const busy = checking !== null || groupBusy;
 
+  // 「节点 / 线路」页签（R9）：实验打开、或关闭但仍有线路时显示；从环境进入线路时也显示以便说明原因。
+  const routesVisible = showRoutesTab(routeDir.support, routeDir.routes?.length ?? 0) || routeIntent !== null;
+  const tabs = routesVisible ? <ProxyTabs tab={tab} nodes={rows.length} routes={routeDir.routes?.length ?? 0} onTab={setTab} /> : null;
+  if (routesVisible && tab === "routes") {
+    return (
+      <RoutesTab
+        tabs={tabs}
+        origin={origin}
+        onLocal={() => setOrigin("local")}
+        initialRouteId={routeIntent}
+        onShowNode={(id) => {
+          setOrigin("local");
+          setInspectedId(id);
+          setTab("nodes");
+        }}
+        onProfilesChanged={() => onProxySaved("local", "")}
+      />
+    );
+  }
+
   return (
     <>
+      {tabs}
       <ProxyToolbar
         origin={origin}
         canSwitch={canSwitch}
