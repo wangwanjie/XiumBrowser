@@ -7,6 +7,7 @@
   assets/icon-browser.png  内核（profile 浏览器）图标，浅色底，便于在 Dock 里与主应用区分
   assets/logo.png          浅色背景用字标（1920x819，深色字）
   assets/logo-dark.png     深色背景用字标（1920x819，浅色字）
+  desktop/src-tauri/icons/tray-template.png  macOS 菜单栏模板图标（36x36，即 18pt @2x，单色黑 + 透明）
 渲染用 Chrome 无头模式（ImageMagick 自带的 SVG 渲染器会丢弧线与描边）。
 """
 import pathlib
@@ -23,6 +24,14 @@ def render(svg: str, out: pathlib.Path, w: int = 1024, h: int = 1024) -> None:
 
 render("icon.svg", assets / "icon.png")
 render("icon-browser.svg", assets / "icon-browser.png")
+
+# 菜单栏模板图标：先按 1024 渲染再缩到 36，直接渲染小尺寸时 Chrome 的抗锯齿偏糊
+tray_big = assets / "tray-template-1024.tmp.png"
+render("tray-template.svg", tray_big)
+tray = assets.parent / "desktop" / "src-tauri" / "icons" / "tray-template.png"
+Image.open(tray_big).convert("RGBA").resize((36, 36), Image.LANCZOS).save(tray)
+tray_big.unlink()
+print("wrote", tray)
 
 # 字标：图标 + 文字，图标裁去四周透明边
 icon = Image.open(assets / "icon.png").convert("RGBA")

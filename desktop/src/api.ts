@@ -1329,6 +1329,10 @@ export const api = {
    *  the application window has nowhere to go — the window is not a browser —
    *  so a link that looks like one does nothing until it goes through here. */
   openUrl: (url: string): Promise<void> => cmd<void>("open_url", { url }),
+  /** 推送原生菜单（菜单栏、状态栏、Dock）的整份状态；只在 macOS 上有效果。见 nativeMenu.ts。 */
+  setNativeMenu: (menu: unknown): Promise<void> => cmd<void>("set_native_menu", { menu }),
+  /** 显示并置前主窗口（macOS 上关窗只是隐藏）。 */
+  showMainWindow: (): Promise<void> => cmd<void>("show_main_window"),
 
   /** Download, verify against the release key, install and restart (from
    *  0.3.0; src-tauri/update.rs). Rejects with code `profiles_open`,

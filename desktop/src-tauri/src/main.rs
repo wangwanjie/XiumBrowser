@@ -19,6 +19,7 @@ mod automations;
 mod broker;
 mod commands;
 mod crypto;
+mod native_menu;
 mod session;
 mod settings;
 mod update;
@@ -44,11 +45,8 @@ fn main() {
         // is the same user on two machines, where a single-instance guard on one
         // of them cannot help. The lock has to defend itself server-side.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            // 主窗口可能只是被「关窗」隐藏了（macOS），一并显示出来。
+            native_menu::show_main(app);
         }))
         // Updates are checked against the public key in tauri.conf.json; the
         // private half never leaves the release machine. See update.rs.
@@ -107,7 +105,30 @@ fn main() {
             // Team profiles for an AI assistant; answers only while the
             // person has allowed it. See broker.rs.
             tauri::async_runtime::spawn(broker::serve(app.handle().clone()));
+            // Dock 右键菜单的回调；菜单栏与托盘等前端推来文案后再建（set_native_menu）。
+            native_menu::install(app.handle());
             Ok(())
+        })
+        // 菜单栏、托盘、Dock 菜单的点击都走这里。
+        .on_menu_event(|app, event| {
+            native_menu::on_menu_event(app, event.id().as_ref());
+        })
+        // macOS 习惯：关主窗口（红灯或 ⌘W）只隐藏，应用、代理程序和已打开的环境都不受影响；
+        // 点 Dock 图标或托盘「显示主窗口」再叫回来，⌘Q 才退出。Windows 保持关窗即退出。
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if window.label() == "main" {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (window, event);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::shell_state,
@@ -277,10 +298,22 @@ fn main() {
             commands::rename_project,
             commands::delete_project,
             commands::create_project,
+            native_menu::set_native_menu,
+            native_menu::show_main_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while running XiumBrowser")
         .run(|_app, event| {
+            // 点 Dock 图标：主窗口被隐藏时重新显示。
+            #[cfg(target_os = "macos")]
+            {
+                if let tauri::RunEvent::Reopen { has_visible_windows, .. } = event {
+                    if !has_visible_windows {
+                        native_menu::show_main(_app);
+                    }
+                    return;
+                }
+            }
             // The agent this shell started outlives it on purpose: open
             // profiles keep their locks and relays. With nothing open it had
             // no reason to, and on macOS a live child kept XiumBrowser in the Dock

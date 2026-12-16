@@ -22,7 +22,8 @@ xiumbrowser-shared = { path = "../../shared-rs" }
 # cannot compute it differently. See platform-rs/src/dirs.rs.
 xiumbrowser-platform = { path = "../../platform-rs" }
 
-tauri = { version = "2", features = [] }
+# tray-icon：macOS 菜单栏（状态栏）图标，见 native_menu.rs。
+tauri = { version = "2", features = ["tray-icon"] }
 # Two copies of the shell would each keep a profile lock alive and each show a
 # stale view of the other's work. See the comment in main.rs.
 tauri-plugin-single-instance = "2"
@@ -70,3 +71,10 @@ tracing.workspace = true
 tempfile = "3"
 walkdir = "2"
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2"] }
+
+# Dock 右键菜单：tauri 2 没有这个接口，在 tao 的应用代理上补 applicationDockMenu:，
+# 菜单直接用 muda 构造。版本与 tauri 自身依赖的一致，不引入新的副本。见 native_menu.rs。
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.20", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="186 186 652 652">
+  <!-- XiumBrowser 菜单栏（状态栏）模板图标：取自 icon.svg 的棱镜 X 与四个隔离单元，去掉底板与纹路。
+       单色黑 + 透明，macOS 按模板图像（template image）渲染，深浅色菜单栏自动反色。
+       X 中心的菱形镂空，对应主图标里的白色切面。 -->
+  <defs>
+    <mask id="cut">
+      <rect x="0" y="0" width="1024" height="1024" fill="#fff"/>
+      <path d="M512 422 L570 512 L512 602 L454 512 Z" fill="#000"/>
+    </mask>
+  </defs>
+  <g fill="#000">
+    <g mask="url(#cut)">
+      <path d="M318 290 L428 290 L706 734 L596 734 Z"/>
+      <path d="M596 290 L706 290 L428 734 L318 734 Z"/>
+    </g>
+    <!-- 四个隔离单元：小尺寸下描边会糊，改为实心圆角方块 -->
+    <rect x="472" y="190" width="80" height="80" rx="20"/>
+    <rect x="190" y="472" width="80" height="80" rx="20"/>
+    <rect x="754" y="472" width="80" height="80" rx="20"/>
+    <rect x="472" y="754" width="80" height="80" rx="20"/>
+  </g>
+</svg>
