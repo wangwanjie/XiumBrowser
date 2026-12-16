@@ -59,7 +59,7 @@ fi
 
 usage() {
   cat <<'EOF'
-usage: sign-shell.sh [--identity NAME] [--notarize] [--dmg] [--skip-build]
+usage: sign-shell.sh [--identity NAME] [--notarize] [--dmg] [--skip-build] [--target TRIPLE]
 
   --identity NAME  Developer ID Application certificate, e.g.
                    "Developer ID Application: Your Name (TEAMID)".
@@ -67,14 +67,19 @@ usage: sign-shell.sh [--identity NAME] [--notarize] [--dmg] [--skip-build]
                    `security find-identity -v -p codesigning` lists them.
   --notarize       Submit to Apple and staple the ticket. Needs a stored
                    notarytool profile (see sign-core.sh --help for how).
-  --dmg            After the bundle: make the disk image from it, sign the
+  --dmg            After the bundle: make the drag-to-install disk image from
+                   it (tools/release/make-dmg.sh: branded background, app on the
+                   left, Applications on the right, volume icon), sign the
                    image, and (with --notarize) notarise and staple that too.
+                   The whole release in one command: sign-shell.sh --notarize --dmg
                    Lands in target/release/bundle/dmg/XiumBrowser_<version>_aarch64.dmg,
                    which is what package.sh --shell takes.
   --skip-build     Verify and notarise the bundle that is already there.
                    Use it to re-check, never to produce a release: the
                    signature is applied BY the build, so a skipped build
                    verifies whatever the last one happened to leave.
+  --target TRIPLE  Cross-build, e.g. x86_64-apple-darwin on an arm64 Mac.
+                   Output then lands under target/<TRIPLE>/release/bundle.
 
 The identity is passed in the environment rather than written into
 tauri.conf.json on purpose — see the comment at the top of this file.
@@ -148,7 +153,9 @@ if [ "$build" = 1 ]; then
   # image (build-macos.sh has the measurement), and the image is made below
   # from the STAPLED bundle anyway: an image made by the bundler holds the
   # application as it was before notarisation, without its ticket.
-  (cd "$here/desktop" && npx tauri build --bundles app "${tauri_target_args[@]}")
+  # 空数组要写成 ${arr[@]+"${arr[@]}"}：macOS 自带的 bash 3.2 在 set -u 下把空数组的
+  # "${arr[@]}" 当作未定义变量直接报错退出（不带 --target 时就会撞上）
+  (cd "$here/desktop" && npx tauri build --bundles app ${tauri_target_args[@]+"${tauri_target_args[@]}"})
 fi
 
 [ -d "$app" ] || { echo "!! no $app — build the shell first" >&2; exit 1; }
@@ -287,14 +294,12 @@ if [ "$dmg" = 1 ]; then
   esac
   mkdir -p "$release_dir/bundle/dmg"
   dmg_path="$release_dir/bundle/dmg/XiumBrowser_${version}_${dmg_arch}.dmg"
-  stage="$(mktemp -d)"
-  ditto "$app" "$stage/XiumBrowser.app"
-  ln -s /Applications "$stage/Applications"
-  mkdir -p "$(dirname "$dmg_path")"
-  rm -f "$dmg_path"
-  hdiutil create -volname XiumBrowser -srcfolder "$stage" -ov -format UDZO "$dmg_path" >/dev/null
-  rm -rf "$stage"
+  # XiumBrowser：排版交给 make-dmg.sh——左边应用、右边 Applications 快捷方式、
+  # 品牌背景（1x/2x）、固定窗口与图标尺寸、卷图标。它只做镜像，签名与公证仍在这里，
+  # 顺序不变：先公证并钉合 .app，再做镜像，再签镜像，最后公证并钉合镜像
+  "$here/tools/release/make-dmg.sh" --app "$app" --out "$dmg_path" --volname XiumBrowser
   codesign --force --sign "$identity" --timestamp "$dmg_path"
+  codesign --verify --strict --verbose=2 "$dmg_path"
   if [ "$notarize" = 1 ]; then
     xcrun notarytool submit "$dmg_path" "${notary_auth[@]}" --wait
     xcrun stapler staple "$dmg_path"

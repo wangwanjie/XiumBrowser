@@ -2,36 +2,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 #
-# Build the macOS shell: the application, then the disk image, as two runs.
+# Build the macOS shell: the application, then the disk image.
 #
 #     tools/release/build-macos.sh          # both
 #     tools/release/build-macos.sh --app    # just the .app, for installing here
 #
-# WHY TWO RUNS AND NOT `npm run app:build`.
+# XiumBrowser：这是本地构建（不签 Developer ID、不公证），发版用
+# tools/release/sign-shell.sh --notarize --dmg。
 #
-# Asking tauri for both bundles at once fails at the second one, every time, with
-# the whole of its explanation being:
-#
-#     Running bundle_dmg.sh
-#     failed to bundle project: error running bundle_dmg.sh
-#
-# Asking for them separately works, every time. Measured on 17.08.2026: three
-# failures from the combined run, three successes from the split one, on the
-# same tree with the same tools.
-#
-# WHAT I DID NOT ESTABLISH is why, and this comment says so rather than
-# inventing a cause. Two things were ruled out by looking rather than guessing:
-# a leftover scratch volume from an interrupted build, which really does break
-# the next one and is swept by install-macos.sh, and a stale rw.*.dmg beside it.
-# Neither was present for the last failure. The remaining suspicion is that
-# tauri closes the pipe it gave the script while the script is still writing to
-# it -- bundle_dmg.sh runs under `set -o pipefail`, so a write to a closed
-# stdout would end it non-zero with nothing to show for it -- but that is a
-# hypothesis about somebody else's code and it is written here as one.
-#
-# The split is cheap, it is reliable, and a build system that works for a reason
-# you have not fully proven is better than one that fails for a reason nobody
-# has written down.
+# 镜像不再交给 `tauri build --bundles dmg`：同时要 app 和 dmg 两个 bundle 时
+# tauri 总在 bundle_dmg.sh 处失败（17.08.2026 实测三次），分两次跑又会把 .app
+# 重新构建一遍。现在 .app 只构建一次，镜像由 tools/release/make-dmg.sh 生成，
+# 与发版用的是同一份排版（品牌背景、左应用右 Applications、卷图标），
+# 本地看到的就是用户下载后看到的。
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -58,10 +41,16 @@ if [ "${1:-}" = "--app" ]; then
   exit 0
 fi
 
-# This rebuilds the .app as well, which is a few seconds and not worth avoiding:
-# tauri owns that step and asking it to skip one is how the combined run got
-# into trouble in the first place.
 echo "==> building the disk image"
-npx tauri build --bundles dmg
+app="$here/target/release/bundle/macos/XiumBrowser.app"
+version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app}/Contents/Info.plist")"
+# 文件名与 tauri 的命名一致（aarch64 / x64），package.sh --shell 照旧能找到
+case "$(uname -m)" in
+  arm64) dmg_arch="aarch64" ;;
+  x86_64) dmg_arch="x64" ;;
+  *) dmg_arch="$(uname -m)" ;;
+esac
+dmg_path="$here/target/release/bundle/dmg/XiumBrowser_${version}_${dmg_arch}.dmg"
+"$here/tools/release/make-dmg.sh" --app "${app}" --out "${dmg_path}"
 
-ls -la "$here/target/release/bundle/dmg"/*.dmg
+ls -la "${dmg_path}"

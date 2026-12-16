@@ -37,3 +37,11 @@ The icon and the name are what the USER and the OPERATING SYSTEM see. Nothing a
 PAGE can read may move: the User-Agent, `navigator.appName`, `navigator.vendor`
 and the Sec-CH-UA brand list belong to patch 0011 and keep saying Chrome. A
 branding change that reaches a page is a detection vector rather than branding.
+
+## macOS 安装盘背景（XiumBrowser）
+
+`dmg-background.png`（660x400）与 `dmg-background@2x.png`（1320x800）是 DMG 打开后
+Finder 窗口的背景，源图是 `src/dmg-background.svg`。改完 SVG 运行
+`assets/src/generate-dmg-background.sh` 重新生成并一起提交；发版时
+`tools/release/make-dmg.sh` 把两张合成多分辨率 TIFF 放进镜像。图标中心坐标写在
+SVG 注释和 make-dmg.sh 里，两边要同步。
