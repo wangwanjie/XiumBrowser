@@ -29,7 +29,8 @@
  *  - `saveFail=1`：前 N 次保存环境明确失败（内联代理已存好，验证重试复用代理 ID）；
  *  - `saveTimeout=1`：前 N 次保存环境超时（Agent 没有回答）；`saveLands=1` 时超时前其实已经写入；
  *  - `bulkFail=3,5`：从模板批量创建时这些序号失败；`bulkTimeout=1`：整次调用超时（失败序号以外都已写入）；
- *  - `csvFail=名称,…`：导入这些名称时明确失败；`csvTimeout=名称,…`：超时（`saveLands=1` 时已写入）。
+ *  - `csvFail=名称,…`：导入这些名称时明确失败；`csvTimeout=名称,…`：超时（`saveLands=1` 时已写入）；
+ *  - 其他反检测浏览器导入：`vendor_list` 给出三个来源环境（「环境-6」与本机同名，「来源-C」写入超时）。
  *  `window.__mockR5` 记录每次写入（环境、代理、账号、批量调用），供验收脚本核对次数。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
@@ -485,6 +486,22 @@ async function handleR5(cmd: string, args: Record<string, unknown>): Promise<unk
         created.push(upsertRow({ ...src, id: "", name, proxy_id: src.proxy?.id ?? null }, src.origin));
       }
       return { created, failed: [] };
+    }
+    // 其他反检测浏览器导入：三个来源环境，其中一个与本机已有环境同名；「来源-C」写入超时（saveLands 时已写入）。
+    case "vendor_list":
+      await sleep(200);
+      return [
+        { id: "v-a", name: "来源-A", notes: "", tags: ["导入"], os: "mac", proxy: "198.51.100.30:8000", extra: null },
+        { id: "v-b", name: "环境-6", notes: "", tags: [], os: "win", proxy: null, extra: null },
+        { id: "v-c", name: "来源-C", notes: "", tags: [], os: "mac", proxy: null, extra: null },
+      ];
+    case "vendor_profile": {
+      await sleep(150);
+      const vp = args.profile as { id: string; name: string };
+      if (vp.id === "v-c") {
+        csvTimeout.add(vp.name);
+      }
+      return { proxy_line: vp.id === "v-a" ? "198.51.100.30:8000" : null, proxy_note: null, start_url: null, cookies: [] };
     }
     default:
       return undefined;
