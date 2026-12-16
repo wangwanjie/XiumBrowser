@@ -191,7 +191,11 @@ async fn check_failure(upstream: &crate::relay::Upstream, endpoint: &str, e: Opt
 }
 
 fn reqwest_failure(e: &reqwest::Error) -> (&'static str, String) {
-    let mut cause = e.to_string();
+    // 最外层的 Display 带请求 URL；检测地址可能含令牌，回退文字里不放 URL（docs/27b §1.1）。
+    let mut cause = match e.url() {
+        Some(url) => e.to_string().replace(url.as_str(), "<checker>"),
+        None => e.to_string(),
+    };
     let mut src = std::error::Error::source(e);
     while let Some(s) = src {
         cause = s.to_string();

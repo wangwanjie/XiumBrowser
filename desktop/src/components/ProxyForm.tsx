@@ -8,6 +8,7 @@ import { NetworkReport } from "./NetworkReport";
 import { useI18n } from "../i18n";
 import { spreadPastedProxy } from "../proxyLine";
 import { proxyUrl, wgEndpoint } from "../proxyUrl";
+import { redactText, secretsOf, urlCarriesSecret } from "../redact";
 import { WireGuardConf } from "./WireGuardConf";
 import { MihomoNodeField } from "./MihomoNodeField";
 
@@ -103,6 +104,8 @@ export function ProxyForm({
    *  change of protocol in the same click: setKind lands on the next render and
    *  the request would otherwise go out under the kind that just failed. */
   const url = (k = kind) => proxyUrl(k, host, port, user, secret(k));
+  /** 表单里的全部秘密：显示检测结果、诊断报告和保存错误前都要隐去（docs/27b §1.1）。 */
+  const secrets = secretsOf({ password: pass, conf, node: node?.node ?? storedNode, rotateUrl: rotate, checkerUrl: checker });
 
   const runCheck = async (k = kind) => {
     setBusy(true);
@@ -185,6 +188,8 @@ export function ProxyForm({
                 <NetworkReport
                   url={url()}
                   proxy={editing ? { id: editing.id, name: editing.name, kind: editing.kind, display: `${editing.host}:${editing.port}`, country: editing.last_country } : null}
+                  draft={!editing}
+                  secrets={secrets}
                   checkerUrl={checker}
                   onClose={() => setDiagnosing(false)}
                 />
@@ -193,7 +198,7 @@ export function ProxyForm({
                 <div className={check.ok ? "verdict good" : "verdict bad"} style={{ marginTop: "var(--s-2)" }}>
                   {check.ok
                     ? [check.ip, check.country, check.city, check.timezone].filter(Boolean).join(" · ")
-                    : say({ code: check.error_code ? `pxc.${check.error_code}` : null, message: check.error, vars: { why: check.error_detail ?? "" } })}
+                    : redactText(say({ code: check.error_code ? `pxc.${check.error_code}` : null, message: check.error, vars: { why: check.error_detail ?? "" } }), secrets)}
                   {check.ok && check.checker_country && (
                     <div className="small" title={t("px.serverInWhy")}>
                       {t("px.serverIn", { country: check.checker_country })}
@@ -273,6 +278,8 @@ export function ProxyForm({
                 placeholder={t("px.checkerDefault")}
                 onChange={(e) => setChecker(e.target.value)} />
               {!locked && <p className="hint">{t("px.checkerHint")}</p>}
+              {/* 检测地址里带密钥（如 ?token=）：提醒它不会出现在报告和错误里。 */}
+              {urlCarriesSecret(checker) && <p className="hint">{t("px.checkerHasSecret")}</p>}
             </div>
           </div>
         </div>
@@ -299,7 +306,7 @@ export function ProxyForm({
                 });
                 onSaved(saved.id);
               } catch (e) {
-                setError(say(e));
+                setError(redactText(say(e), secrets));
               } finally {
                 setBusy(false);
               }

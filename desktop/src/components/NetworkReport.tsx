@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type Diagnosis, type ProxySummary } from "../api";
 import { useI18n } from "../i18n";
+import { diagnosisHeading, redactDiagnosis, reportText, savedSummary, type Translate } from "../proxyDiagnostics";
+import { redactText, summaryFromUrl } from "../redact";
 
 /** What the world sees when this proxy is used, and — when it cannot be used —
  *  which step failed, in a sentence that names the fix.
@@ -19,6 +21,8 @@ import { useI18n } from "../i18n";
 export function NetworkReport({
   url,
   proxy,
+  draft = false,
+  secrets = [],
   checkerUrl,
   onClose,
 }: {
@@ -27,12 +31,25 @@ export function NetworkReport({
   /** The stored proxy, when checking one that already exists — its id lets a
    *  team server open sealed credentials on our behalf. */
   proxy?: ProxySummary | null;
+  /** 诊断的是表单里的草稿：标题固定为「当前草稿」，不取别名。 */
+  draft?: boolean;
+  /** 表单里的已知秘密（见 redact.ts `secretsOf`），所有显示与复制的文字都会隐去它们。 */
+  secrets?: string[];
   checkerUrl?: string | null;
   onClose: () => void;
 }) {
   const { t, say } = useI18n();
   const [report, setReport] = useState<Diagnosis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const titleId = useId();
+  const subtitleId = useId();
+  const tr = t as unknown as Translate;
+  // 标题与诊断请求分开（docs/27b §1.1）：请求可以带凭据，标题只用别名或「当前草稿」，
+  // 副标题只有协议与地址摘要。秘密在这里统一隐去，标题、辅助功能名称、复制内容共用。
+  const heading = proxy && !draft
+    ? diagnosisHeading(tr, { kind: "saved", name: proxy.name, summary: savedSummary(proxy.kind, proxy.display) }, secrets)
+    : diagnosisHeading(tr, { kind: "draft", summary: summaryFromUrl(url ?? "") }, secrets);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,8 +57,8 @@ export function NetworkReport({
     setError(null);
     api
       .diagnoseProxy(url ?? "", checkerUrl ?? null, proxy?.id ?? null)
-      .then((r) => !cancelled && setReport(r))
-      .catch((e) => !cancelled && setError(say(e)));
+      .then((r) => !cancelled && setReport(redactDiagnosis(r, secrets)))
+      .catch((e) => !cancelled && setError(redactText(say(e), secrets)));
     return () => {
       cancelled = true;
     };
@@ -58,9 +75,13 @@ export function NetworkReport({
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ height: "auto", maxHeight: "88vh", width: 560 }} role="dialog" aria-modal="true">
+      <div className="modal" style={{ height: "auto", maxHeight: "88vh", width: 560 }} role="dialog" aria-modal="true"
+        aria-labelledby={titleId} aria-describedby={subtitleId}>
         <div className="modalHead">
-          <h2>{t("net.title", { name: proxy?.name ?? proxy?.display ?? url ?? "" })}</h2>
+          <div>
+            <h2 id={titleId}>{heading.title}</h2>
+            <div id={subtitleId} className="muted small">{heading.subtitle}</div>
+          </div>
         </div>
         <div className="form" style={{ paddingTop: "var(--s-5)", overflowY: "auto" }}>
           {!report && !error && <p className="hint">{t("net.running")}</p>}
@@ -107,6 +128,18 @@ export function NetworkReport({
           )}
         </div>
         <div className="modalFoot">
+          {/* 复制的摘要与屏幕上一致，同样只含允许字段。 */}
+          {report && (
+            <button className="ghost" onClick={() => {
+              void navigator.clipboard.writeText(reportText(tr, heading, report, secrets)).then(() => {
+                setCopied(true);
+              }, () => {
+                setCopied(false);
+              });
+            }}>
+              {copied ? t("net.copied") : t("net.copy")}
+            </button>
+          )}
           <div className="spacer" />
           <button onClick={onClose}>{t("ui.close")}</button>
         </div>

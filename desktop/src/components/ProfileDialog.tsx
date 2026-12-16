@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import { useI18n } from "../i18n";
 import { spreadPastedProxy } from "../proxyLine";
 import { proxyUrl, wgEndpoint } from "../proxyUrl";
+import { redactText, secretsOf } from "../redact";
 import { WireGuardConf } from "./WireGuardConf";
 import { MihomoNodeField } from "./MihomoNodeField";
 import { SUGGESTED } from "../status";
@@ -426,7 +427,7 @@ export function ProfileDialog({
       editing?.origin ?? where);
       onSaved();
     } catch (e) {
-      setError(say(e));
+      setError(redactText(say(e), pxSecrets));
     } finally {
       setBusy(false);
     }
@@ -497,6 +498,8 @@ export function ProfileDialog({
     );
   })() : null;
 
+  /** 内联代理的秘密，显示检测结果和保存错误前隐去（docs/27b §1.1）。 */
+  const pxSecrets = secretsOf({ password: pxPass, conf: pxConf, node: pxNode?.node, rotateUrl: pxRotate, checkerUrl: pxChecker });
   const pxUrl = () => proxyUrl(pxKind, pxHost, pxPort, pxUser, pxWg ? pxConf : pxMh ? (pxNode?.node ?? "") : pxPass);
 
   return (
@@ -808,7 +811,10 @@ export function ProfileDialog({
                               ? [pxCheck.ip, pxCheck.country, pxCheck.city, pxCheck.timezone]
                                   .filter(Boolean)
                                   .join(" · ")
-                              : say({ code: pxCheck.error_code ? `pxc.${pxCheck.error_code}` : null, message: pxCheck.error, vars: { why: pxCheck.error_detail ?? "" } })}
+                              : redactText(
+                                  say({ code: pxCheck.error_code ? `pxc.${pxCheck.error_code}` : null, message: pxCheck.error, vars: { why: pxCheck.error_detail ?? "" } }),
+                                  pxSecrets,
+                                )}
                           </div>
                         )}
                         {/* The exit's zone is what the profile has to agree
