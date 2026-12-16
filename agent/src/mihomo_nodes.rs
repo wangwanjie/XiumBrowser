@@ -224,6 +224,11 @@ fn vless_or_trojan(line: &str, kind: &str) -> anyhow::Result<Value> {
         if let Some(sid) = q.get("sid") {
             r.insert("short-id".into(), json!(sid));
         }
+        // 订阅（Clash 格式）里写作 reality-opts.support-x25519mlkem768，
+        // 分享链接里是同名查询参数；带上它，链接与订阅导入得到同一份节点
+        if q.get("support-x25519mlkem768").is_some_and(|v| v == "1" || v == "true") {
+            r.insert("support-x25519mlkem768".into(), json!(true));
+        }
         m.insert("reality-opts".into(), Value::Object(r));
     }
     if let Some(fp) = q.get("fp") {
@@ -458,7 +463,16 @@ mod tests {
         assert_eq!(v["client-fingerprint"], "chrome");
         assert_eq!(v["reality-opts"]["public-key"], "SbVKOEMjK0sIlbwg4akyBg5mL5KZwwB-ed4eEE7YnRc");
         assert_eq!(v["reality-opts"]["short-id"], "6ba85179e30d4fc2");
+        assert!(v["reality-opts"].get("support-x25519mlkem768").is_none());
         assert!(v.get("network").is_none());
+    }
+
+    #[test]
+    fn vless_reality_with_mlkem() {
+        let v = one("vless://id@us.example.com:22888?type=tcp&security=reality&pbk=PK&sid=18a607a7&fp=chrome&sni=s.yimg.com&flow=xtls-rprx-vision&support-x25519mlkem768=true#US");
+        assert_eq!(v["reality-opts"]["support-x25519mlkem768"], true);
+        assert_eq!(v["servername"], "s.yimg.com");
+        assert_eq!(v["flow"], "xtls-rprx-vision");
     }
 
     #[test]

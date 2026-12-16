@@ -39,9 +39,12 @@
 //!
 //! Downloaded on first use from the project's GitHub release, a pinned
 //! version, and checked against the SHA-256 GitHub publishes for that file
-//! before it is unpacked. Fetched directly, not through a proxy, like the geo
-//! database (`geodb`): it is a public file. `XIUMBROWSER_MIHOMO` names a binary to use
-//! instead (development, or a machine that cannot reach GitHub).
+//! before it is unpacked. GitHub is tried directly first; when that fails
+//! (common in mainland China) the environment's proxy and public GitHub
+//! mirrors follow — any source is fine, since only a file with the published
+//! SHA-256 is ever installed. `XIUMBROWSER_MIHOMO_MIRROR` puts an own mirror
+//! prefix first; `XIUMBROWSER_MIHOMO` names a binary to use instead
+//! (development, or a machine that cannot reach any of them).
 //!
 //! Mihomo is MIT licensed (github.com/MetaCubeX/mihomo).
 
@@ -103,6 +106,21 @@ fn binary_path() -> PathBuf {
     home().join(VERSION).join(if cfg!(windows) { "mihomo.exe" } else { "mihomo" })
 }
 
+/// 公共 GitHub 加速镜像，GitHub 直连失败时依次尝试（中国大陆直连 GitHub 常常超时）。
+/// 镜像只是换一条路取同一个文件：下到的内容必须通过 `install` 的 SHA-256 校验，
+/// 镜像无法替换成别的程序。
+const MIRRORS: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/"];
+
+/// 上一次下载失败后，这段时间内的新连接直接报同一个错误，
+/// 避免每个排队的连接各自把全部来源再试一遍（每次都要等几分钟）。
+const FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 连上来源的时限；连不上就换下一个来源。
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// 两个数据块之间允许的最长停顿；镜像卡住不动时尽早换下一个来源。
+const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The Mihomo binary, downloaded and checked if this is the first time.
 pub async fn binary() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("XIUMBROWSER_MIHOMO").map(PathBuf::from) {
@@ -116,9 +134,16 @@ pub async fn binary() -> Result<PathBuf> {
     // One download at a time: two profiles on two nodes opened together would
     // otherwise both fetch 20 MB and race to rename it into place.
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static LAST_FAILURE: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
     let _one = ONE.lock().await;
     if target.is_file() {
         return Ok(target);
+    }
+    // 刚失败过：排队等锁的连接直接拿到失败原因，不再重复整轮下载
+    if let Some((at, why)) = LAST_FAILURE.lock().unwrap().as_ref() {
+        if at.elapsed() < FAILURE_COOLDOWN {
+            bail!("{why}");
+        }
     }
     let asset = asset().with_context(|| {
         format!(
@@ -127,27 +152,99 @@ pub async fn binary() -> Result<PathBuf> {
             std::env::consts::ARCH
         )
     })?;
-    let url = format!("https://github.com/MetaCubeX/mihomo/releases/download/{VERSION}/{}", asset.name);
-    tracing::info!(%url, "downloading Mihomo");
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    match download(&asset).await {
+        Ok(packed) => {
+            *LAST_FAILURE.lock().unwrap() = None;
+            let target2 = target.clone();
+            tokio::task::spawn_blocking(move || install(&packed, &asset, &target2)).await??;
+            Ok(target)
+        }
+        Err(e) => {
+            let why = format!("{e:#}");
+            *LAST_FAILURE.lock().unwrap() = Some((std::time::Instant::now(), why.clone()));
+            bail!("{why}")
+        }
+    }
+}
+
+/// 下载来源，按顺序尝试：
+/// 1. `XIUMBROWSER_MIHOMO_MIRROR` 指定的前缀（自建镜像，拼在 GitHub 地址前面）；
+/// 2. GitHub 直连；
+/// 3. 经环境变量里的代理（`HTTPS_PROXY` / `ALL_PROXY` 等）访问 GitHub，设置了才尝试；
+/// 4. 公共 GitHub 加速镜像。
+/// 返回 (说明, 地址, 是否走环境代理)。
+fn sources(github: &str) -> Vec<(String, String, bool)> {
+    let mut out = Vec::new();
+    if let Some(prefix) = std::env::var("XIUMBROWSER_MIHOMO_MIRROR").ok().filter(|p| !p.trim().is_empty()) {
+        out.push((format!("mirror {prefix}"), format!("{}{github}", prefix.trim()), false));
+    }
+    out.push(("GitHub".to_string(), github.to_string(), false));
+    let env_proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()));
+    if env_proxy {
+        out.push(("GitHub through the environment's proxy".to_string(), github.to_string(), true));
+    }
+    for m in MIRRORS {
+        out.push((format!("mirror {m}"), format!("{m}{github}"), false));
+    }
+    out
+}
+
+/// 依次从各来源下载压缩包，返回第一个完整下载的内容；全部失败时列出每个来源的原因。
+/// 这里只负责取回字节，是否是 Mihomo 发布的那个文件由 `install` 校验。
+async fn download(asset: &Asset) -> Result<Vec<u8>> {
+    let github = format!("https://github.com/MetaCubeX/mihomo/releases/download/{VERSION}/{}", asset.name);
+    let mut failures = Vec::new();
+    for (label, url, through_env_proxy) in sources(&github) {
+        tracing::info!(%url, "downloading Mihomo");
+        match fetch_from(&url, through_env_proxy).await {
+            Ok(packed) => {
+                // 镜像偶尔返回错误页或截断的文件：哈希不对就当作这个来源失败，继续换下一个
+                use sha2::{Digest, Sha256};
+                let got = format!("{:x}", Sha256::digest(&packed));
+                if got == asset.sha256 {
+                    return Ok(packed);
+                }
+                tracing::warn!(%url, %got, "the Mihomo download does not match the published SHA-256");
+                failures.push(format!("{label}: not the published file (SHA-256 {got})"));
+            }
+            Err(e) => {
+                tracing::warn!(%url, error = %format!("{e:#}"), "could not download Mihomo");
+                failures.push(format!("{label}: {e:#}"));
+            }
+        }
+    }
+    bail!(
+        "could not download Mihomo {VERSION}, which VLESS, Trojan, Shadowsocks and similar proxies need. \
+         Tried {}. Put the binary at {} (or name it in XIUMBROWSER_MIHOMO) and try again",
+        failures.join("; "),
+        binary_path().display()
+    )
+}
+
+/// 从单个地址取回整个文件。连接超时或数据停顿过久都算失败。
+async fn fetch_from(url: &str, through_env_proxy: bool) -> Result<Vec<u8>> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(std::time::Duration::from_secs(300))
-        .user_agent(concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
-        .build()?;
-    let mut response = client
-        .get(&url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .with_context(|| format!("could not download Mihomo from {url}"))?;
+        .user_agent(concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")));
+    if !through_env_proxy {
+        builder = builder.no_proxy();
+    }
+    let mut response = builder.build()?.get(url).send().await.and_then(|r| r.error_for_status())?;
     let mut packed = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    loop {
+        let chunk = tokio::time::timeout(STALL_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| anyhow::anyhow!("no data for {} s", STALL_TIMEOUT.as_secs()))??;
+        let Some(chunk) = chunk else {
+            break;
+        };
         packed.extend_from_slice(&chunk);
         anyhow::ensure!(packed.len() <= MAX_DOWNLOAD, "the Mihomo download is larger than any Mihomo build");
     }
-    let target2 = target.clone();
-    tokio::task::spawn_blocking(move || install(&packed, &asset, &target2)).await??;
-    Ok(target)
+    Ok(packed)
 }
 
 /// Check, unpack and put the binary in place. The check comes first: nothing
