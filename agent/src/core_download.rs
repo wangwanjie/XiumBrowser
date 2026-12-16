@@ -379,6 +379,17 @@ mod tests {
         assert!(r.is_err(), "a tampered core must not verify");
     }
 
+    /// 发版自检：对已发布的内核包跑与「下载内核」相同的签名校验。
+    /// `XIUMBROWSER_VERIFY_CORE=<内核包路径> cargo test -p xiumbrowser-agent release_core -- --ignored`，
+    /// 签名文件取同目录的 `<内核包>.sig`。
+    #[test]
+    #[ignore]
+    fn release_core_verifies() {
+        let core = std::env::var("XIUMBROWSER_VERIFY_CORE").expect("set XIUMBROWSER_VERIFY_CORE");
+        let sig = std::fs::read_to_string(format!("{core}.sig")).expect("read the .sig beside the core");
+        verify_signature(std::path::Path::new(&core), &sig).unwrap();
+    }
+
     #[test]
     fn garbage_instead_of_a_signature_is_refused() {
         assert!(verify_signature(std::path::Path::new(FIXTURE), "not a signature").is_err());
