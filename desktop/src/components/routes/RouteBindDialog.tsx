@@ -102,7 +102,7 @@ export function RouteBindDialog({
               {t("route.bindHint", { rev: active?.revision ?? "?", entry: active?.entry?.name ?? "?", exit: active?.exit?.name ?? "?" })}
             </p>
           )}
-          <input className="search" type="search" placeholder={t("pg.search")} aria-label={t("pg.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="search" type="search" placeholder={t("bar.search")} aria-label={t("bar.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
           <fieldset className="pxaChoices routeBindList">
             {shown.length === 0 && <p className="muted small">{t("pg.noMatch")}</p>}
             {shown.map((p) => {
