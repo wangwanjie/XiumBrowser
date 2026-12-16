@@ -9,7 +9,7 @@
 //! tauri.conf.json, and only then replaces the application. Installing an
 //! update is running code the person did not choose, so the signature is the
 //! whole point: the private key lives on the release machine
-//! (~/.private_keys/fury-updater.key) and nothing that reaches GitHub, the
+//! (~/.private_keys/xiumbrowser-updater.key) and nothing that reaches GitHub, the
 //! network or this process can make an unsigned build install.
 //!
 //! What a person sees: one button. If profiles are open it says to close them
@@ -32,7 +32,8 @@ use tauri_plugin_updater::UpdaterExt;
 // that sounds right would have told every user "nothing has been published"
 // while two releases sat on the page. Measured 16.08.2026, the day the second
 // one went up. The list is newest-first, so the first entry is the answer.
-const RELEASES: &str = "https://api.github.com/repos/furyteamtop/fury-antidetect-browser/releases?per_page=5";
+// XiumBrowser：检查自己仓库的 release，不再指向上游。
+const RELEASES: &str = "https://api.github.com/repos/wangwanjie/XiumBrowser/releases?per_page=5";
 
 #[derive(Serialize)]
 pub struct UpdateCheck {
@@ -117,7 +118,7 @@ pub async fn check_update(state: tauri::State<'_, crate::commands::AppState>) ->
         .get(RELEASES)
         // GitHub refuses anonymous requests without one, and a version in it
         // makes a support question answerable from the server's own logs.
-        .header("User-Agent", format!("Fury/{}", current()))
+        .header("User-Agent", format!("XiumBrowser/{}", current()))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await;
@@ -348,14 +349,14 @@ async fn install(app: &tauri::AppHandle) -> Result<(), crate::commands::ApiErr> 
         }
     }
 
-    // FURY_UPDATE_FEED points the check at another latest.json, for testing an
+    // XIUMBROWSER_UPDATE_FEED points the check at another latest.json, for testing an
     // install end to end. It cannot weaken anything: whatever it names still
     // has to carry a signature from the release key.
     let mut builder = app.updater_builder();
-    if let Ok(feed) = std::env::var("FURY_UPDATE_FEED") {
+    if let Ok(feed) = std::env::var("XIUMBROWSER_UPDATE_FEED") {
         let url = feed
             .parse()
-            .map_err(|e| coded("update_failed", format!("FURY_UPDATE_FEED: {e}")))?;
+            .map_err(|e| coded("update_failed", format!("XIUMBROWSER_UPDATE_FEED: {e}")))?;
         builder = builder
             .endpoints(vec![url])
             .map_err(|e| coded("update_failed", e.to_string()))?;
@@ -396,7 +397,7 @@ async fn install(app: &tauri::AppHandle) -> Result<(), crate::commands::ApiErr> 
         Ok(_) => {
             for _ in 0..30 {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                if fury_platform::Stream::connect(&crate::agent::ipc_endpoint()).await.is_err() {
+                if xiumbrowser_platform::Stream::connect(&crate::agent::ipc_endpoint()).await.is_err() {
                     break;
                 }
             }
@@ -429,10 +430,10 @@ async fn install(app: &tauri::AppHandle) -> Result<(), crate::commands::ApiErr> 
     Ok(())
 }
 
-/// FURY_UPDATE_INSTALL_NOW with FURY_UPDATE_FEED: install at start, for an end
+/// XIUMBROWSER_UPDATE_INSTALL_NOW with XIUMBROWSER_UPDATE_FEED: install at start, for an end
 /// to end test on a machine nobody is clicking on. Same checks, same signature.
 pub fn maybe_install_on_start(app: &tauri::AppHandle) {
-    if std::env::var("FURY_UPDATE_INSTALL_NOW").is_err() || std::env::var("FURY_UPDATE_FEED").is_err() {
+    if std::env::var("XIUMBROWSER_UPDATE_INSTALL_NOW").is_err() || std::env::var("XIUMBROWSER_UPDATE_FEED").is_err() {
         return;
     }
     let app = app.clone();

@@ -3,10 +3,10 @@
 
 //! Fetch the browser core from the project's releases, on request.
 //!
-//! This exists to delete a terminal step. Before it, installing Fury meant two
+//! This exists to delete a terminal step. Before it, installing XiumBrowser meant two
 //! downloads and then
 //!
-//!     fury-agent install-core ~/Downloads/fury-core-*.tar.xz
+//!     xiumbrowser-agent install-core ~/Downloads/xiumbrowser-core-*.tar.xz
 //!
 //! typed into a shell, which is a reasonable thing to ask of a developer and an
 //! unreasonable thing to ask of somebody who came from a product where you
@@ -20,7 +20,7 @@
 //! an updater is a scheduled channel out of an anti-detect browser, from an
 //! address that is not the profile's proxy. That objection is about
 //! PERIODICITY. A machine that phones a known host every day at the same time
-//! is a beacon, and "this address runs Fury and checked in at 14:03" is a
+//! is a beacon, and "this address runs XiumBrowser and checked in at 14:03" is a
 //! correlation handle for somebody running a hundred accounts.
 //!
 //! Nothing here runs on a timer, at startup, or in the background. It runs when
@@ -81,22 +81,33 @@ fn asset_infix() -> &'static str {
     }
 }
 
+// XiumBrowser：内核从自己的仓库下载，不再指向上游 furyteamtop/fury-antidetect-browser。
+// 与 desktop/src-tauri/src/update.rs 的 RELEASES 保持同一个仓库。
 const RELEASES: &str =
-    "https://api.github.com/repos/furyteamtop/fury-antidetect-browser/releases?per_page=10";
+    "https://api.github.com/repos/wangwanjie/XiumBrowser/releases?per_page=10";
 
-/// Name and URL of the newest core asset for this platform.
+/// 内核包的 minisign 公钥，与 desktop/src-tauri/tauri.conf.json 里 updater 的 pubkey 相同
+/// （`tauri signer generate` 产出的 .pub 文件内容，base64 编码）。
+///
+/// 上游只比对字节数就解包并执行内核，仓库或 release 被替换时会静默装上别人的二进制。
+/// 这里要求同一 release 里必须有 `<资产名>.sig`，并用这把公钥校验通过后才安装。
+/// 换密钥时两处一起改；签名由 tools/release/sign-core-asset.sh 生成。
+const CORE_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5QzQyNUU5NzExNTM3RDgKUldUWU54Vng2U1hFcWNNRVhDSnBDVEdBdGd5VVZwK3JwMy8zUFVTQ1dYaVJCMjZYUjZpbHhHd2MK";
+
+/// The newest core asset for this platform: its name, download URL, and the
+/// URL of its detached minisign signature (`<name>.sig` in the same release).
 ///
 /// `/releases/latest` is deliberately not used: it excludes pre-releases, and
 /// every release this project has made so far is one. Asking for the list and
 /// taking the first entry gets the newest either way.
-async fn newest_asset(client: &reqwest::Client) -> Result<(String, String)> {
+async fn newest_asset(client: &reqwest::Client) -> Result<(String, String, String)> {
     let releases: serde_json::Value = client
         .get(RELEASES)
         // GitHub rejects requests with no user agent. Naming the product and
         // version rather than pretending to be a browser: this request is the
         // agent asking for its own updates, and saying so is honest and also
         // what makes a rate-limit complaint traceable to us.
-        .header("User-Agent", concat!("fury-agent/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -114,24 +125,42 @@ async fn newest_asset(client: &reqwest::Client) -> Result<(String, String)> {
         .flatten()
         .filter_map(|r| r.get("assets")?.as_array());
 
+    let url_of = |a: &serde_json::Value| -> String {
+        a.get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     for release_assets in assets {
         for a in release_assets {
             let name = a.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-            if name.starts_with("fury-core-") && name.contains(infix) {
-                let url = a
-                    .get("browser_download_url")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default();
-                if !url.is_empty() {
-                    return Ok((name.to_string(), url.to_string()));
-                }
+            if !(name.starts_with("xiumbrowser-core-") && name.contains(infix)) || name.ends_with(".sig") {
+                continue;
             }
+            let url = url_of(a);
+            if url.is_empty() {
+                continue;
+            }
+            // 签名必须和内核包在同一个 release 里；没有签名的内核一律不装
+            let sig_name = format!("{name}.sig");
+            let sig_url = release_assets
+                .iter()
+                .find(|x| x.get("name").and_then(|v| v.as_str()) == Some(sig_name.as_str()))
+                .map(url_of)
+                .unwrap_or_default();
+            if sig_url.is_empty() {
+                anyhow::bail!(
+                    "{name} has no signature ({sig_name}) in its release, so it is not installed. \
+                     Only cores signed with this build's key are accepted"
+                );
+            }
+            return Ok((name.to_string(), url, sig_url));
         }
     }
 
     anyhow::bail!(
         "no core asset for {infix} in the latest releases. The releases page has \
-         the file if this is wrong; install it with `fury-agent install-core <file>`"
+         the file if this is wrong; install it with `xiumbrowser-agent install-core <file>`"
     )
 }
 
@@ -171,12 +200,25 @@ async fn run(shared: &Shared) -> Result<PathBuf> {
         .timeout(std::time::Duration::from_secs(60 * 30))
         .build()?;
 
-    let (name, url) = newest_asset(&client).await?;
+    let (name, url, sig_url) = newest_asset(&client).await?;
     tracing::info!(%name, "downloading the core");
+
+    // 先取签名：签名都拿不到就没必要下载 100 多 MB
+    let signature = client
+        .get(&sig_url)
+        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
+        .send()
+        .await
+        .context("fetching the core's signature")?
+        .error_for_status()
+        .context("the signature download was refused")?
+        .text()
+        .await
+        .context("reading the core's signature")?;
 
     let mut response = client
         .get(&url)
-        .header("User-Agent", concat!("fury-agent/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .context("starting the download")?
@@ -218,9 +260,18 @@ async fn run(shared: &Shared) -> Result<PathBuf> {
         );
     }
 
-    tracing::info!(bytes = seen, "downloaded; installing");
+    // 校验签名后才交给 install()：install 会解除 quarantine 并运行一次浏览器，
+    // 未经校验的文件绝不能走到那一步。校验失败时删除下载的文件。
+    let check = tmp.clone();
+    let verified = tokio::task::spawn_blocking(move || verify_signature(&check, &signature)).await?;
+    if let Err(e) = verified {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.context(format!("{name} failed signature verification and was deleted")));
+    }
 
-    // install() is the same path `fury-agent install-core` takes, deliberately:
+    tracing::info!(bytes = seen, "downloaded and verified; installing");
+
+    // install() is the same path `xiumbrowser-agent install-core` takes, deliberately:
     // it unpacks preserving symlinks, clears the quarantine flag the download
     // attracted, and RUNS THE BROWSER ONCE to check it starts. A download that
     // arrives corrupt should fail here, with the previous core still in place,
@@ -260,4 +311,76 @@ async fn run(shared: &Shared) -> Result<PathBuf> {
 
 
     Ok(installed)
+}
+
+/// 用 [`CORE_PUBKEY`] 校验 `path` 的 minisign 签名。
+///
+/// `signature` 是 `tauri signer sign` 产出的 `.sig` 文件内容（base64 包裹的 minisign 签名）。
+/// tauri 生成的是预哈希（prehashed）签名，按块流式计算，不把整个内核包读进内存。
+fn verify_signature(path: &std::path::Path, signature: &str) -> Result<()> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let decode = |what: &str, text: &str| -> Result<String> {
+        let raw = b64
+            .decode(text.trim())
+            .with_context(|| format!("{what} is not base64"))?;
+        String::from_utf8(raw).with_context(|| format!("{what} is not text"))
+    };
+
+    let key = minisign_verify::PublicKey::decode(&decode("the built-in public key", CORE_PUBKEY)?)
+        .map_err(|e| anyhow::anyhow!("the built-in public key is unreadable: {e}"))?;
+    let sig = minisign_verify::Signature::decode(&decode("the signature", signature)?)
+        .map_err(|e| anyhow::anyhow!("the signature is unreadable: {e}"))?;
+    let mut verifier = key
+        .verify_stream(&sig)
+        .map_err(|e| anyhow::anyhow!("the signature does not belong to this build's key: {e}"))?;
+
+    let mut file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf).context("reading the download for verification")?;
+        if n == 0 {
+            break;
+        }
+        verifier.update(&buf[..n]);
+    }
+    verifier
+        .finalize()
+        .map_err(|e| anyhow::anyhow!("the signature does not match the file: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 夹具由 tools/release/xium-signing.sh 的 xium_sign_file 用真实私钥签出，
+    /// 换密钥后需要重新生成 fixture.bin.sig。
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/core-signature/fixture.bin");
+
+    fn fixture_sig() -> String {
+        std::fs::read_to_string(format!("{FIXTURE}.sig")).unwrap()
+    }
+
+    #[test]
+    fn a_file_signed_with_our_key_verifies() {
+        verify_signature(std::path::Path::new(FIXTURE), &fixture_sig()).unwrap();
+    }
+
+    #[test]
+    fn a_changed_file_is_refused() {
+        let tmp = std::env::temp_dir().join(format!("xium-sig-{}", std::process::id()));
+        let mut bytes = std::fs::read(FIXTURE).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(&tmp, &bytes).unwrap();
+        let r = verify_signature(&tmp, &fixture_sig());
+        let _ = std::fs::remove_file(&tmp);
+        assert!(r.is_err(), "a tampered core must not verify");
+    }
+
+    #[test]
+    fn garbage_instead_of_a_signature_is_refused() {
+        assert!(verify_signature(std::path::Path::new(FIXTURE), "not a signature").is_err());
+    }
 }
