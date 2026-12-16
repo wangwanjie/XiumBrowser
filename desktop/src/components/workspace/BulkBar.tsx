@@ -32,8 +32,9 @@ export interface BulkBarProps {
   /** 改动后重新加载项目与列表。 */
   reload: () => Promise<void>;
   refreshProfiles: () => Promise<unknown>;
-  openMany: (rows: Profile[]) => Promise<void>;
-  closeMany: (rows: Profile[]) => Promise<void>;
+  /** 批量打开 / 关闭交给活动中心逐项执行（R4）：不占用全局 busy，界面在执行期间仍可操作。 */
+  openMany: (rows: Profile[]) => Promise<unknown>;
+  closeMany: (rows: Profile[]) => Promise<unknown>;
   onShare: (rows: Profile[]) => void;
   onWarm: (rows: Profile[]) => void;
   onClone: (p: Profile) => void;
@@ -49,7 +50,7 @@ export interface BulkBarProps {
  *  出现与消失都不改变表格位置。 */
 export function BulkBar(props: BulkBarProps) {
   const { t, say } = useI18n();
-  const { chosen, batch, busy, setBusy } = props;
+  const { chosen, batch, busy } = props;
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -77,15 +78,6 @@ export function BulkBar(props: BulkBarProps) {
   }, [collapsedAt, batch.open.length, batch.close.length, chosen.length]);
   const collapsed = collapsedAt !== null;
 
-  const runBatch = async (run: () => Promise<void>) => {
-    setBusy(true);
-    try {
-      await run();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const skippedTitle = batch.skipped
     .map(({ profile, state }) => `${profile.name}: ${reasonText(t, profile, state) ?? t(state.pending === "stop" ? "row.closing" : "row.opening")}`)
     .join("\n");
@@ -93,12 +85,12 @@ export function BulkBar(props: BulkBarProps) {
   const openClose = (
     <>
       {batch.open.length > 0 && (
-        <button type="button" disabled={busy} onClick={() => void runBatch(() => props.openMany(batch.open))}>
+        <button type="button" disabled={busy} onClick={() => void props.openMany(batch.open)}>
           {t("bar.openSelected", { n: batch.open.length })}
         </button>
       )}
       {batch.close.length > 0 && (
-        <button type="button" disabled={busy} onClick={() => void runBatch(() => props.closeMany(batch.close))}>
+        <button type="button" disabled={busy} onClick={() => void props.closeMany(batch.close)}>
           {t("bar.closeSelected", { n: batch.close.length })}
         </button>
       )}

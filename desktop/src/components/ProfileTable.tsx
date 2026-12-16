@@ -27,6 +27,7 @@ import { actionsWidthFor, planColumns, type ColumnId, type ColumnPlan } from "..
 import { anchorAt, DENSITY_HEIGHT, revealRow, scrollTopFor, virtualWindow, type Anchor, type Density } from "../workspace/virtual";
 import { HEADER_H } from "../workspace/layout";
 import { useElementSize } from "../hooks/useElementSize";
+import type { RowError } from "../hooks/useActivity";
 import { isComposing, registerRowFocus } from "../workspace/overlay";
 
 const SORT_KEYS = ["name", "project", "proxy", "status", "lastOpened"] as const;
@@ -73,6 +74,10 @@ interface RowHandlers {
   onClone?: (p: Profile) => void;
   onInspect?: (p: Profile) => void;
   onToggle?: (key: ProfileKey) => void;
+  /** 行内错误的修复入口（缺代理时打开代理页签）。 */
+  onRowErrorFix?: (p: Profile) => void;
+  /** 关闭行内错误。 */
+  onRowErrorDismiss?: (p: Profile) => void;
 }
 
 type HandlerName = keyof RowHandlers;
@@ -108,6 +113,10 @@ export interface ProfileTableProps extends RowHandlers {
   inspectedKey?: ProfileKey | null;
   /** 隐藏（切到其他视图但保持挂载）时不测量、不滚动。 */
   hidden?: boolean;
+  /** 只影响一行的失败（docs/27a §2.3「行内」），按 profileKey。 */
+  rowErrors?: ReadonlyMap<ProfileKey, RowError>;
+  /** 显示的是旧快照（最近一次刷新失败）：接管等依赖新锁的动作暂停。 */
+  stale?: boolean;
 }
 
 export function ProfileTable(props: ProfileTableProps) {
@@ -130,6 +139,8 @@ export function ProfileTable(props: ProfileTableProps) {
     scopeKey,
     inspectedKey,
     hidden,
+    rowErrors,
+    stale,
   } = props;
   const { t, resolved } = useI18n();
   const [whenStyle] = useWhenStyle();
@@ -137,8 +148,8 @@ export function ProfileTable(props: ProfileTableProps) {
   // is "is this on the server", and it exists as soon as there is a server.
   const hasServer = !local;
   const ctx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null }),
-    [local, me?.user_id, thisMachine, pending, personas],
+    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null, stale }),
+    [local, me?.user_id, thisMachine, pending, personas, stale],
   );
   const selectable = selected !== undefined && props.onToggle !== undefined && onToggleAll !== undefined;
   const canCheckRole = me?.role === "owner" || me?.role === "admin";
@@ -150,6 +161,7 @@ export function ProfileTable(props: ProfileTableProps) {
     const names: HandlerName[] = [
       "onOpen", "onTakeOver", "onStop", "onFix", "onRecheck", "onEdit", "onEditProxy", "onCheckProxy",
       "onRotateProxy", "onDelete", "onExtensions", "onShare", "onNetwork", "onClone", "onInspect", "onToggle",
+      "onRowErrorFix", "onRowErrorDismiss",
     ];
     const out: Record<string, unknown> = {};
     for (const n of names) {
@@ -478,6 +490,7 @@ export function ProfileTable(props: ProfileTableProps) {
                   primaryWidth={Math.ceil(labelWidth) + 22}
                   whenStyle={whenStyle}
                   now={now}
+                  rowError={rowErrors?.get(key)}
                 />
               );
             })}
@@ -601,6 +614,7 @@ interface RowProps {
   whenStyle: WhenStyle;
   /** 分钟级时间戳：「x 分钟前」随它更新。 */
   now: number;
+  rowError?: RowError;
 }
 
 /** 一行环境。记忆化：只有这一行的数据、勾选、在途操作或代理检测结果变化时重画。 */
@@ -623,6 +637,7 @@ const ProfileRow = memo(function ProfileRow({
   available,
   primaryWidth,
   whenStyle,
+  rowError,
 }: RowProps) {
   const { t, resolved } = useI18n();
   const state = profileState(p, ctx);
@@ -674,6 +689,22 @@ const ProfileRow = memo(function ProfileRow({
     return <span className="state free">{t("row.idle")}</span>;
   })();
 
+  // 行内错误：只影响这一行的失败留在原行，点原因去修（缺代理打开代理页签），× 关闭。
+  const errorLine = rowError ? (
+    <span className="rowError small" role="alert" data-row-error>
+      {rowError.fix === "proxy" ? (
+        <button type="button" className="linky ellipsis" title={rowError.text} onClick={() => h.onRowErrorFix(p)}>
+          {rowError.text}
+        </button>
+      ) : (
+        <span className="ellipsis" title={rowError.text}>{rowError.text}</span>
+      )}
+      <button type="button" className="rowErrorClose" aria-label={t("app.dismiss")} title={t("app.dismiss")} onClick={() => h.onRowErrorDismiss(p)}>
+        ×
+      </button>
+    </span>
+  ) : null;
+
   // The account's own stage beside the lock's state (5.5). 色相交给样式按主题取明暗。
   const stage = p.status
     ? (() => {
@@ -700,7 +731,9 @@ const ProfileRow = memo(function ProfileRow({
 
   // 名称第二行：按列预算决定放标签、项目或摘要。
   // 最窄一档没有状态列：第二行显示来源与使用状态（docs/27a 列预算 <580）。
-  const nameLine2 = plan.summaryLine ? (
+  const nameLine2 = errorLine && plan.summaryLine ? (
+    <span className="line2 ellipsis">{errorLine}</span>
+  ) : plan.summaryLine ? (
     <span className="line2 small ellipsis summaryLine" title={`${source} · ${project}`}>
       <span className="muted">{source} · </span>
       {presence}
@@ -901,7 +934,7 @@ const ProfileRow = memo(function ProfileRow({
       <td key="status">
         <div className="cellLines">
           <span className="ellipsis">{presence}</span>
-          {stage && <span className="line2">{stage}</span>}
+          {errorLine ? <span className="line2">{errorLine}</span> : stage && <span className="line2">{stage}</span>}
         </div>
       </td>
     ),

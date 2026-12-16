@@ -34,6 +34,9 @@ export interface ActionContext {
   pending?: ReadonlyMap<ProfileKey, PendingOp>;
   /** 角色目录中的 persona id；未知时为 null。 */
   personas: Set<string> | null;
+  /** 显示的是旧快照（最近一次刷新失败，docs/27 R4）：锁的归属可能已变，
+   *  依赖新锁的写操作（接管）暂停，等刷新成功再给。 */
+  stale?: boolean;
 }
 
 /** 行的可见状态，按判定顺序排列。 */
@@ -54,7 +57,8 @@ export type ReasonKey =
   | "row.fixFirst"
   | "row.noProxy"
   | "row.verifying"
-  | "row.askThem";
+  | "row.askThem"
+  | "row.staleLock";
 
 export interface ProfileState {
   key: ProfileKey;
@@ -138,13 +142,15 @@ export function profileState(p: Profile, ctx: ActionContext): ProfileState {
     if (ctx.userId === undefined) {
       return { ...base, presence: "verifying", primary: "refresh", reason: "row.verifying" };
     }
-    // 4. 锁在其他设备。接管需要强制接管权限，并满足启动条件。
-    const takeOver = perms.has("manage_access") && canLaunch && verdict.level !== "block";
+    // 4. 锁在其他设备。接管需要强制接管权限，并满足启动条件；
+    //    快照过期时锁可能已经换人或释放，先刷新再接管（R4）。
+    const mayTakeOver = perms.has("manage_access") && canLaunch && verdict.level !== "block";
+    const takeOver = mayTakeOver && !ctx.stale;
     return {
       ...base,
       presence: "elsewhere",
-      primary: takeOver ? "takeOver" : "none",
-      reason: takeOver ? undefined : "row.askThem",
+      primary: takeOver ? "takeOver" : mayTakeOver ? "refresh" : "none",
+      reason: takeOver ? undefined : mayTakeOver ? "row.staleLock" : "row.askThem",
       allowed: { ...base.allowed, takeOver },
     };
   }

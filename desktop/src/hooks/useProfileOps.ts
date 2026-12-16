@@ -2,7 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { useRef, useState } from "react";
-import { api, type LaunchResult, type Profile } from "../api";
+import { api, ApiError, type LaunchResult, type Profile } from "../api";
 import {
   createOpGate,
   profileKey,
@@ -15,28 +15,33 @@ import {
   type ProfileState,
   type Translate,
 } from "../profileActions";
+import type { Activity, RowError } from "./useActivity";
+import type { ItemOutcome } from "../workspace/batches";
 
 interface Deps {
   ctx: Omit<ActionContext, "pending">;
   /** 最新渲染的快照，按 profileKey。执行前用它重新判定。 */
   latest: () => ReadonlyMap<ProfileKey, Profile>;
-  /** 重新拉取列表；返回新行（含共享），失败时返回 null。 */
+  /** 重新拉取列表（手动刷新，排在在途一轮之后合并）；返回新行（含共享），失败或过期时返回 null。 */
   refresh: () => Promise<Profile[] | null>;
   ask: (req: { title: string; detail?: string; confirmLabel: string; danger?: boolean }) => Promise<string | null>;
   t: Translate;
   say: (e: unknown) => string;
-  setError: (text: string | null) => void;
+  /** 活动中心：批次执行与行内错误（docs/27 R4）。 */
+  activity: Pick<Activity, "batches" | "start" | "setRowError">;
   /** 启动成功后的附加处理（限制说明等）。 */
   onLaunched?: (p: Profile, res: LaunchResult) => void;
-  /** 启动失败后的附加处理（缺代理时给出修复入口等）。 */
-  onLaunchFailed?: (p: Profile, e: unknown) => void;
 }
 
-/** 环境的打开、关闭、接管与批量执行（docs/27 R1）。
+/** 环境的打开、关闭、接管与批量执行（docs/27 R1、R4）。
  *
- *  行按钮、批量栏和命令面板都走这里：同一行同时只有一个在途请求；
- *  执行前按稳定键从最新快照重新判定，状态已变就不发送并说明；
- *  强制接管只在用户确认、且确认后重新拉取的锁仍是确认时那一把时发送。 */
+ *  行按钮、批量栏、命令面板和原生菜单都走这里：同一行同时只有一个在途请求；
+ *  执行前按稳定键从最新快照重新判定，状态已变就不发送并在行内说明；
+ *  强制接管只在用户确认、且确认后重新拉取的锁仍是确认时那一把时发送。
+ *
+ *  R4：单个环境的失败留在那一行（行内错误），不再占用顶部错误栏；批量打开 / 关闭
+ *  交给活动中心逐项派发（首错暂停、只重试失败项、继续剩余、取消未派发项），
+ *  每项完成后只请求一次合并刷新，不再逐项等待整表刷新。 */
 export function useProfileOps(deps: Deps) {
   const depsRef = useRef(deps);
   depsRef.current = deps;
@@ -55,8 +60,16 @@ export function useProfileOps(deps: Deps) {
     });
   };
 
+  const rowError = (key: ProfileKey, err: RowError | null) => depsRef.current.activity.setRowError(key, err);
+
+  /** 失败原因转成行内错误；缺代理时附带修复入口。 */
+  const failure = (e: unknown): RowError => {
+    const d = depsRef.current;
+    return { text: d.say(e), fix: e instanceof ApiError && e.code === "err.noProxy" ? "proxy" : undefined };
+  };
+
   /** 按稳定键取最新的行并判定。行已不在列表中时返回 null。 */
-  const fresh = (p: Profile): { row: Profile; state: ProfileState } | null => {
+  const fresh = (p: Pick<Profile, "origin" | "id">): { row: Profile; state: ProfileState } | null => {
     const d = depsRef.current;
     const row = d.latest().get(profileKey(p));
     if (!row) {
@@ -68,7 +81,7 @@ export function useProfileOps(deps: Deps) {
 
   const stale = (p: Profile) => {
     const d = depsRef.current;
-    d.setError(d.t("row.stateChanged", { name: p.name }));
+    rowError(profileKey(p), { text: d.t("row.stateChanged", { name: p.name }) });
     void d.refresh();
   };
 
@@ -80,15 +93,14 @@ export function useProfileOps(deps: Deps) {
       return false;
     }
     mark(key, op);
-    d.setError(null);
+    rowError(key, null);
     try {
       const res = await api.launch(row.id, op === "takeOver", row.origin);
       d.onLaunched?.(row, res);
       await d.refresh();
       return true;
     } catch (e) {
-      d.setError(d.say(e));
-      d.onLaunchFailed?.(row, e);
+      rowError(key, failure(e));
       // 冲突（例如锁刚被别人拿走）之后刷新，让行显示新状态。
       void d.refresh();
       return false;
@@ -107,7 +119,7 @@ export function useProfileOps(deps: Deps) {
       const d = depsRef.current;
       const why = now ? reasonText(d.t, now.row, now.state) : null;
       if (why) {
-        d.setError(`${p.name}: ${why}`);
+        rowError(profileKey(p), { text: why });
       } else {
         stale(p);
       }
@@ -160,11 +172,12 @@ export function useProfileOps(deps: Deps) {
       return;
     }
     mark(key, "stop");
+    rowError(key, null);
     try {
       await api.stop(now.row.id, now.row.origin);
       await d.refresh();
     } catch (e) {
-      d.setError(d.say(e));
+      rowError(key, failure(e));
       void d.refresh();
     } finally {
       gate.end(key);
@@ -172,58 +185,58 @@ export function useProfileOps(deps: Deps) {
     }
   };
 
-  /** 批量执行，逐个串行。
-   *
-   *  每一项在轮到它时按最新快照重新判定：期间被别人打开、被关闭或被删除的
-   *  不发送，计入「状态已变」。打开时首错暂停，关闭时同样首错暂停；
-   *  结束时报告完成、失败、未开始三组数量，合计等于本批目标数。 */
-  const runBatch = async (kind: "open" | "close", targets: Profile[]): Promise<void> => {
+  /** 批次中的一项：轮到它时按最新快照重新判定，期间被别人打开、被关闭或被删除的
+   *  不发送，计为「已跳过」并写明原因；失败写进行内错误。每项完成后只请求一次合并刷新。 */
+  const runItem = async (kind: "open" | "close", key: ProfileKey): Promise<ItemOutcome> => {
     const d = depsRef.current;
-    const total = targets.length;
-    let done = 0;
-    let changed = 0;
-    if (kind === "open") {
-      d.setError(d.t("bar.openingMany"));
+    const [origin, ...rest] = key.split(":");
+    const now = fresh({ origin: origin as Profile["origin"], id: rest.join(":") });
+    if (!now) {
+      return { ok: false, skipped: true, error: d.t("act.gone") };
     }
-    for (let i = 0; i < targets.length; i++) {
-      const p = targets[i];
-      const key = profileKey(p);
-      const now = fresh(p);
-      const ok = now && (kind === "open" ? now.state.allowed.open : now.state.allowed.close);
-      if (!now || !ok || !gate.begin(key, kind === "open" ? "launch" : "stop")) {
-        changed += 1;
-        continue;
+    const allowed = kind === "open" ? now.state.allowed.open : now.state.allowed.close;
+    if (!allowed || !gate.begin(key, kind === "open" ? "launch" : "stop")) {
+      const why = reasonText(d.t, now.row, now.state) ?? d.t("row.stateChanged", { name: now.row.name });
+      return { ok: false, skipped: true, error: why };
+    }
+    mark(key, kind === "open" ? "launch" : "stop");
+    rowError(key, null);
+    try {
+      if (kind === "open") {
+        const res = await api.launch(now.row.id, false, now.row.origin);
+        d.onLaunched?.(now.row, res);
+      } else {
+        await api.stop(now.row.id, now.row.origin);
       }
-      mark(key, kind === "open" ? "launch" : "stop");
-      try {
-        if (kind === "open") {
-          const res = await api.launch(now.row.id, false, now.row.origin);
-          d.onLaunched?.(now.row, res);
-        } else {
-          await api.stop(now.row.id, now.row.origin);
+      void d.refresh();
+      return { ok: true };
+    } catch (e) {
+      const err = failure(e);
+      rowError(key, err);
+      void d.refresh();
+      return { ok: false, error: err.text };
+    } finally {
+      gate.end(key);
+      mark(key, null);
+    }
+  };
+
+  /** 批量打开 / 关闭：交给活动中心，串行、首错暂停。
+   *  已在其他进行中批次里排队的环境不重复加入。 */
+  const startBatch = (kind: "open" | "close", targets: Profile[]): Promise<unknown> => {
+    const d = depsRef.current;
+    const queued = new Set<string>();
+    for (const b of d.activity.batches) {
+      if (b.kind === "open" || b.kind === "close") {
+        for (const it of b.items) {
+          if (it.status === "pending" || it.status === "running") {
+            queued.add(it.key);
+          }
         }
-        done += 1;
-        await d.refresh();
-      } catch (e) {
-        const left = total - done - changed - 1;
-        d.setError(d.t(kind === "open" ? "bar.openStopped" : "bar.closeStopped", {
-          done,
-          total,
-          name: now.row.name,
-          why: d.say(e),
-          left,
-        }));
-        if (kind === "open") {
-          d.onLaunchFailed?.(now.row, e);
-        }
-        void d.refresh();
-        return;
-      } finally {
-        gate.end(key);
-        mark(key, null);
       }
     }
-    d.setError(changed > 0 ? d.t("bar.batchChanged", { n: changed }) : null);
+    const list = targets.filter((p) => !queued.has(profileKey(p))).map((p) => ({ key: profileKey(p), label: p.name }));
+    return d.activity.start(kind, list, (key) => runItem(kind, key), { concurrency: 1, pauseOnError: true });
   };
 
   return {
@@ -231,7 +244,7 @@ export function useProfileOps(deps: Deps) {
     open,
     takeOver,
     stop,
-    openMany: (targets: Profile[]) => runBatch("open", targets),
-    closeMany: (targets: Profile[]) => runBatch("close", targets),
+    openMany: (targets: Profile[]) => startBatch("open", targets),
+    closeMany: (targets: Profile[]) => startBatch("close", targets),
   };
 }

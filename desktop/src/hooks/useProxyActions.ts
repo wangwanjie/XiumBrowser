@@ -6,6 +6,8 @@ import { api, type Me, type Profile, type Shell } from "../api";
 import type { Key } from "../i18n";
 import { proxyActionKey, settleCheck, type ProxyAction } from "../proxyAction";
 import { redactText } from "../redact";
+import type { Activity } from "./useActivity";
+import type { ItemOutcome } from "../workspace/batches";
 
 /** 代理检测与轮换（行内与代理页共用），从 App 原样移出。
  *
@@ -16,9 +18,12 @@ export function useProxyActions({
   me,
   t,
   say,
+  activity,
 }: {
   shell: Shell | null;
   me: Me | null;
+  /** 活动中心：批量检测作为一个批次记录（docs/27 R4「先接代理检测」）。 */
+  activity?: Pick<Activity, "start">;
   t: (key: Key, vars?: Record<string, string | number>) => string;
   say: (e: unknown) => string;
 }) {
@@ -32,15 +37,18 @@ export function useProxyActions({
   }, [proxyScope]);
   const visibleProxyActions = proxyScopeRef.current === proxyScope ? proxyActions : EMPTY;
 
-  const runProxyAction = async (
+  /** 执行一次检测或轮换，返回结果与（已脱敏的）失败原因。 */
+  const runDetailed = async (
     action: "check" | "rotate",
     origin: "local" | "team",
     proxyId: string,
-  ): Promise<boolean> => {
+  ): Promise<ItemOutcome> => {
     const key = proxyActionKey(origin, proxyId);
     const scope = proxyScopeRef.current;
     const activeKey = `${scope}:${key}`;
-    if (activeProxyActions.current.has(activeKey)) return false;
+    if (activeProxyActions.current.has(activeKey)) {
+      return { ok: false, skipped: true, error: t("px.checking") };
+    }
     activeProxyActions.current.add(activeKey);
     const previousExit = proxyActions.get(key)?.exit;
     setProxyActions((actions) => new Map(actions).set(key, {
@@ -53,19 +61,20 @@ export function useProxyActions({
       if (action === "rotate") {
         const rotated = await api.rotateProxy(proxyId, origin);
         if (!rotated.ok) {
+          const why = say({
+            code: rotated.error_code ? `px.${rotated.error_code}` : null,
+            message: rotated.error ?? t("px.rotateFailed"),
+            vars: { status: rotated.status ?? "" },
+          });
           if (scope === proxyScopeRef.current) {
             setProxyActions((actions) => new Map(actions).set(key, {
               action,
               status: "error",
               exit: previousExit,
-              error: say({
-                code: rotated.error_code ? `px.${rotated.error_code}` : null,
-                message: rotated.error ?? t("px.rotateFailed"),
-                vars: { status: rotated.status ?? "" },
-              }),
+              error: why,
             }));
           }
-          return false;
+          return { ok: false, error: why };
         }
         rechecking = true;
         if (scope === proxyScopeRef.current) {
@@ -83,18 +92,45 @@ export function useProxyActions({
       if (scope === proxyScopeRef.current) {
         setProxyActions((actions) => new Map(actions).set(key, settleCheck(result, { rechecking, previousExit, error: rechecking ? `${t("px.exitUnconfirmed")} · ${why}` : why })));
       }
-      return result.ok;
+      return result.ok ? { ok: true } : { ok: false, error: why };
     } catch (e) {
+      const why = redactText(say(e));
       if (scope === proxyScopeRef.current) {
-        const why = redactText(say(e));
         setProxyActions((actions) => new Map(actions).set(key, rechecking
           ? settleCheck(null, { rechecking, previousExit, error: `${t("px.exitUnconfirmed")} · ${why}` })
           : { action, status: "error", exit: previousExit, error: why }));
       }
-      return false;
+      return { ok: false, error: why };
     } finally {
       activeProxyActions.current.delete(activeKey);
     }
+  };
+
+  const runProxyAction = async (action: "check" | "rotate", origin: "local" | "team", proxyId: string): Promise<boolean> =>
+    (await runDetailed(action, origin, proxyId)).ok;
+
+  /** 批量检测：作为活动中心的一个批次，三个一组并发（检测服务是第三方，
+   *  同一地址同时几十个请求会被拒绝），失败不暂停；切页后结果仍在活动中心。
+   *  `onProgress` 让发起页显示「检测中 n/m」。 */
+  const checkMany = async (
+    targets: { origin: "local" | "team"; id: string; label: string }[],
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<void> => {
+    const list = targets.map((x) => ({ key: proxyActionKey(x.origin, x.id), label: x.label }));
+    const byKey = new Map(targets.map((x) => [proxyActionKey(x.origin, x.id), x]));
+    const exec = (key: string): Promise<ItemOutcome> => {
+      const x = byKey.get(key);
+      return x ? runDetailed("check", x.origin, x.id) : Promise.resolve({ ok: false, skipped: true, error: "" });
+    };
+    if (!activity) {
+      for (const x of list) {
+        await exec(x.key);
+      }
+      return;
+    }
+    await activity.start("proxyCheck", list, exec, { concurrency: 3, pauseOnError: false }, (c) =>
+      onProgress?.(c.done + c.failed + c.skipped + c.cancelled, c.total),
+    );
   };
 
   const checkProfileProxy = async (p: Profile) => {
@@ -120,7 +156,7 @@ export function useProxyActions({
     });
   };
 
-  return { visibleProxyActions, runProxyAction, checkProfileProxy, rotateProfileProxy, forgetProxy };
+  return { visibleProxyActions, runProxyAction, checkMany, checkProfileProxy, rotateProfileProxy, forgetProxy };
 }
 
 const EMPTY = new Map<string, ProxyAction>();

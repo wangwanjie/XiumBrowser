@@ -188,6 +188,32 @@ web_test!(sign_in_a_domain_list_id_from_another_organisation_is_not_found, w, {
     assert_eq!(s, StatusCode::OK, "{v}");
 });
 
+// R4：借入的环境带上锁，借用人才能看到「本机使用中 / 由谁使用」。
+// 无人持锁时不带这个字段，旧版桌面端读到的与以前相同。
+web_test!(sign_in_shared_with_me_carries_the_lock, w, {
+    let b = shared_across(&w).await;
+    let (s, v) = call(&w, "/v1/profiles/shared-with-me", Some(&b), None, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v[0].get("lock").is_none(), "nobody holds it yet: {v}");
+
+    let mut c = fixture_conn().await;
+    sqlx::query("SELECT set_config('app.user_id', $1, false)").bind(USER_A).execute(&mut c).await.unwrap();
+    sqlx::query(
+        "INSERT INTO profile_locks (profile_id, user_id, token_hash, machine_name, machine_id, expires_at) \
+         VALUES ($1::uuid, $2::uuid, '\\x01', 'A-Mac', 'm-a', now() + interval '1 hour')",
+    )
+    .bind(PROFILE_A)
+    .bind(USER_A)
+    .execute(&mut c)
+    .await
+    .unwrap();
+
+    let (s, v) = call(&w, "/v1/profiles/shared-with-me", Some(&b), None, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v[0]["lock"]["machine_name"], "A-Mac", "{v}");
+    assert_eq!(v[0]["lock"]["user_id"], USER_A, "{v}");
+});
+
 #[tokio::test]
 async fn sign_up_three_a_day_from_one_machine() {
     let _guard = DB_LOCK.lock().await;
