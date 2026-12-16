@@ -45,8 +45,10 @@ import { TitleRow } from "./components/workspace/TitleRow";
 import { BulkBar } from "./components/workspace/BulkBar";
 import { ProfilesToolbar } from "./components/workspace/ProfilesToolbar";
 import { StatusFooter } from "./components/workspace/StatusFooter";
-import { mainGutter, navLayout } from "./workspace/layout";
-import { useWindowWidth } from "./hooks/useElementSize";
+import { inspectorPlacement, mainGutter, navLayout } from "./workspace/layout";
+import { useElementSize, useWindowWidth } from "./hooks/useElementSize";
+import { Inspector } from "./components/workspace/Inspector";
+import type { Density } from "./workspace/virtual";
 import { installOverlayRules } from "./workspace/overlay";
 
 /** What the browser build the agent asks for changes, for the bar that offers
@@ -322,6 +324,27 @@ export function App() {
       setNavOverlay(false);
     }
   }, [windowWidth]);
+  // 行密度（默认 56、紧凑 40、舒展 64），按版本化键保存，读取失败回到默认。
+  const [density, setDensityState] = useState<Density>(() => {
+    try {
+      const v = localStorage.getItem("xiumbrowser.density.v1");
+      return v === "compact" || v === "spacious" ? v : "default";
+    } catch {
+      return "default";
+    }
+  });
+  const setDensity = useCallback((d: Density) => {
+    setDensityState(d);
+    try {
+      localStorage.setItem("xiumbrowser.density.v1", d);
+    } catch {
+      // 只在本窗口记住
+    }
+  }, []);
+  // 检查器查看的环境（按 profileKey，数据刷新后仍指向同一环境）。
+  const [inspectedKey, setInspectedKey] = useState<ProfileKey | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodySize = useElementSize(bodyRef);
   /** 最近一次成功刷新的时间，底栏显示「数据更新于」。 */
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   /** A line of information at the top of the window, and — when it is about a
@@ -774,6 +797,8 @@ export function App() {
   // 批量目标取可见交集；打开、关闭、跳过三组由同一判定得出（docs/27 R1）。
   const chosen = shown.filter((p) => selection.selected.has(profileKey(p)));
   const batch = planBatch(chosen, { ...actionCtx, pending: ops.pending });
+  // 检查器跟随最新数据；环境消失（删除、换范围）时自动关闭。
+  const inspected = inspectedKey ? (shown.find((p) => profileKey(p) === inspectedKey) ?? null) : null;
 
   const commands: Command[] = [
     { id: "act:new", label: t("cmd.newProfile"), run: () => setEditing(null) },
@@ -1492,6 +1517,8 @@ export function App() {
             onOpenOnly={setOpenOnly}
             shown={shown.length}
             total={profiles.length}
+            density={density}
+            onDensity={setDensity}
             onRefresh={() => void refreshProfiles()}
           />
         )}
@@ -1550,8 +1577,7 @@ export function App() {
             somebody else, and two people can both have a "Shop DE". The column
             that shows a project shows who lent it instead. */}
         {view === "sharedWithMe" && (
-          <div className="tableWrap">
-            <SharedProfiles
+          <SharedProfiles
               rows={shared}
               error={sharedError}
               onRetry={() => void refreshProfiles()}
@@ -1564,12 +1590,16 @@ export function App() {
               onTakeOver={ops.takeOver}
               onStop={ops.stop}
             />
-          </div>
         )}
 
         {view === "profiles" && (
-          <div className="tableWrap">
+          <div className="viewBody profilesBody" ref={bodyRef}>
             <ProfileTable
+              density={density}
+              scopeKey={`${shell?.mode ?? ""}|${me?.user_id ?? ""}|${active?.origin ?? ""}:${active?.id ?? ""}`}
+              inspectedKey={inspectedKey}
+              onInspect={(p) => setInspectedKey((k) => (k === profileKey(p) ? null : profileKey(p)))}
+              onSelectMany={selection.selectMany}
               profiles={shown}
               showProject={active === null}
               selected={selection.selected}
@@ -1633,6 +1663,20 @@ export function App() {
                 })
               }
             />
+            {inspected && (
+              <Inspector
+                profile={inspected}
+                placement={inspectorPlacement(bodySize.width, windowWidth)}
+                ctx={{ ...actionCtx, pending: ops.pending }}
+                proxyAction={inspected.proxy && (inspected.origin === "local" || inspected.origin === "team") ? visibleProxyActions.get(proxyActionKey(inspected.origin, inspected.proxy.id)) : undefined}
+                onClose={() => setInspectedKey(null)}
+                onOpen={ops.open}
+                onStop={ops.stop}
+                onEdit={(p) => { setEditTab(undefined); setEditing(p); }}
+                onNetwork={setNetFor}
+                onCheckProxy={checkProfileProxy}
+              />
+            )}
           </div>
         )}
 

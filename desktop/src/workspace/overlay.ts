@@ -28,8 +28,13 @@ interface Layer {
 
 const layers: Layer[] = [];
 let seq = 0;
-/** 最近一次指针按下或获得焦点的可聚焦元素：打开覆盖层时的「触发项」。 */
+/** 最近一次指针按下或获得焦点、且不在任何覆盖层里的可聚焦元素：打开覆盖层时的「触发项」。 */
 let lastTrigger: HTMLElement | null = null;
+
+/** 元素是否位于某个覆盖层内（登记层、旧对话框遮罩、浮层）。 */
+function insideOverlay(el: Element): boolean {
+  return layers.some((l) => l.element()?.contains(el)) || el.closest(".scrim, .pop, .inspectorScrim, .inspector") !== null;
+}
 /** 列表登记的回退：触发行被卸载后按键找回。 */
 let rowFocus: ((key: string) => boolean) | null = null;
 /** 未登记的旧对话框（`.scrim`）出现的先后，用于与登记层比较谁在最上。 */
@@ -123,13 +128,13 @@ export function installOverlayRules(root: HTMLElement = document.body): () => vo
   installed = true;
   const onPointer = (e: PointerEvent) => {
     const el = focusableOf(e.target);
-    if (el) {
+    if (el && !insideOverlay(el)) {
       lastTrigger = el;
     }
   };
   const onFocus = (e: FocusEvent) => {
     const el = focusableOf(e.target);
-    if (el) {
+    if (el && !insideOverlay(el)) {
       lastTrigger = el;
     }
   };
@@ -221,9 +226,14 @@ export function useOverlayLayer(
     if (!open) {
       return;
     }
-    const trigger = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-      ? document.activeElement
-      : lastTrigger;
+    // 触发项：当前焦点（不在本层里时），否则最近一次层外的指针或焦点目标。
+    // 开发模式下 StrictMode 会重放挂载，此时焦点可能已移入本层，需排除。
+    const active = document.activeElement;
+    const own = elementRef.current?.() ?? null;
+    const trigger =
+      active instanceof HTMLElement && active !== document.body && !(own && own.contains(active))
+        ? active
+        : lastTrigger;
     const layer: Layer = {
       seq: ++seq,
       onEscape: () => escapeRef.current(),

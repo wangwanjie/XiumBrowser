@@ -68,15 +68,22 @@ export function SharedProfiles({
   const { t } = useI18n();
   const state = listEmptyState("shared", { total: rows.length, shown: rows.length, failed: error !== null });
   if (state === "sharedFailed") {
+    // 表格自带滚动容器（.tableWrap）；空态与失败态自己套一层，外观一致。
     return (
-      <div className="row" style={{ padding: "var(--s-3)", gap: "var(--s-3)" }}>
-        <span className="error">{t("shared.loadFailed", { why: error ?? "" })}</span>
-        <button className="ghost" onClick={onRetry}>{t("app.retry")}</button>
+      <div className="tableWrap">
+        <div className="row" style={{ padding: "var(--s-3)", gap: "var(--s-3)" }}>
+          <span className="error">{t("shared.loadFailed", { why: error ?? "" })}</span>
+          <button className="ghost" onClick={onRetry}>{t("app.retry")}</button>
+        </div>
       </div>
     );
   }
   if (state === "sharedEmpty") {
-    return <p className="muted" style={{ padding: "var(--s-3)" }}>{t("shared.empty")}</p>;
+    return (
+      <div className="tableWrap">
+        <p className="muted" style={{ padding: "var(--s-3)" }}>{t("shared.empty")}</p>
+      </div>
+    );
   }
   return (
     <ProfileTable
