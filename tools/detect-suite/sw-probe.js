@@ -45,7 +45,7 @@
         ctx.fillStyle = '#f60';
         ctx.fillRect(125, 1, 62, 20);
         ctx.fillStyle = '#069';
-        ctx.fillText('Fury <canvas> 1.0 \\u00e9\\u00e8\\u00ea \\ud83d\\ude03', 2, 15);
+        ctx.fillText('XiumBrowser <canvas> 1.0 \\u00e9\\u00e8\\u00ea \\ud83d\\ude03', 2, 15);
         const d = ctx.getImageData(0, 0, 280, 60).data;
         return hash(Array.from(d).join(','));
       });

@@ -173,7 +173,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_child_gets_a_chance_to_clean_up() {
-        let marker = std::env::temp_dir().join(format!("fury-term-{}", std::process::id()));
+        let marker = std::env::temp_dir().join(format!("xiumbrowser-term-{}", std::process::id()));
         let _ = std::fs::remove_file(&marker);
 
         let mut child = std::process::Command::new("sh")

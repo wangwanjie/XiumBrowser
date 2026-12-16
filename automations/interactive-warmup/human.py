@@ -73,7 +73,7 @@ class HumanBrowser:
                     self.screen_height = int(sh)
                 self.dpr = float(metrics.get("dpr") or 1.0)
 
-                # Detect mobile persona once. Fury's 0130-mobile-mode.patch sets maxTouchPoints
+                # Detect mobile persona once. XiumBrowser's 0130-mobile-mode.patch sets maxTouchPoints
                 # from the persona config; a touch-primary device must never receive desktop
                 # mouseMoved/mouseWheel CDP events — that combination is an immediate bot tell.
                 if self.is_mobile is None:

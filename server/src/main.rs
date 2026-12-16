@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-//! Fury server — the self-hosted coordination backend.
+//! XiumBrowser server — the self-hosted coordination backend.
 //!
 //! Deliberately dumb. It does not generate fingerprints, does not check proxies,
 //! and cannot decrypt a bundle: it stores ciphertext plus metadata, resolves
@@ -37,7 +37,7 @@ pub struct AppState {
     pub db: PgPool,
     /// Whether a stranger may make themselves an account.
     ///
-    /// Off unless `FURY_OPEN_SIGNUP=1`. A self-hosted server is somebody's own
+    /// Off unless `XIUMBROWSER_OPEN_SIGNUP=1`. A self-hosted server is somebody's own
     /// machine, and the default for "may anyone who finds this address join"
     /// is no. Turning it on is what makes a server a service.
     ///
@@ -48,7 +48,7 @@ pub struct AppState {
     pub open_signup: bool,
     /// What one organisation may take from a shared server.
     pub limits: Limits,
-    /// Letters, when `FURY_SMTP_URL` is set: the six digits that confirm an
+    /// Letters, when `XIUMBROWSER_SMTP_URL` is set: the six digits that confirm an
     /// invited address (mail.rs). `None` keeps invitations as they were.
     pub mailer: Option<Arc<mail::Mailer>>,
 }
@@ -59,7 +59,7 @@ pub struct AppState {
 /// deployment: a box you run for your own team does not need a quota, and a
 /// limit somebody hits at nine on a Monday is worse than no limit at all.
 ///
-/// They exist for the other deployment. `FURY_OPEN_SIGNUP=1` makes the server a
+/// They exist for the other deployment. `XIUMBROWSER_OPEN_SIGNUP=1` makes the server a
 /// service anybody who knows the address can join, and the isolation between
 /// organisations is total — nobody can read anybody's data — but isolation is
 /// not the same as fairness. Without a ceiling, one stranger with a script owns
@@ -91,9 +91,9 @@ impl Limits {
             std::env::var(key).ok().and_then(|v| v.trim().parse::<i64>().ok()).filter(|v| *v > 0)
         };
         Self {
-            max_orgs: n("FURY_MAX_ORGS"),
-            max_profiles_per_org: n("FURY_MAX_PROFILES_PER_ORG"),
-            max_storage_per_org: n("FURY_MAX_STORAGE_PER_ORG"),
+            max_orgs: n("XIUMBROWSER_MAX_ORGS"),
+            max_profiles_per_org: n("XIUMBROWSER_MAX_PROFILES_PER_ORG"),
+            max_storage_per_org: n("XIUMBROWSER_MAX_STORAGE_PER_ORG"),
         }
     }
 
@@ -116,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "fury_server=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "xiumbrowser_server=info,tower_http=info".into()),
         )
         .init();
 
@@ -129,10 +129,10 @@ async fn main() -> anyhow::Result<()> {
         // What a prebuilt binary is checked with before it is published, and
         // what an operator runs to see which one they have.
         Some("--version") | Some("version") => {
-            println!("fury-server {}", env!("CARGO_PKG_VERSION"));
+            println!("xiumbrowser-server {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Some(other) => anyhow::bail!("unknown command: {other}\n\nusage:\n  fury-server\n  fury-server --version\n  fury-server invite --email you@example.com --org \"My team\""),
+        Some(other) => anyhow::bail!("unknown command: {other}\n\nusage:\n  xiumbrowser-server\n  xiumbrowser-server --version\n  xiumbrowser-server invite --email you@example.com --org \"My team\""),
         None => {}
     }
 
@@ -155,14 +155,14 @@ async fn main() -> anyhow::Result<()> {
 
     // Anything but "1"/"true" is off, including a typo. A setting that opens
     // the door should not be openable by accident.
-    let open_signup = std::env::var("FURY_OPEN_SIGNUP")
+    let open_signup = std::env::var("XIUMBROWSER_OPEN_SIGNUP")
         .map(|v| matches!(v.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);
     let limits = Limits::from_env();
     if open_signup {
         tracing::warn!(
             limits = %limits.describe(),
-            "FURY_OPEN_SIGNUP is on: anyone who can reach this server can make an account"
+            "XIUMBROWSER_OPEN_SIGNUP is on: anyone who can reach this server can make an account"
         );
         if limits.max_orgs.is_none() {
             // Said separately and loudly. Isolation between organisations is
@@ -170,7 +170,7 @@ async fn main() -> anyhow::Result<()> {
             // with no ceiling is the database refusing writes for everybody
             // because one stranger ran a loop.
             tracing::warn!(
-                "no FURY_MAX_ORGS is set, so anyone may create organisations without limit —                  see docs/13"
+                "no XIUMBROWSER_MAX_ORGS is set, so anyone may create organisations without limit —                  see docs/13"
             );
         }
     } else {
@@ -180,9 +180,9 @@ async fn main() -> anyhow::Result<()> {
     match &mailer {
         Some(m) => match m.check().await {
             Ok(()) => tracing::info!("mail: on, invited addresses are confirmed with a code by email"),
-            Err(e) => tracing::warn!(error = %e, "mail: FURY_SMTP_URL is set but the SMTP server refused; invitations will fail until it answers"),
+            Err(e) => tracing::warn!(error = %e, "mail: XIUMBROWSER_SMTP_URL is set but the SMTP server refused; invitations will fail until it answers"),
         },
-        None => tracing::info!("mail: off (no FURY_SMTP_URL), invited addresses are not confirmed"),
+        None => tracing::info!("mail: off (no XIUMBROWSER_SMTP_URL), invited addresses are not confirmed"),
     }
     let state = Arc::new(AppState { db, open_signup, limits, mailer });
     let app = Router::new()
@@ -191,7 +191,7 @@ async fn main() -> anyhow::Result<()> {
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(state);
 
-    tracing::info!(%bind, "fury-server listening");
+    tracing::info!(%bind, "xiumbrowser-server listening");
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -205,7 +205,7 @@ async fn healthz() -> Json<serde_json::Value> {
 /// `invite` command so a self-hoster configures one thing, not two.
 pub async fn connect() -> anyhow::Result<PgPool> {
     let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://fury:fury@localhost/fury".to_string());
+        .unwrap_or_else(|_| "postgres://xiumbrowser:xiumbrowser@localhost/xiumbrowser".to_string());
     Ok(PgPoolOptions::new()
         .max_connections(16)
         // Clear the per-request identity before a connection goes back in the

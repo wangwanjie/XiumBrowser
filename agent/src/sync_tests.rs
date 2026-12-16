@@ -14,11 +14,11 @@
 //! of any one of them can make it.
 //!
 //! ```bash
-//! FURY_TEST_SERVER=http://127.0.0.1:8899 \
-//! FURY_TEST_TOKEN=<session token> \
-//! FURY_TEST_PROFILE=<profile id> \
-//! FURY_TEST_BUNDLE_DIR=<the server's FURY_BUNDLE_DIR> \
-//!   cargo test -p fury-agent sync_tests -- --nocapture
+//! XIUMBROWSER_TEST_SERVER=http://127.0.0.1:8899 \
+//! XIUMBROWSER_TEST_TOKEN=<session token> \
+//! XIUMBROWSER_TEST_PROFILE=<profile id> \
+//! XIUMBROWSER_TEST_BUNDLE_DIR=<the server's XIUMBROWSER_BUNDLE_DIR> \
+//!   cargo test -p xiumbrowser-agent sync_tests -- --nocapture
 //! ```
 //!
 //! Skipped, loudly, when those are absent.
@@ -42,11 +42,11 @@ fn env() -> Option<Env> {
     let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     Some(Env {
         server: crate::sync::Server {
-            url: get("FURY_TEST_SERVER")?,
-            token: get("FURY_TEST_TOKEN")?,
+            url: get("XIUMBROWSER_TEST_SERVER")?,
+            token: get("XIUMBROWSER_TEST_TOKEN")?,
         },
-        profile: get("FURY_TEST_PROFILE")?,
-        bundle_dir: get("FURY_TEST_BUNDLE_DIR").map(std::path::PathBuf::from)?,
+        profile: get("XIUMBROWSER_TEST_PROFILE")?,
+        bundle_dir: get("XIUMBROWSER_TEST_BUNDLE_DIR").map(std::path::PathBuf::from)?,
     })
 }
 
@@ -99,7 +99,7 @@ impl Env {
 async fn the_server_stores_ciphertext_and_gives_it_back_intact() {
     let Some(env) = env() else {
         eprintln!(
-            "SKIPPED: set FURY_TEST_SERVER, FURY_TEST_TOKEN, FURY_TEST_PROFILE, FURY_TEST_BUNDLE_DIR"
+            "SKIPPED: set XIUMBROWSER_TEST_SERVER, XIUMBROWSER_TEST_TOKEN, XIUMBROWSER_TEST_PROFILE, XIUMBROWSER_TEST_BUNDLE_DIR"
         );
         return;
     };
@@ -116,7 +116,7 @@ async fn round_trip(env: &Env, lock: &str) -> anyhow::Result<()> {
     // A profile directory with something worth protecting in it. The canary
     // sits in a file named the way a real cookie jar is, so a server storing
     // the archive unsealed would show both the name and the value.
-    let dir = crate::tmp::TempDir::new("fury-sync-e2e");
+    let dir = crate::tmp::TempDir::new("xiumbrowser-sync-e2e");
     let default = dir.join("Default");
     std::fs::create_dir_all(&default)?;
     std::fs::write(default.join("Cookies"), CANARY)?;
@@ -186,7 +186,7 @@ async fn round_trip(env: &Env, lock: &str) -> anyhow::Result<()> {
     );
     anyhow::ensure!(got == version, "fetched version {got}, uploaded {version}");
 
-    let restored = crate::tmp::TempDir::new("fury-sync-e2e-restore");
+    let restored = crate::tmp::TempDir::new("xiumbrowser-sync-e2e-restore");
     bundle::unpack(&fetched, &wrapped, &Sealer::Shared { key: ORG_KEY, vault: None }, &restored)?;
     let back = std::fs::read_to_string(restored.join("Default/Cookies"))?;
     anyhow::ensure!(back == CANARY, "the round trip changed the data");
@@ -197,7 +197,7 @@ async fn round_trip(env: &Env, lock: &str) -> anyhow::Result<()> {
     // server but to whoever takes a copy of its disk. Checked here rather than
     // in a test of its own, which would need this one to have run first and so
     // would pass or fail on cargo's scheduling.
-    let wrong = crate::tmp::TempDir::new("fury-sync-e2e-wrongkey");
+    let wrong = crate::tmp::TempDir::new("xiumbrowser-sync-e2e-wrongkey");
     let err = bundle::unpack(
         &fetched,
         &wrapped,

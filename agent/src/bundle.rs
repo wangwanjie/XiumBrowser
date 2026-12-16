@@ -79,7 +79,7 @@ pub enum Sealer<'a> {
 /// from the vault's own prefix so that neither can be mistaken for the other:
 /// silently trying the wrong key would fail as "wrong password" a long way from
 /// the cause.
-const SHARED_PREFIX: &str = fury_shared::keys::SHARED_BUNDLE_PREFIX;
+const SHARED_PREFIX: &str = xiumbrowser_shared::keys::SHARED_BUNDLE_PREFIX;
 
 impl Sealer<'_> {
     fn seal(&self, plain: &str) -> String {
@@ -90,7 +90,7 @@ impl Sealer<'_> {
                 format!(
                     "{SHARED_PREFIX}{}",
                     base64::engine::general_purpose::STANDARD
-                        .encode(fury_shared::keys::wrap(key, plain.as_bytes()))
+                        .encode(xiumbrowser_shared::keys::wrap(key, plain.as_bytes()))
                 )
             }
         }
@@ -118,7 +118,7 @@ impl Sealer<'_> {
                 base64::engine::general_purpose::STANDARD
                     .decode(rest)
                     .ok()
-                    .and_then(|blob| fury_shared::keys::unwrap(key, &blob).ok())
+                    .and_then(|blob| xiumbrowser_shared::keys::unwrap(key, &blob).ok())
                     .and_then(|v| String::from_utf8(v).ok())
                     .unwrap_or_default()
             }
@@ -135,7 +135,7 @@ impl Sealer<'_> {
     }
 }
 
-const MAGIC: &[u8; 8] = b"FURY-BN1";
+const MAGIC: &[u8; 8] = b"XIUM-BN1";
 const NONCE_LEN: usize = 24;
 
 /// A sealed profile, ready to be handed to something untrusted.
@@ -382,7 +382,7 @@ pub fn unpack(
     dest: &Path,
 ) -> anyhow::Result<usize> {
     if sealed.len() < MAGIC.len() + NONCE_LEN || &sealed[..MAGIC.len()] != MAGIC {
-        anyhow::bail!("this is not a Fury bundle");
+        anyhow::bail!("this is not a XiumBrowser bundle");
     }
     let key = unhex(&sealer.open(wrapped_key)).ok_or_else(|| {
         anyhow::anyhow!(
@@ -504,8 +504,8 @@ mod tests {
         // wrapped under the packing machine's vault, so a colleague pulling the
         // bundle was told "the bundle key does not belong to this machine" —
         // which was true, and was the point of uploading it.
-        let ork = fury_shared::keys::new_org_key();
-        let key = fury_shared::keys::subkey(&ork, "fury-profile-v1", "profile-a");
+        let ork = xiumbrowser_shared::keys::new_org_key();
+        let key = xiumbrowser_shared::keys::subkey(&ork, "xiumbrowser-profile-v1", "profile-a");
 
         let src = dir("src");
         std::fs::create_dir_all(src.join("Default")).unwrap();
@@ -515,7 +515,7 @@ mod tests {
         // Another machine: a different vault entirely, and only the
         // organisation key in common.
         let dest = dir("dest");
-        let same = fury_shared::keys::subkey(&ork, "fury-profile-v1", "profile-a");
+        let same = xiumbrowser_shared::keys::subkey(&ork, "xiumbrowser-profile-v1", "profile-a");
         assert_eq!(
             unpack(&sealed.bytes, &sealed.wrapped_key, &Sealer::Shared { key: same, vault: None }, &dest).unwrap(),
             1
@@ -545,7 +545,7 @@ mod tests {
             &[
                 Swap { path: rel.join("Cookies"), from: Some(aside.join("jar")) },
                 Swap { path: rel.join("Cookies-journal"), from: None },
-                Swap { path: "Fury Key Id".into(), from: Some(aside.join("id")) },
+                Swap { path: "XiumBrowser Key Id".into(), from: Some(aside.join("id")) },
             ],
         )
         .unwrap();
@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(std::fs::read(dest.join("Default/Network/Cookies")).unwrap(), b"profile-bound");
         assert!(!dest.join("Default/Network/Cookies-journal").exists());
         assert_eq!(std::fs::read(dest.join("Default/Preferences")).unwrap(), b"{}");
-        assert_eq!(std::fs::read(dest.join("Fury Key Id")).unwrap(), b"abc");
+        assert_eq!(std::fs::read(dest.join("XiumBrowser Key Id")).unwrap(), b"abc");
         assert_eq!(std::fs::read(src.join("Default/Network/Cookies")).unwrap(), b"machine-bound");
     }
 
@@ -570,9 +570,9 @@ mod tests {
         std::fs::write(src.join("Default/Cookies"), b"warm-account").unwrap();
         let old = pack(&src, &Sealer::Machine(&vault)).unwrap();
 
-        let ork = fury_shared::keys::new_org_key();
+        let ork = xiumbrowser_shared::keys::new_org_key();
         let shared = Sealer::Shared {
-            key: fury_shared::keys::subkey(&ork, "fury-profile-v1", "p"),
+            key: xiumbrowser_shared::keys::subkey(&ork, "xiumbrowser-profile-v1", "p"),
             vault: Some(&vault),
         };
         let dest = dir("dest");
@@ -584,21 +584,21 @@ mod tests {
 
     #[test]
     fn a_team_bundle_does_not_open_under_the_wrong_key() {
-        let ork = fury_shared::keys::new_org_key();
+        let ork = xiumbrowser_shared::keys::new_org_key();
         let src = dir("src");
         std::fs::create_dir_all(src.join("Default")).unwrap();
         std::fs::write(src.join("Default/Cookies"), b"warm-account").unwrap();
         let sealed = pack(
             &src,
             &Sealer::Shared {
-                key: fury_shared::keys::subkey(&ork, "fury-profile-v1", "profile-a"),
+                key: xiumbrowser_shared::keys::subkey(&ork, "xiumbrowser-profile-v1", "profile-a"),
                 vault: None,
             },
         )
         .unwrap();
 
         // A different profile in the same organisation.
-        let other = fury_shared::keys::subkey(&ork, "fury-profile-v1", "profile-b");
+        let other = xiumbrowser_shared::keys::subkey(&ork, "xiumbrowser-profile-v1", "profile-b");
         assert!(unpack(&sealed.bytes, &sealed.wrapped_key, &Sealer::Shared { key: other, vault: None }, &dir("d1")).is_err());
 
         // And a machine vault, which is what a local launch would bring.
@@ -614,10 +614,10 @@ mod tests {
     /// Not an assertion about a number — an assertion that the number is
     /// printed, so the quotas on a shared server are sized from a measurement
     /// instead of from somebody's idea of a megabyte. Run with --nocapture and
-    /// FURY_MEASURE_PROFILE pointing at a profile directory.
+    /// XIUMBROWSER_MEASURE_PROFILE pointing at a profile directory.
     #[test]
     fn a_real_profile_measures_what_it_measures() {
-        let Ok(dir) = std::env::var("FURY_MEASURE_PROFILE") else { return };
+        let Ok(dir) = std::env::var("XIUMBROWSER_MEASURE_PROFILE") else { return };
         let path = std::path::Path::new(&dir);
         if !path.is_dir() {
             return;

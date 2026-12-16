@@ -57,7 +57,7 @@ systemctl reload ssh
 Скрипт ставит Postgres, собирает сервер из исходников, кладёт systemd-юнит с
 урезанными правами, включает ufw (22, 80, 443) и Caddy, который сам получает и
 продлевает сертификат. В конце он сам проверяет, что `/v1/me` отвечает ровно
-`401 {"error":"unauthenticated"}` — приложение считает признаком «здесь Fury»
+`401 {"error":"unauthenticated"}` — приложение считает признаком «здесь XiumBrowser»
 именно это, и установка не считается законченной, пока ответ другой.
 
 Обновить сервер потом — та же команда.
@@ -74,9 +74,9 @@ Postgres, он сломает соседей. Так было у тестера 
 Раздел написан 02.10.2026 по файлам репозитория. На машине с Docker в этот день
 его не прогоняли — Docker не было ни на одной из наших.
 
-Сервер приходит готовым образом `ghcr.io/furyteamtop/fury-server:<версия>`:
+Сервер приходит готовым образом `ghcr.io/wangwanjie/xiumbrowser-server:<версия>`:
 его собирает и проверяет CI на каждый релиз, и `docker compose` его просто
-скачивает. Какую версию запускать, решает `FURY_VERSION` в `.env`, а не
+скачивает. Какую версию запускать, решает `XIUMBROWSER_VERSION` в `.env`, а не
 `git checkout`: файлы репозитория нужны только ради `docker-compose.yml`.
 Собрать сервер у себя из исходников тоже можно, это вариант Б ниже, но на
 маленькой машине это от нескольких минут до получаса.
@@ -84,19 +84,19 @@ Postgres, он сломает соседей. Так было у тестера 
 **Первый запуск.**
 
 ```bash
-git clone https://github.com/furyteamtop/fury-antidetect-browser fury && cd fury
+git clone https://github.com/wangwanjie/XiumBrowser xiumbrowser && cd xiumbrowser
 cp .env.example .env
-# в .env: FURY_DB_PASSWORD=свой пароль, FURY_VERSION=0.9.5 (последняя версия со страницы релизов)
+# в .env: XIUMBROWSER_DB_PASSWORD=свой пароль, XIUMBROWSER_VERSION=0.9.5 (последняя версия со страницы релизов)
 docker compose up -d
 curl -s http://127.0.0.1:8901/v1/me  # должно быть {"error":"unauthenticated"}
 ```
 
-Версию лучше указать явно. Пустая `FURY_VERSION` означает `latest`, а
+Версию лучше указать явно. Пустая `XIUMBROWSER_VERSION` означает `latest`, а
 `latest` Docker скачивает один раз и дальше сам не обновляет: через месяц
 это будет та версия, что была новой в день установки.
 
-Данные живут в двух томах: `fury-db` (база) и `fury-bundles` (сами профили,
-`/var/lib/fury/bundles` в контейнере). Пересборка и замена контейнера их не
+Данные живут в двух томах: `xiumbrowser-db` (база) и `xiumbrowser-bundles` (сами профили,
+`/var/lib/xiumbrowser/bundles` в контейнере). Пересборка и замена контейнера их не
 трогает, `docker compose down -v` — стирает.
 
 **nginx перед ним.** Обычный `server` с вашим сертификатом и `proxy_pass` на
@@ -110,7 +110,7 @@ location / {
     proxy_set_header X-Forwarded-Proto $scheme;
 
     # Профиль приходит одним запросом. Сервер принимает до 1 ГБ
-    # (FURY_MAX_BUNDLE_BYTES), по умолчанию nginx режет на 1 МБ.
+    # (XIUMBROWSER_MAX_BUNDLE_BYTES), по умолчанию nginx режет на 1 МБ.
     client_max_body_size 1024m;
     # Отдавать тело серверу по мере получения, а не сначала целиком во
     # временный файл nginx.
@@ -129,24 +129,24 @@ location / {
 **Обновление** — четыре шага, и первый не пропускайте. Шаг 3 зависит от того,
 как сервер запущен: готовым образом (вариант А, так ставит «Первый запуск»
 выше) или собран у вас из исходников (вариант Б). Не знаете — посмотрите
-`docker compose images server`: `ghcr.io/furyteamtop/fury-server` это А,
-`fury-server` с тегом `local` это Б.
+`docker compose images server`: `ghcr.io/wangwanjie/xiumbrowser-server` это А,
+`xiumbrowser-server` с тегом `local` это Б.
 
 ```bash
-cd fury
+cd xiumbrowser
 
 # 1. Копии базы и профилей. Имя тома с профилями — с префиксом проекта,
-#    обычно fury_fury-bundles; точное покажет `docker volume ls`.
-docker compose exec -T db pg_dump -U fury fury | gzip > ~/fury-$(date +%F).sql.gz
-docker run --rm -v fury_fury-bundles:/b -v "$HOME":/out debian:bookworm-slim \
-  tar czf /out/fury-bundles-$(date +%F).tar.gz -C /b .
+#    обычно xiumbrowser_xiumbrowser-bundles; точное покажет `docker volume ls`.
+docker compose exec -T db pg_dump -U xiumbrowser xiumbrowser | gzip > ~/xiumbrowser-$(date +%F).sql.gz
+docker run --rm -v xiumbrowser_xiumbrowser-bundles:/b -v "$HOME":/out debian:bookworm-slim \
+  tar czf /out/xiumbrowser-bundles-$(date +%F).tar.gz -C /b .
 
 # 2. Свежий docker-compose.yml и нужная версия
 git fetch --tags
 git checkout v0.9.5
 ```
 
-**3А. Готовый образ.** Поставьте в `.env` строку `FURY_VERSION=0.9.5` и:
+**3А. Готовый образ.** Поставьте в `.env` строку `XIUMBROWSER_VERSION=0.9.5` и:
 
 ```bash
 docker compose pull server
@@ -164,31 +164,31 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build s
 ```
 
 Ключ `-f docker-compose.build.yml` нужен каждый раз. Без него Docker
-возьмёт готовый образ по `FURY_VERSION`, а не то, что вы собрали.
+возьмёт готовый образ по `XIUMBROWSER_VERSION`, а не то, что вы собрали.
 
 **4. Проверить.** База не перезапускается, миграции применяются сами при
 старте сервера.
 
 ```bash
-docker compose logs --tail=20 server      # последняя строка — "fury-server listening"
+docker compose logs --tail=20 server      # последняя строка — "xiumbrowser-server listening"
 curl -s http://127.0.0.1:8901/v1/me       # {"error":"unauthenticated"}
 docker compose images server              # версия та, на которую обновляли
 ```
 
 **Откат** — только из копии. Миграции идут в одну сторону: старая версия
 сервера на базе, которую уже обновила новая, не запустится и скажет, что не
-знает применённую миграцию. Значит: вернуть прежнюю `FURY_VERSION` (или
+знает применённую миграцию. Значит: вернуть прежнюю `XIUMBROWSER_VERSION` (или
 прежний тег для варианта Б), восстановить дамп из шага 1 и повторить шаг 3.
 
 **Если сервер поднят по `docker-compose.yml` до 02.10.2026** — сначала найдите,
 где лежат профили. В том файле не было тома для них, а образ не создавал
 каталог, поэтому сервер в нём просто не стартовал (`cannot create the bundle
-directory /var/lib/fury/bundles (Permission denied)`). Если у вас работает,
-значит, вы задали `FURY_BUNDLE_DIR` или монтирование сами — проверьте, что это
+directory /var/lib/xiumbrowser/bundles (Permission denied)`). Если у вас работает,
+значит, вы задали `XIUMBROWSER_BUNDLE_DIR` или монтирование сами — проверьте, что это
 том, а не каталог внутри контейнера:
 
 ```bash
-docker compose exec server sh -c 'echo "${FURY_BUNDLE_DIR:-/var/lib/fury/bundles}"'
+docker compose exec server sh -c 'echo "${XIUMBROWSER_BUNDLE_DIR:-/var/lib/xiumbrowser/bundles}"'
 docker inspect "$(docker compose ps -q server)" --format '{{json .Mounts}}'
 ```
 
@@ -197,14 +197,14 @@ docker inspect "$(docker compose ps -q server)" --format '{{json .Mounts}}'
 обновления и верните после:
 
 ```bash
-docker compose cp server:/var/lib/fury/bundles ./bundles-before-update
+docker compose cp server:/var/lib/xiumbrowser/bundles ./bundles-before-update
 # ... шаги 2-3 выше ...
-docker compose cp ./bundles-before-update/. server:/var/lib/fury/bundles/
-docker compose exec -u root server chown -R fury:fury /var/lib/fury/bundles
+docker compose cp ./bundles-before-update/. server:/var/lib/xiumbrowser/bundles/
+docker compose exec -u root server chown -R xiumbrowser:xiumbrowser /var/lib/xiumbrowser/bundles
 ```
 
-Если `FURY_BUNDLE_DIR` у вас задан другим путём, подставьте его вместо
-`/var/lib/fury/bundles`.
+Если `XIUMBROWSER_BUNDLE_DIR` у вас задан другим путём, подставьте его вместо
+`/var/lib/xiumbrowser/bundles`.
 
 **Если домен в Cloudflare — запись должна быть «DNS only» (серое облако), не
 «Proxied».** Через прокси Cloudflare проходят маленькие запросы — вход, список
@@ -225,15 +225,15 @@ error sending request for url (…/bundle)`. Caddy на сервере сам п
 
 ```bash
 ssh root@ВАШ_АДРЕС
-source /etc/fury/fury.env && export DATABASE_URL
-fury-server invite --email you@example.com --org "Моя команда"
+source /etc/xiumbrowser/xiumbrowser.env && export DATABASE_URL
+xiumbrowser-server invite --email you@example.com --org "Моя команда"
 ```
 
 Если сервер поднят не скриптом, а через `docker compose` из [13](13-self-hosting.md),
 переменная уже внутри контейнера, и команда одна:
 
 ```bash
-docker compose exec server fury-server invite --email you@example.com --org "Моя команда"
+docker compose exec server xiumbrowser-server invite --email you@example.com --org "Моя команда"
 ```
 
 Получите код вида `5rrk-qgfr-gtyd-mw0f-sp12-axzy-0jsz-sx19`. Он живёт 48 часов,
@@ -260,7 +260,7 @@ docker compose exec server fury-server invite --email you@example.com --org "М�
 Появится код — передайте его человеку. То же самое из шелла:
 
 ```bash
-fury-server invite --email colleague@example.com --org-id <UUID> --role member
+xiumbrowser-server invite --email colleague@example.com --org-id <UUID> --role member
 ```
 
 Человек вводит код у себя и заводит **свой** пароль. Вы его не знаете и знать
@@ -400,8 +400,8 @@ fury-server invite --email colleague@example.com --org-id <UUID> --role member
 Две вещи, и обе обязательны:
 
 ```bash
-sudo -u postgres pg_dump fury | gzip > /var/backups/fury-$(date +%F).sql.gz
-tar czf /var/backups/fury-bundles-$(date +%F).tar.gz -C /var/lib/fury bundles
+sudo -u postgres pg_dump xiumbrowser | gzip > /var/backups/xiumbrowser-$(date +%F).sql.gz
+tar czf /var/backups/xiumbrowser-bundles-$(date +%F).tar.gz -C /var/lib/xiumbrowser bundles
 ```
 
 Сервер в Docker — те же две копии, командами из

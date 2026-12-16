@@ -91,9 +91,9 @@ struct Checked {
 }
 
 fn check_material(m: &KeyMaterial) -> ApiResult<Checked> {
-    let salt = sized("salt", &m.salt, fury_shared::keys::SALT_LEN)?;
+    let salt = sized("salt", &m.salt, xiumbrowser_shared::keys::SALT_LEN)?;
     let wrapped = sized("wrapped_key", &m.wrapped_key, WRAPPED_KEY_LEN)?;
-    let auth = sized("auth", &m.auth, fury_shared::keys::KEY_LEN)?;
+    let auth = sized("auth", &m.auth, xiumbrowser_shared::keys::KEY_LEN)?;
     let auth_hash = auth::hash_password(&B64.encode(auth)).map_err(|e| ApiError::Internal(anyhow::anyhow!(e.to_string())))?;
     Ok(Checked { salt, wrapped, auth_hash })
 }
@@ -215,7 +215,7 @@ async fn open_attempts(
 /// `GET /v1/org/recovery` -- the team's open attempts, for the owner and
 /// admins: the people a 24-hour wait exists to warn.
 pub async fn org_pending(mut db: Db) -> ApiResult<Json<serde_json::Value>> {
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     let caller = db.caller;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Ok(Json(json!([])));
@@ -232,7 +232,7 @@ pub async fn org_pending(mut db: Db) -> ApiResult<Json<serde_json::Value>> {
 /// `POST /v1/recovery/{id}/cancel` -- by the account itself from a live
 /// session, or by the owner or an admin of its team.
 pub async fn cancel(mut db: Db, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     let caller = db.caller;
     let staff = matches!(caller.role, OrgRole::Owner | OrgRole::Admin);
     let row: Option<(Uuid,)> = sqlx::query_as(
@@ -343,7 +343,7 @@ pub async fn start(
             .bind(o)
             .fetch_optional(&state.db)
             .await?;
-        let role = role.and_then(|(r,)| auth::parse_role(&r)).unwrap_or(fury_shared::rbac::OrgRole::Member);
+        let role = role.and_then(|(r,)| auth::parse_role(&r)).unwrap_or(xiumbrowser_shared::rbac::OrgRole::Member);
         let mut conn = state.db.acquire().await?;
         let policy = security::policy_of(&mut conn, o).await?;
         if !policy.admits(ip, role) {
@@ -541,8 +541,8 @@ pub async fn material(State(state): State<Arc<AppState>>, Json(h): Json<Handle>)
     let (Some(salt), Some(wrapped)) = (salt, wrapped) else { return Err(ApiError::Refused("recovery_closed")) };
     let public: [u8; 32] = public_key.as_slice().try_into().map_err(|_| ApiError::Internal(anyhow::anyhow!("a stored public key is not 32 bytes")))?;
 
-    let nonce = fury_shared::keys::new_org_key();
-    let sealed = fury_shared::keys::seal_to(&public, &nonce).map_err(|e| ApiError::Internal(anyhow::anyhow!(e.to_string())))?;
+    let nonce = xiumbrowser_shared::keys::new_org_key();
+    let sealed = xiumbrowser_shared::keys::seal_to(&public, &nonce).map_err(|e| ApiError::Internal(anyhow::anyhow!(e.to_string())))?;
     let digest = {
         use sha2::{Digest, Sha256};
         Sha256::digest(nonce).to_vec()
@@ -598,7 +598,7 @@ pub async fn finish(
     if req.password.chars().count() < 8 {
         return Err(ApiError::BadRequest("the password must be at least 8 characters".into()));
     }
-    let kdf_salt = sized("kdf_salt", &req.kdf_salt, fury_shared::keys::SALT_LEN)?;
+    let kdf_salt = sized("kdf_salt", &req.kdf_salt, xiumbrowser_shared::keys::SALT_LEN)?;
     let wrapped_private_key = sized("wrapped_private_key", &req.wrapped_private_key, WRAPPED_KEY_LEN)?;
     let next = check_material(&req.recovery)?;
     let password_hash = auth::hash_password(&req.password).map_err(|e| ApiError::Internal(anyhow::anyhow!(e.to_string())))?;
@@ -668,7 +668,7 @@ pub struct HandOverRequest {
 /// refuses the role. Only to an admin already let in, because an owner without
 /// the organisation key could open nothing of the team they now own.
 pub async fn hand_over(mut db: Db, Json(req): Json<HandOverRequest>) -> ApiResult<Json<serde_json::Value>> {
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     let caller = db.caller;
     if !matches!(caller.role, OrgRole::Owner) {
         return Err(ApiError::Refused("owner_only"));

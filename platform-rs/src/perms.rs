@@ -4,7 +4,7 @@
 //! "Only this user, nobody else" — on two systems that mean different things by
 //! it.
 //!
-//! Fury keeps live cookie jars, a bearer token for its own HTTP API, and the
+//! XiumBrowser keeps live cookie jars, a bearer token for its own HTTP API, and the
 //! sealed vault under one directory. On Unix that is `chmod 0700` and the story
 //! ends; the mode is on the inode, the kernel enforces it, and a wrong answer
 //! is visible in `ls -l`.
@@ -12,7 +12,7 @@
 //! Windows has no mode bits. A newly created file inherits its parent's ACL,
 //! which under a user's profile is usually the user, SYSTEM and Administrators
 //! — usually being the operative word, because it is whatever the parent had,
-//! and a data directory relocated by `FURY_HOME` to a shared drive inherits
+//! and a data directory relocated by `XIUMBROWSER_HOME` to a shared drive inherits
 //! whatever THAT has. Nothing warns. The file is created, the agent works, and
 //! the token that unlocks the local API is readable by anyone with access to
 //! the share.
@@ -272,7 +272,7 @@ mod win {
             // shell then refused as a stranger's, and the operator saw
             //
             //     Agent Connection failed: something other than this user's
-            //     agent is holding the Fury pipe
+            //     agent is holding the XiumBrowser pipe
             //
             // about the agent it had itself just started. Reported 09.09.2026.
             // Naming the owner makes it the same SID however the process was
@@ -340,7 +340,7 @@ mod win {
         /// a data directory of 225 000 files took 21 s to start against well
         /// under one second empty. A tester with 150+ profiles updated to
         /// 0.8.5; the shell gave up after 4 s and started another agent, each
-        /// new one walking the same tree, and he found dozens of fury-agent.exe
+        /// new one walking the same tree, and he found dozens of xiumbrowser-agent.exe
         /// and no profiles. Reading one descriptor touches only the directory.
         ///
         /// Any doubt answers false, and false only costs the walk.
@@ -502,7 +502,7 @@ mod win {
     /// Hangs up unless the thing just opened belongs to us.
     ///
     /// The squatting check from `ipc`. A pipe name is machine-wide and
-    /// guessable, so another account can create `\\.\pipe\fury-…` before the
+    /// guessable, so another account can create `\\.\pipe\xiumbrowser-…` before the
     /// agent starts and answer the shell's questions. The owner of a kernel
     /// object is set at creation from the creator's token and cannot be forged
     /// by a caller who is not us, so comparing it to our own SID settles it.
@@ -570,7 +570,7 @@ mod win {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "something other than this user's agent is holding the Fury pipe \
+                    "something other than this user's agent is holding the XiumBrowser pipe \
                      (it belongs to {held_by}) — refusing to talk to it"
                 ),
             ));
@@ -600,7 +600,7 @@ mod tests {
     fn a_restricted_file_is_still_readable_by_us() {
         // The check that matters on both platforms and the one a wrong DACL
         // fails: locking a file down must not lock US out of it.
-        let dir = std::env::temp_dir().join(format!("fury-perms-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-perms-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         owner_only_dir(&dir).unwrap();
 
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn and_nobody_else_can_read_it() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("fury-perms2-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-perms2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("token");
         std::fs::write(&file, b"secret").unwrap();

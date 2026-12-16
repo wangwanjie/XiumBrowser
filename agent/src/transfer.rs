@@ -36,10 +36,10 @@ use crate::store::{Profile, Proxy, Store};
 /// Magic and version. Read before anything else, so a file from a later
 /// version says so instead of failing as "wrong passphrase" — which is the
 /// error people spend an hour on.
-const MAGIC: &[u8; 8] = b"FURY-EX2";
+const MAGIC: &[u8; 8] = b"XIUM-EX2";
 /// The first format. Same layout, weaker key derivation — see `derive_key`.
 /// Still read, never written: a file someone exported last month has to open.
-const MAGIC_V1: &[u8; 8] = b"FURY-EX1";
+const MAGIC_V1: &[u8; 8] = b"XIUM-EX1";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
 
@@ -183,7 +183,7 @@ pub async fn export_project(
                     append_bytes(
                         &mut archive,
                         &prefix.join(crate::rekey::KEY_MARKER).to_string_lossy(),
-                        fury_shared::keys::key_fingerprint(&key).as_bytes(),
+                        xiumbrowser_shared::keys::key_fingerprint(&key).as_bytes(),
                     )?;
                 }
             }
@@ -213,7 +213,7 @@ pub async fn export_project(
     // The file is the accounts. Not readable by anyone else, even for the
     // moment it sits in a Downloads folder — which on Windows is exactly where
     // an inherited ACL is least predictable.
-    let _ = fury_platform::perms::owner_only_file(dest);
+    let _ = xiumbrowser_platform::perms::owner_only_file(dest);
     Ok(out.len() as u64)
 }
 
@@ -233,10 +233,10 @@ pub async fn import_project(
     let version = match raw.get(..MAGIC.len()) {
         Some(m) if m == MAGIC => Version::V2,
         Some(m) if m == MAGIC_V1 => Version::V1,
-        _ => anyhow::bail!("this is not a Fury export file"),
+        _ => anyhow::bail!("this is not a XiumBrowser export file"),
     };
     if raw.len() < MAGIC.len() + SALT_LEN + NONCE_LEN {
-        anyhow::bail!("this is not a Fury export file");
+        anyhow::bail!("this is not a XiumBrowser export file");
     }
 
     let salt = &raw[MAGIC.len()..MAGIC.len() + SALT_LEN];
@@ -369,9 +369,9 @@ fn derive_key(passphrase: &str, salt: &[u8], version: Version) -> anyhow::Result
         Version::V1 => Argon2::default(),
         Version::V2 => {
             let params = argon2::Params::new(
-                fury_shared::keys::KDF_MEMORY_KIB,
-                fury_shared::keys::KDF_PASSES,
-                fury_shared::keys::KDF_LANES,
+                xiumbrowser_shared::keys::KDF_MEMORY_KIB,
+                xiumbrowser_shared::keys::KDF_PASSES,
+                xiumbrowser_shared::keys::KDF_LANES,
                 Some(32),
             )
             .map_err(|e| anyhow::anyhow!("bad Argon2 parameters: {e}"))?;
@@ -432,7 +432,7 @@ fn append_bytes<W: Write>(
 
 /// Where a path typed into the export or import field points.
 ///
-/// The field used to be prefilled with a bare `Project.fury`, and a bare name
+/// The field used to be prefilled with a bare `Project.xiumbrowser`, and a bare name
 /// is relative to the agent's working directory: whatever the launcher handed
 /// it, a place nobody would look for the file and, launched from Finder, `/`,
 /// where writing fails. A person who types a name means "put it somewhere I
@@ -544,7 +544,7 @@ mod tests {
         // A stale marker on disk must not travel instead of the real one.
         std::fs::write(src_dir(&id).join(crate::rekey::KEY_MARKER), "stale").unwrap();
 
-        let out = dir.join("x.fury");
+        let out = dir.join("x.xiumbrowser");
         export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core)
             .await
             .unwrap();
@@ -560,7 +560,7 @@ mod tests {
         assert_eq!(other.local_cookie_key(&new_id).await.unwrap(), Some(key));
         assert_eq!(
             std::fs::read_to_string(dst(&new_id).join(crate::rekey::KEY_MARKER)).unwrap(),
-            fury_shared::keys::key_fingerprint(&key)
+            xiumbrowser_shared::keys::key_fingerprint(&key)
         );
         assert!(dst(&new_id).join("Default/Network/Cookies").is_file());
     }
@@ -576,7 +576,7 @@ mod tests {
         let root = dir.join("src");
         let src_dir = move |pid: &str| root.join(pid);
         jar_with(&src_dir(&id), &[b"v10\x01\x02"]).await;
-        let out = dir.join("x.fury");
+        let out = dir.join("x.xiumbrowser");
         let err = export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core)
             .await
             .unwrap_err();
@@ -660,7 +660,7 @@ mod tests {
         std::fs::create_dir_all(profile_dir(&id)).unwrap();
         std::fs::write(profile_dir(&id).join("Cookies"), b"warm").unwrap();
 
-        let out = dir.join("export.fury");
+        let out = dir.join("export.xiumbrowser");
         export_project(&s, &project, &out, "correct horse battery", true, profile_dir.clone(), &no_core)
             .await
             .unwrap();
@@ -721,7 +721,7 @@ mod tests {
         s.upsert_profile(&p).await.unwrap();
 
         let nowhere = |_: &str| dir.join("nope");
-        let out = dir.join("x.fury");
+        let out = dir.join("x.xiumbrowser");
         export_project(&s, &project, &out, "correct horse battery", false, nowhere, &no_core)
             .await
             .unwrap();
@@ -755,7 +755,7 @@ mod tests {
         let (s, dir) = store().await;
         let project = s.default_project().await.unwrap();
         s.upsert_profile(&profile(&project, "a")).await.unwrap();
-        let out = dir.join("x.fury");
+        let out = dir.join("x.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
 
         export_project(&s, &project, &out, "the right one", false, nowhere, &no_core)
@@ -772,7 +772,7 @@ mod tests {
         let (s, dir) = store().await;
         let project = s.default_project().await.unwrap();
         s.upsert_profile(&profile(&project, "a")).await.unwrap();
-        let out = dir.join("x.fury");
+        let out = dir.join("x.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
         export_project(&s, &project, &out, "a good passphrase", false, nowhere, &no_core)
             .await
@@ -792,7 +792,7 @@ mod tests {
     async fn a_short_passphrase_is_refused_before_anything_is_written() {
         let (s, dir) = store().await;
         let project = s.default_project().await.unwrap();
-        let out = dir.join("short.fury");
+        let out = dir.join("short.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
         assert!(export_project(&s, &project, &out, "abc", false, nowhere, &no_core).await.is_err());
         assert!(!out.exists(), "a refused export still wrote a file");
@@ -801,37 +801,37 @@ mod tests {
     #[tokio::test]
     async fn a_foreign_file_is_named_as_such() {
         let (s, dir) = store().await;
-        let out = dir.join("notours.fury");
+        let out = dir.join("notours.xiumbrowser");
         std::fs::write(&out, b"PK\x03\x04 this is a zip").unwrap();
         let err = import_project(&s, &out, "whatever", |_| dir.join("nope"))
             .await
             .unwrap_err();
         // Not "wrong passphrase" — that is the error people spend an hour on.
-        assert!(err.to_string().contains("not a Fury export"), "{err}");
+        assert!(err.to_string().contains("not a XiumBrowser export"), "{err}");
     }
 
     #[test]
     fn a_bare_name_lands_in_downloads_not_the_agents_cwd() {
         let home = crate::tmp::TempDir::new("home");
         // No Downloads folder: home itself.
-        assert_eq!(resolve_in("p.fury", Some(&*home)).unwrap(), home.join("p.fury"));
+        assert_eq!(resolve_in("p.xiumbrowser", Some(&*home)).unwrap(), home.join("p.xiumbrowser"));
         std::fs::create_dir(home.join("Downloads")).unwrap();
         assert_eq!(
-            resolve_in("  p.fury ", Some(&*home)).unwrap(),
-            home.join("Downloads").join("p.fury")
+            resolve_in("  p.xiumbrowser ", Some(&*home)).unwrap(),
+            home.join("Downloads").join("p.xiumbrowser")
         );
         assert_eq!(
-            resolve_in("sub/p.fury", Some(&*home)).unwrap(),
-            home.join("Downloads").join("sub/p.fury")
+            resolve_in("sub/p.xiumbrowser", Some(&*home)).unwrap(),
+            home.join("Downloads").join("sub/p.xiumbrowser")
         );
     }
 
     #[test]
     fn tilde_is_home_and_absolute_is_kept() {
         let home = crate::tmp::TempDir::new("home");
-        assert_eq!(resolve_in("~/Desktop/p.fury", Some(&*home)).unwrap(), home.join("Desktop/p.fury"));
-        assert_eq!(resolve_in("~\\p.fury", Some(&*home)).unwrap(), home.join("p.fury"));
-        let abs = home.join("elsewhere.fury");
+        assert_eq!(resolve_in("~/Desktop/p.xiumbrowser", Some(&*home)).unwrap(), home.join("Desktop/p.xiumbrowser"));
+        assert_eq!(resolve_in("~\\p.xiumbrowser", Some(&*home)).unwrap(), home.join("p.xiumbrowser"));
+        let abs = home.join("elsewhere.xiumbrowser");
         let abs_s = abs.display().to_string();
         assert_eq!(resolve_in(&abs_s, None).unwrap(), abs);
         assert!(user_file_path("   ").is_err());

@@ -166,7 +166,7 @@ test('a capture in a browser that answers nothing still finishes, and twice', as
   const p = load(hungBrowser(log), 100);
   for (let run = 0; run < 2; run++) {
     const started = Date.now();
-    const d = await p.furyProbe();
+    const d = await p.xiumbrowserProbe();
     assert.ok(Date.now() - started < 1000, 'inside the longest deadline');
     assert.equal(d.__capture.status, 'partial');
     for (const k of ['clientHints', 'webgpu', 'mediaDevices', 'drm', 'webrtc', 'permissions',
@@ -186,7 +186,7 @@ test('an answer after the end changes nothing', async () => {
   const p = load({
     navigator: { getBattery: () => new Promise((r) => setTimeout(() => r({ level: 1 }), 400)) },
   }, 100);
-  const d = await p.furyProbe();
+  const d = await p.xiumbrowserProbe();
   const before = JSON.stringify(d);
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(JSON.stringify(d), before);

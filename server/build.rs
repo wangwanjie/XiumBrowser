@@ -9,7 +9,7 @@
 //! copies the migration, builds nothing, restarts, and runs the old set.
 //!
 //! It happened, on the first server this was deployed to. The file was in
-//! /opt/fury/src/server/migrations, the binary was fresh by every timestamp
+//! /opt/xiumbrowser/src/server/migrations, the binary was fresh by every timestamp
 //! cargo looks at, and the schema was one migration behind with no error
 //! anywhere: `_sqlx_migrations` simply stopped at 6. Nothing in the build, the
 //! service log or the deploy output said so, because from every one of their

@@ -41,11 +41,11 @@ use super::{client, os_word, send_json, Detail, Summary};
 
 pub const API: &str = "https://api.gologin.com";
 
-/// `FURY_GOLOGIN_API` points the import at a stand-in for end-to-end tests.
+/// `XIUMBROWSER_GOLOGIN_API` points the import at a stand-in for end-to-end tests.
 /// An environment variable of the agent's own process, so only whoever starts
 /// the agent can set it; a page or a peer cannot.
 pub(crate) fn base() -> String {
-    std::env::var("FURY_GOLOGIN_API").unwrap_or_else(|_| API.to_string())
+    std::env::var("XIUMBROWSER_GOLOGIN_API").unwrap_or_else(|_| API.to_string())
 }
 
 async fn get(client: &reqwest::Client, base: &str, path: &str, token: &str) -> Result<Value> {
@@ -247,7 +247,7 @@ mod tests {
         assert_eq!(line.as_deref(), Some("socks5://u@x:p:a%ss@5.6.7.8:1080"));
         assert_eq!(note, None);
         // and the paste parser reads it back
-        let parsed = fury_shared::proxy_list::parse_line(line.as_deref().unwrap()).unwrap();
+        let parsed = xiumbrowser_shared::proxy_list::parse_line(line.as_deref().unwrap()).unwrap();
         assert_eq!(parsed.host, "5.6.7.8");
         assert_eq!(parsed.port, 1080);
         assert_eq!(parsed.username.as_deref(), Some("u@x"));

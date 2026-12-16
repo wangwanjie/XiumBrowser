@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-"""What each checker concluded, one run per column-block, and the flags only Fury has.
+"""What each checker concluded, one run per column-block, and the flags only XiumBrowser has.
 
-usage: verdict.py <chrome run> <fury run> [more runs]
-A line marked !! is a flag in a Fury run that the real-Chrome run (the first
+usage: verdict.py <chrome run> <xiumbrowser run> [more runs]
+A line marked !! is a flag in a XiumBrowser run that the real-Chrome run (the first
 argument) does not have: that is a defect. A flag both have is the checker's,
 not ours (see README, "Fires on real Chrome too").
 """
@@ -89,7 +89,7 @@ BAD = re.compile(r"looks like a bot|detected|fail|inconsistent|spoofed|unreliabl
 GOOD = re.compile(r"looks like a person|not detected|no \w+ detected|0 detected|^no failed|no red|no fail|is consistent|: not detected|0% (headless|stealth)|test results: normal|you are human", re.I)
 def bad(x): return bool(BAD.search(x)) and not GOOD.search(x)
 runs=sys.argv[1:]
-only_fury=0
+only_xiumbrowser=0
 for site,fn in P.items():
     print(f"## {site}")
     base=None
@@ -100,7 +100,7 @@ for site,fn in P.items():
         if base is None: base={norm(x) for x in got}
         for x in got:
             new = r!=runs[0] and norm(x) not in base and bad(x)
-            only_fury += new
+            only_xiumbrowser += new
             print(f"  {'!!' if new else '  '}[{r}] {x}")
 # The page's own values, read by sweep.py on example.com: the ones checkers
 # compare, with the window frame worked out (05.12.2026: a frameless window
@@ -119,13 +119,13 @@ for r in runs:
     sig=json.load(open(p))
     got=frame(sig)+[f"chrome keys {sig.get('chromeKeys')} runtime {sig.get('runtime')}", f"plugins {sig.get('plugins')} webdriver {sig.get('webdriver')}", f"docs offline {sig.get('docsOffline')}",
         # document.lastModified against Date, in minutes: 0 in any browser
-        # whose clocks are one; -720 was Fury before patch 0083 (host zone).
+        # whose clocks are one; -720 was XiumBrowser before patch 0083 (host zone).
         f"clock lastModified-Date {sig.get('lmDelta')} min",
         "permissions "+" ".join(f"{k[5:]}={v}" for k,v in sig.items() if k.startswith("perm_"))]
     if base is None: base={norm(x) for x in got}
     for x in got:
         new = r!=runs[0] and norm(x) not in base and ("larger" in x or "frameless" in x or x.startswith(("chrome keys","plugins","permissions","docs offline","clock")))
-        only_fury += new
+        only_xiumbrowser += new
         print(f"  {'!!' if new else '  '}[{r}] {x}")
 
-print(f"\n{only_fury} line(s) differ from real Chrome (!!). Scores and hashes differ by design; read the !! lines.")
+print(f"\n{only_xiumbrowser} line(s) differ from real Chrome (!!). Scores and hashes differ by design; read the !! lines.")

@@ -88,7 +88,7 @@ net/socket/ssl_client_socket_impl.cc:207   SSL_CTX_set_grease_enabled(ctx_, 1);
 `core/patches/series`.
 
 Чего записывать нельзя — что это паритет. Это не паритет: настоящий Chrome 150 поднимает
-HTTP/3 с любым сервером, который его предлагает, а Fury — никогда. Отклонение реальное и
+HTTP/3 с любым сервером, который его предлагает, а XiumBrowser — никогда. Отклонение реальное и
 незакрытое, и со стороны сервера его видит **любой**, кто анонсирует `Alt-Svc` и смотрит,
 апгрейдится ли клиент, а не только Google.
 
@@ -380,7 +380,7 @@ Provider()` (подключено через `custom_location_provider_callback`
 совершенно исправной позиции в конфиге. Поэтому патч возвращает `nullptr` из
 `GetGeolocationSystemPermissionManager()`, когда позиция задана: конструктор уходит в другую
 ветку и записывает `kAllowed`. Оба решения читают один предикат,
-`FuryLocationProvider::ConfiguredFix` — на Apple платформенный провайдер CHECK'ает наличие
+`XiumBrowserLocationProvider::ConfiguredFix` — на Apple платформенный провайдер CHECK'ает наличие
 менеджера, и недостижим он только потому, что кастомный провайдер переводит режим в
 `kCustomOnly`; убрать менеджер, не подставив провайдер, — краш на первом же запросе позиции.
 Разрешение, которое защищает пользователя (пузырь на странице), — слоем выше и не тронуто;
@@ -473,7 +473,7 @@ Provider()` (подключено через `custom_location_provider_callback`
 - `Worklet` (audio/paint/layout).
 
 Практически: конфиг отпечатка должен доезжать до каждого нового процесса-ребёнка. Место —
-патч 0001 и два файла. Браузер читает JSON с унаследованного дескриптора (`--fury-fp-fd=3`,
+патч 0001 и два файла. Браузер читает JSON с унаследованного дескриптора (`--xiumbrowser-fp-fd=3`,
 номер в argv, содержимое — нет) в `content/app/content_main_runner_impl.cc`, а затем
 перепубликовывает его в read-only shared memory и раздаёт детям через
 `base::shared_memory::SharedMemorySwitch` в
@@ -500,7 +500,7 @@ iframe (`same-origin`, `about:blank`, `srcdoc`), `crossContext.disagreementCount
   ВЫКЛЮЧЕНО: ключ `automation.hideTraces`, ненастроенная сборка остаётся честной. Смысл в
   том, что без него оператор выбирает между «автоматизировать аккаунт» и «сохранить его».
 - `cdc_`-переменные ChromeDriver и `document.$cdc_asdjflasutopfhvcZLmcfl_` — **убирать нечего**.
-  Их ставит ChromeDriver, а Fury его не использует. Измерено: `engine.automation.cdcVars` и
+  Их ставит ChromeDriver, а XiumBrowser его не использует. Измерено: `engine.automation.cdcVars` и
   `documentCdc` пусты и у нас, и у чистого Chromium 150, и у настоящего Chrome 150
   (`tools/detect-suite/baselines/*-redacted.json`). Проба снимает их как контроль.
 - `--enable-automation` лончер не передаёт (`agent/src/launcher.rs`), поэтому ни поведения,
@@ -519,7 +519,7 @@ iframe (`same-origin`, `about:blank`, `srcdoc`), `crossContext.disagreementCount
   preview-путь читает свойство собственным `object->Get` в `value-mirror.cc`, мимо любого
   embedder-хука, так что патч на стороне Blink применится, соберётся, слинкуется и всё равно
   потечёт. Покрывает обоих читателей только `v8/src/inspector`, а //v8 — отдельный
-  gclient-проект, из которого нет пути к `//components/fury`. Патч 0301 поэтому не написан, и
+  gclient-проект, из которого нет пути к `//components/xiumbrowser`. Патч 0301 поэтому не написан, и
   это записано, а не сделано наполовину.
 
 Когда пользователь **сознательно** подключается через Local API — CDP включён, и это

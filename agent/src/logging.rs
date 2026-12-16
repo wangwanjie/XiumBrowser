@@ -19,7 +19,7 @@
 //! of when this machine ran profiles. It is capped and it is coarse — `info`,
 //! which is "downloading the core", "the profile closed", not a trace of
 //! browsing — and it can be deleted at any time; the agent makes a new one and
-//! carries on. FURY_LOG=off turns it off entirely.
+//! carries on. XIUMBROWSER_LOG=off turns it off entirely.
 
 use std::path::PathBuf;
 
@@ -39,7 +39,7 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 pub fn start() -> Option<PathBuf> {
     let filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "fury_agent=info".into())
+            .unwrap_or_else(|_| "xiumbrowser_agent=info".into())
     };
 
     // A terminal still gets what it always got. The CLI is used by people who
@@ -47,7 +47,7 @@ pub fn start() -> Option<PathBuf> {
     // not mention would be worse than one that never had a file.
     let to_stderr = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
 
-    let path = match std::env::var("FURY_LOG").as_deref() {
+    let path = match std::env::var("XIUMBROWSER_LOG").as_deref() {
         Ok("off") => None,
         _ => open().ok(),
     };
@@ -101,7 +101,7 @@ fn open() -> std::io::Result<PathBuf> {
     // The data directory is owner-only and this is inside it; said again here
     // because a directory created by this function on a machine where the data
     // directory already existed would otherwise inherit whatever the default is.
-    let _ = fury_platform::perms::owner_only_dir(dir);
+    let _ = xiumbrowser_platform::perms::owner_only_dir(dir);
 
     // Rotation at startup rather than mid-run: the agent is long-lived but not
     // eternal, the check is one stat, and a rotation that can happen while a
@@ -143,10 +143,10 @@ mod tests {
     #[test]
     fn a_log_that_has_grown_past_the_cap_is_kept_as_the_previous_one() {
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join("fury-log-rotate-test");
+        let home = std::env::temp_dir().join("xiumbrowser-log-rotate-test");
         std::fs::remove_dir_all(&home).ok();
         // SAFETY: the mutex above is what makes this single-threaded.
-        unsafe { std::env::set_var("FURY_HOME", &home) };
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
 
         // First run: the directory does not exist yet, which is the ordinary
         // case on a machine that has just installed the application.
@@ -166,7 +166,7 @@ mod tests {
         assert!(previous.exists());
         assert!(!previous.with_extension("log.1").exists());
 
-        unsafe { std::env::remove_var("FURY_HOME") };
+        unsafe { std::env::remove_var("XIUMBROWSER_HOME") };
         std::fs::remove_dir_all(&home).ok();
     }
 }

@@ -86,7 +86,7 @@ async fn fetch(url: &str, target: &Path) -> anyhow::Result<()> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(600))
-        .user_agent(concat!("fury-agent/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
         .build()?;
     let mut response = client.get(url).send().await?.error_for_status()?;
     let dir = target.parent().context("no parent directory")?;

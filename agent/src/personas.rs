@@ -9,10 +9,10 @@
 //! accidentally edit one into an impossible device, which would be a detection
 //! signal rather than a broken feature.
 //!
-//! `FURY_PERSONAS` points at a directory of extra `.json` files for anyone
+//! `XIUMBROWSER_PERSONAS` points at a directory of extra `.json` files for anyone
 //! building their own — they are added to the built-ins, never replace them.
 
-use fury_shared::persona::Persona;
+use xiumbrowser_shared::persona::Persona;
 use serde::Serialize;
 
 /// The chip this Mac calls itself ("Apple M5", "Apple M3 Max"), read once
@@ -77,13 +77,13 @@ pub struct PersonaSummary {
     pub weight: f64,
     pub source: Option<String>,
     /// Not built in: captured on this computer, fetched from the team, or from
-    /// FURY_PERSONAS. The picker lists these apart, above the catalogue, where
+    /// XIUMBROWSER_PERSONAS. The picker lists these apart, above the catalogue, where
     /// a tester expected his own machines to be (13.10.2026).
     pub own: bool,
 }
 
 pub fn catalogue() -> Vec<PersonaSummary> {
-    let builtin: Vec<String> = fury_shared::catalogue::all().into_iter().map(|p| p.id).collect();
+    let builtin: Vec<String> = xiumbrowser_shared::catalogue::all().into_iter().map(|p| p.id).collect();
     let mut personas = all();
     // Commonest first. Sorting here rather than in the table keeps the table
     // grouped by family, which is how it is read and edited.
@@ -109,15 +109,15 @@ pub fn catalogue() -> Vec<PersonaSummary> {
 pub fn all() -> Vec<Persona> {
     // The catalogue lives in the shared crate, where a test refuses to build if
     // any entry describes a machine that cannot exist.
-    let mut out: Vec<Persona> = fury_shared::catalogue::all();
+    let mut out: Vec<Persona> = xiumbrowser_shared::catalogue::all();
 
     // Two places add to it, never replace it: the folder a capture is kept in
-    // when "Use on this computer" is pressed, and FURY_PERSONAS for anyone
+    // when "Use on this computer" is pressed, and XIUMBROWSER_PERSONAS for anyone
     // building their own. The folder came first in a tester's question -- "I
     // took a capture of my machine, how do I use it?" -- and the honest answer
     // then was an environment variable and a reboot.
     load_dir(&crate::paths::personas_dir(), &mut out);
-    if let Ok(dir) = std::env::var("FURY_PERSONAS") {
+    if let Ok(dir) = std::env::var("XIUMBROWSER_PERSONAS") {
         load_dir(std::path::Path::new(&dir), &mut out);
     }
 
@@ -160,7 +160,7 @@ mod tests {
         for p in all() {
             let (Some(webgpu), Some(want)) = (
                 p.gpu.webgpu.as_ref(),
-                fury_shared::dawn_gpu::architecture_for_renderer(&p.gpu.webgl_renderer),
+                xiumbrowser_shared::dawn_gpu::architecture_for_renderer(&p.gpu.webgl_renderer),
             ) else {
                 continue;
             };
@@ -207,7 +207,7 @@ mod tests {
         };
         // CI's macOS runner is a virtual machine whose brand string the
         // renderer refuses to carry (0.7.4: the test failed there, not here).
-        if !fury_shared::persona::plausible_chip(chip) {
+        if !xiumbrowser_shared::persona::plausible_chip(chip) {
             eprintln!("SKIPPED: {chip:?} is not a chip a real Mac reports");
             return;
         }

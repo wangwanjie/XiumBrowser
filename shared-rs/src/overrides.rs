@@ -139,7 +139,7 @@ pub const REAL_WINDOW_MARKER: &str = "window";
 /// compares the frame with.
 ///
 /// Windows only, because only there was it measured (build box, 05.12.2026:
-/// Fury's own frame 16x95 beside Google Chrome's 16x95). On macOS patch
+/// XiumBrowser's own frame 16x95 beside Google Chrome's 16x95). On macOS patch
 /// 0020's history has our build's frame at 143 px against Chrome's 87, and a
 /// Mac persona's 0x87 is what Chrome reports for any Mac window short of full
 /// screen, so the persona's stays there until a Mac is measured.
@@ -345,7 +345,7 @@ impl MachineOverrides {
     /// replaced, validated as a whole.
     ///
     /// `catalogue` is where a GPU donor is looked up — the caller's, because
-    /// the agent knows personas from `FURY_PERSONAS` that the shared crate
+    /// the agent knows personas from `XIUMBROWSER_PERSONAS` that the shared crate
     /// does not.
     ///
     /// Errors are plain sentences, the same shape `validate` produces, so the

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov, devrahmanbd and the Fury authors
-"""Zero-Dependency Profile Warmup for Fury Browser.
+"""Zero-Dependency Profile Warmup for XiumBrowser.
 
 Visits seed targets with human-realistic browsing physics:
 - Smooth cubic Bézier mouse movement with micro-jitters clamped to persona viewport.
@@ -44,7 +44,7 @@ if _self_dir not in sys.path:
     sys.path.insert(0, _self_dir)
 
 from cdp import CDPClient
-from fury import Fury, running
+from xiumbrowser import XiumBrowser, running
 from human import HumanBrowser
 
 DEFAULT_SEEDS = [
@@ -66,11 +66,11 @@ def warm_profile(
     # Warmup always runs foreground. As documented in agent/src/warm.rs: cookies set for a
     # browser shaped differently from the one that will log in later (headless geometry,
     # throttled rendering, hidden visibility state) are worse than none — anti-bot CDNs can
-    # score the mismatch. FURY_BACKGROUND and FURY_HEADLESS are intentionally not checked.
-    fury = Fury(port=port)
+    # score the mismatch. XIUMBROWSER_BACKGROUND and XIUMBROWSER_HEADLESS are intentionally not checked.
+    xiumbrowser = XiumBrowser(port=port)
 
-    log(f"[{profile_id[:8]}] Launching profile via Fury API...")
-    with running(fury, profile_id, cdp=True) as session:
+    log(f"[{profile_id[:8]}] Launching profile via XiumBrowser API...")
+    with running(xiumbrowser, profile_id, cdp=True) as session:
         ws_endpoint = session.get("ws_endpoint")
         if not ws_endpoint:
             log(f"[{profile_id[:8]}] [err] DevTools (CDP) endpoint not exposed by profile launch.")
@@ -160,17 +160,17 @@ def warm_profile(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Warm up Fury profiles using native CDP with zero external dependencies.",
+        description="Warm up XiumBrowser profiles using native CDP with zero external dependencies.",
         add_help=True,
     )
-    parser.add_argument("profile_ids", nargs="*", default=[], help="Fury profile UUID(s) to warm up.")
+    parser.add_argument("profile_ids", nargs="*", default=[], help="XiumBrowser profile UUID(s) to warm up.")
     parser.add_argument("--sites", type=int, default=3, help="Number of seed sites to visit (default: 3).")
     parser.add_argument("--min-dwell", type=float, default=12.0, help="Min seconds per page (default: 12.0).")
     parser.add_argument("--max-dwell", type=float, default=25.0, help="Max seconds per page (default: 25.0).")
     parser.add_argument("--min-gap", type=float, default=15.0, help="Min seconds between profiles (default: 15.0).")
     parser.add_argument("--max-gap", type=float, default=45.0, help="Max seconds between profiles (default: 45.0).")
     parser.add_argument("--no-articles", action="store_true", help="Only visit homepages without following articles.")
-    parser.add_argument("--port", type=int, default=None, help="Fury API port (default: from FURY_API_PORT or 35000).")
+    parser.add_argument("--port", type=int, default=None, help="XiumBrowser API port (default: from XIUMBROWSER_API_PORT or 35000).")
     parser.add_argument("--custom-urls", nargs="+", default=[], help="Seed URLs to warm up against.")
 
     args, unknown = parser.parse_known_args()
@@ -178,8 +178,8 @@ def main() -> int:
         log(f"Note: ignored unrecognized arguments: {unknown}")
 
     target_profiles = list(args.profile_ids)
-    if not target_profiles and os.environ.get("FURY_PROFILE_IDS"):
-        target_profiles = [p.strip() for p in os.environ["FURY_PROFILE_IDS"].split(",") if p.strip()]
+    if not target_profiles and os.environ.get("XIUMBROWSER_PROFILE_IDS"):
+        target_profiles = [p.strip() for p in os.environ["XIUMBROWSER_PROFILE_IDS"].split(",") if p.strip()]
 
     if not target_profiles:
         log("[err] No target profiles specified. Usage: python3 warm_up.py <profile-id> [profile-id-2 ...]")

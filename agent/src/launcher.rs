@@ -14,9 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use fury_platform::Carrier;
+use xiumbrowser_platform::Carrier;
 
-use fury_shared::rbac::LaunchRestrictions;
+use xiumbrowser_shared::rbac::LaunchRestrictions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -66,7 +66,7 @@ pub struct LaunchSpec<'a> {
     ///
     /// Measured on the build box, 07.12.2026, core 0.8.4, 16 public checkers
     /// against Google Chrome 158 in a window: stock headless Chrome is caught
-    /// by most of them ("HeadlessChrome" in the user agent); Fury headless with
+    /// by most of them ("HeadlessChrome" in the user agent); XiumBrowser headless with
     /// its persona and `monitor` showed nothing Chrome did not (run 1207-hl3).
     /// Without `monitor` it was caught on the screen size; see that field.
     /// Not yet measured on macOS.
@@ -83,7 +83,7 @@ pub struct LaunchSpec<'a> {
     /// headless profile shows what the same profile in a window would: the
     /// real monitor, or the screen the profile pins (headless_screen_info).
     /// `None` leaves Chrome's 800x600; ignored without `headless`.
-    pub monitor: Option<fury_platform::display::Monitor>,
+    pub monitor: Option<xiumbrowser_platform::display::Monitor>,
 
     /// The key the core encrypts this profile's cookies with, or `None` to
     /// leave that to the machine's own keychain.
@@ -93,7 +93,7 @@ pub struct LaunchSpec<'a> {
     /// derived from the profile's own key material, so the ciphertext in the
     /// cookie jar can be read wherever the bundle can be opened. Without it, a
     /// colleague unpacking a shared profile cannot decrypt its cookies — and
-    /// Chromium answers that by DELETING them, then Fury packs the empty jar
+    /// Chromium answers that by DELETING them, then XiumBrowser packs the empty jar
     /// and pushes it.
     ///
     /// Travels on its own descriptor, not in the fingerprint config: that
@@ -102,7 +102,7 @@ pub struct LaunchSpec<'a> {
     /// that runs the visited site's code.
     pub os_crypt_key: Option<[u8; 32]>,
 
-    /// The UI locale, one of Chrome's shipped ones. See `fury_shared::locale`.
+    /// The UI locale, one of Chrome's shipped ones. See `xiumbrowser_shared::locale`.
     ///
     /// This is what makes `Intl.DateTimeFormat().resolvedOptions().locale`,
     /// `toLocaleString`, collation and every other ICU-backed answer agree with
@@ -119,7 +119,7 @@ pub struct LaunchSpec<'a> {
 
     /// (profile id, profile name): on macOS the core runs from a copy named
     /// after the profile, so the Dock says which account it is (dock.rs).
-    /// None runs the core as it is, and the Dock says Fury.
+    /// None runs the core as it is, and the Dock says XiumBrowser.
     pub dock_name: Option<(&'a str, &'a str)>,
 }
 
@@ -137,8 +137,8 @@ pub struct LaunchSpec<'a> {
 /// `profile.exit_type` from the profile's Preferences, and when that says
 /// "Crashed" it opens a fresh window with a "Restore pages?" prompt instead
 /// (startup_browser_creator_impl.cc, "could cause a crash loop"). Every way a
-/// Fury browser can end other than closing its own window leaves "Crashed":
-/// the agent killing it after ten seconds of WM_CLOSE, Fury quitting, the
+/// XiumBrowser can end other than closing its own window leaves "Crashed":
+/// the agent killing it after ten seconds of WM_CLOSE, XiumBrowser quitting, the
 /// machine shutting down. Measured 17.11.2026 on Windows, core 157: four tabs,
 /// the process killed, relaunched: one tab, the start page. The same tabs
 /// closed cleanly came back. Reported the same day as "close it and the tabs
@@ -159,7 +159,7 @@ pub fn forget_unclean_exit(user_data_dir: &Path) -> bool {
     profile.insert("exited_cleanly".into(), serde_json::json!(true));
     let Ok(out) = serde_json::to_vec(&prefs) else { return false };
     // Write beside it and rename, so a failure halfway leaves the old file.
-    let tmp = path.with_extension("fury-tmp");
+    let tmp = path.with_extension("xiumbrowser-tmp");
     std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &path)).is_ok()
 }
 
@@ -223,7 +223,7 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
         //
         // What it bought, measured the same day: nothing. With the switch and
         // without it, a browser left alone for 90 seconds opens connections to
-        // the same set of Google addresses. And under Fury every one of those
+        // the same set of Google addresses. And under XiumBrowser every one of those
         // goes through the relay, because --proxy-server points at it and the
         // loopback bypass is removed — so the question was never whether the
         // browser talks, only whose address it talks from.
@@ -292,11 +292,11 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     // A browser started elevated while UAC is on restarts itself through
     // Explorer as the plain user (MaybeAutoDeElevate, chrome_main_delegate.cc)
     // and exits. The new process is Explorer's child, not ours, so it inherits
-    // none of our handles: the config slot named by --fury-fp-file-handle is
+    // none of our handles: the config slot named by --xiumbrowser-fp-file-handle is
     // empty there, and patch 0001 stops it on purpose. Seen in a tester's
     // dumps: the relaunched command line ends in --do-not-de-elevate, which
     // Chrome appends itself; LastError 6 on the read, no File handle with that
-    // number in the process. It happens whenever Fury runs "as administrator",
+    // number in the process. It happens whenever XiumBrowser runs "as administrator",
     // which is why it came and went for him. The browser keeps the rights the
     // agent has; one that loses its persona is the worse outcome.
     #[cfg(windows)]
@@ -313,7 +313,7 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     //
     // Upstream it would also switch off every extension it does not name: the
     // user's Web Store installs and Docs Offline (patch 0907). Patch 0908 stops
-    // that under a Fury config; core/verify/verify-0908.py checks it. Measured
+    // that under a XiumBrowser config; core/verify/verify-0908.py checks it. Measured
     // 05.12.2026 on the Windows core 158 before 0908: the named extension ran,
     // Docs Offline never came.
     if !spec.extensions.is_empty() {
@@ -328,10 +328,10 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     }
 
     if spec.restrictions.lock_devtools {
-        args.push("--fury-lock-devtools".to_string());
+        args.push("--xiumbrowser-lock-devtools".to_string());
     }
     if spec.restrictions.lock_data_export {
-        args.push("--fury-lock-data-export".to_string());
+        args.push("--xiumbrowser-lock-data-export".to_string());
     }
 
     // A background start, and both switches are needed.
@@ -360,7 +360,7 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     }
 
     if spec.background {
-        args.push("--fury-background-window".to_string());
+        args.push("--xiumbrowser-background-window".to_string());
         args.push("--disable-backgrounding-occluded-windows".to_string());
     }
 
@@ -410,7 +410,7 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
 /// screen the reserved strip goes where the OS puts it: the menu bar on top on
 /// a Mac, the taskbar at the bottom elsewhere.
 fn headless_screen_info(
-    monitor: Option<fury_platform::display::Monitor>,
+    monitor: Option<xiumbrowser_platform::display::Monitor>,
     config: &serde_json::Value,
 ) -> Option<String> {
     let screen = &config["screen"];
@@ -444,7 +444,7 @@ fn headless_screen_info(
 /// — a valid persona cannot produce a contradictory config — so what is checked
 /// here is the other failure: a config the core will not understand.
 pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
-    if let Err(missing) = fury_shared::fingerprint::check_core_config(spec.config) {
+    if let Err(missing) = xiumbrowser_shared::fingerprint::check_core_config(spec.config) {
         let msg = missing
             .iter()
             .map(|e| format!("  - {e}"))
@@ -483,7 +483,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
         match crate::dock::named_core(spec.core_binary, id, name) {
             Ok(named) => Some(named),
             Err(e) => {
-                tracing::warn!(error = %e, "running the core under its own name; the Dock will say Fury");
+                tracing::warn!(error = %e, "running the core under its own name; the Dock will say XiumBrowser");
                 None
             }
         }
@@ -497,7 +497,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
     cmd.args(build_args(spec)).stdin(Stdio::null());
 
     // The config arrives as an inherited open file — fd 3 on macOS, a HANDLE on
-    // Windows — which the core reads to EOF (components/fury/fury_config.cc).
+    // Windows — which the core reads to EOF (components/xiumbrowser/xiumbrowser_config.cc).
     // Both carriers have to stay alive until spawn returns: the child gets a
     // copy of the descriptor or handle, but only while this one is open.
     let json = serde_json::to_vec(spec.config)
@@ -528,7 +528,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
 ///
 /// Only the slot is visible in argv — a descriptor number on macOS, a handle
 /// value on Windows. That is the whole point of the carrier; see
-/// `fury_platform::carrier`.
+/// `xiumbrowser_platform::carrier`.
 /// Chromium features every launch turns off, in ONE --disable-features: the
 /// browser keeps only the last of that switch, so a second one would undo the
 /// first.
@@ -537,7 +537,7 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
 ///
 /// KeychainKeyProviderUserDataDirProtection (macOS, on by default from
 /// Chromium 158): for a user-data-dir that is not Chrome's default one -- every
-/// Fury profile -- it marks the keychain's "v10" key unavailable and encrypts
+/// XiumBrowser profile -- it marks the keychain's "v10" key unavailable and encrypts
 /// with a new "v11" key instead. A cookie the browser cannot decrypt is DELETED,
 /// so the first launch on the 0.7.0 core wiped the cookie jar of every local
 /// (non-team) profile on a Mac: reported 26.11.2026 after the update to 0.7.1,
@@ -554,9 +554,9 @@ const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions", "KeychainKeyProvider
 const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions"];
 
 fn carrier_switches(config: &Carrier, oscrypt: Option<&Carrier>) -> Vec<String> {
-    let mut out = vec![config.switch("fury-fp")];
+    let mut out = vec![config.switch("xiumbrowser-fp")];
     if let Some(key) = oscrypt {
-        out.push(key.switch("fury-oscrypt"));
+        out.push(key.switch("xiumbrowser-oscrypt"));
     }
     out
 }
@@ -565,7 +565,7 @@ fn carrier_switches(config: &Carrier, oscrypt: Option<&Carrier>) -> Vec<String> 
 mod tests {
     #[test]
     fn an_unclean_exit_is_forgotten_and_nothing_else_changes() {
-        let root = std::env::temp_dir().join(format!("fury-exit-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("xiumbrowser-exit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Default")).unwrap();
         let prefs = root.join("Default").join("Preferences");
@@ -587,18 +587,18 @@ mod tests {
     }
 
     use super::*;
-    use fury_shared::rbac::{effective, OrgRole, PermSet};
+    use xiumbrowser_shared::rbac::{effective, OrgRole, PermSet};
 
     /// A real derived config, not a hand-written one — these tests exist to
     /// check the thing that actually gets launched.
     fn sample_config() -> serde_json::Value {
-        let persona: fury_shared::persona::Persona = serde_json::from_str(include_str!(
+        let persona: xiumbrowser_shared::persona::Persona = serde_json::from_str(include_str!(
             "../../shared/personas/macos-15-m-series-1728x1117.json"
         ))
         .expect("shipped persona parses");
         persona.derive_core_config(
             1,
-            &fury_shared::persona::ProfileContext {
+            &xiumbrowser_shared::persona::ProfileContext {
                 timezone: "Europe/Berlin".into(),
                 languages: vec!["de-DE".into(), "de".into()],
                 ui_locale: "de".into(),
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_headless_start_gets_the_screen_a_window_would_not_headless_800x600() {
-        let monitor = fury_platform::display::Monitor {
+        let monitor = xiumbrowser_platform::display::Monitor {
             width: 1024, height: 768, device_pixel_ratio: 1.0,
             work_left: 0, work_top: 0, work_right: 0, work_bottom: 40,
         };
@@ -649,7 +649,7 @@ mod tests {
         LaunchSpec {
             dock_name: None,
             extensions: &[],
-            core_binary: Path::new("/nonexistent/Fury"),
+            core_binary: Path::new("/nonexistent/XiumBrowser"),
             user_data_dir: Path::new("/tmp/p"),
             config: cfg,
             relay_port: 41000,
@@ -672,8 +672,8 @@ mod tests {
         let args = build_args(&spec_for(r, &cfg));
 
         assert!(!args.iter().any(|a| a.starts_with("--remote-debugging-port")));
-        assert!(args.iter().any(|a| a == "--fury-lock-devtools"));
-        assert!(args.iter().any(|a| a == "--fury-lock-data-export"));
+        assert!(args.iter().any(|a| a == "--xiumbrowser-lock-devtools"));
+        assert!(args.iter().any(|a| a == "--xiumbrowser-lock-data-export"));
     }
 
     #[test]
@@ -698,16 +698,16 @@ mod tests {
         // Patch 0305 reads the first, and without the second a window under
         // other windows turns its pages hidden: the start would be quiet and
         // the page behind it throttled. Spelled here the way the core spells
-        // it in fury_switches.cc; nothing else checks the two match.
+        // it in xiumbrowser_switches.cc; nothing else checks the two match.
         let cfg = sample_config();
         let mut spec = spec_for(LaunchRestrictions::for_perms(PermSet::full_profile_work()), &cfg);
         let plain = build_args(&spec);
-        assert!(!plain.iter().any(|a| a == "--fury-background-window"));
+        assert!(!plain.iter().any(|a| a == "--xiumbrowser-background-window"));
         assert!(!plain.iter().any(|a| a == "--disable-backgrounding-occluded-windows"));
 
         spec.background = true;
         let quiet = build_args(&spec);
-        assert!(quiet.iter().any(|a| a == "--fury-background-window"));
+        assert!(quiet.iter().any(|a| a == "--xiumbrowser-background-window"));
         assert!(quiet.iter().any(|a| a == "--disable-backgrounding-occluded-windows"));
     }
 
@@ -737,7 +737,7 @@ mod tests {
         // ResourceBundle silently falls back to en-US, leaving the browser
         // formatting in a language the profile never claimed.
         assert_eq!(
-            fury_shared::locale::ui_locale_for(Some(spec.ui_locale)),
+            xiumbrowser_shared::locale::ui_locale_for(Some(spec.ui_locale)),
             spec.ui_locale
         );
     }
@@ -767,11 +767,11 @@ mod tests {
         let config = Carrier::new(b"{}", 3).unwrap();
         let without = carrier_switches(&config, None);
         assert_eq!(without.len(), 1, "{without:?}");
-        assert!(!without.iter().any(|a| a.starts_with("--fury-oscrypt")), "{without:?}");
+        assert!(!without.iter().any(|a| a.starts_with("--xiumbrowser-oscrypt")), "{without:?}");
 
         let key = Carrier::new(&[7u8; 32], 4).unwrap();
         let with = carrier_switches(&config, Some(&key));
-        assert!(with.iter().any(|a| a.starts_with("--fury-oscrypt-")), "{with:?}");
+        assert!(with.iter().any(|a| a.starts_with("--xiumbrowser-oscrypt-")), "{with:?}");
         // And never in argv itself. The whole reason it travels on an inherited
         // file is that `ps` — and Task Manager — are readable by every process
         // on the machine.
@@ -819,8 +819,8 @@ mod tests {
         // Two installed: both switches, same list, comma-separated. Passing
         // --load-extension alone is what current Chrome ignores.
         let dirs = [
-            std::path::PathBuf::from("/p/Fury Extensions/aaaa"),
-            std::path::PathBuf::from("/p/Fury Extensions/bbbb"),
+            std::path::PathBuf::from("/p/XiumBrowser Extensions/aaaa"),
+            std::path::PathBuf::from("/p/XiumBrowser Extensions/bbbb"),
         ];
         let mut spec = spec_for(r, &cfg);
         spec.extensions = &dirs;
@@ -851,8 +851,8 @@ mod tests {
         // The switch is not in build_args any more — it names a slot that only
         // exists once the carrier does. That it is passed at all is
         // `carrier_switches`, tested above; that it carries no payload is
-        // `fury_platform::carrier`.
-        assert!(!joined.contains("--fury-fp-"), "the slot is decided at spawn: {joined}");
+        // `xiumbrowser_platform::carrier`.
+        assert!(!joined.contains("--xiumbrowser-fp-"), "the slot is decided at spawn: {joined}");
     }
 
     #[test]
@@ -860,7 +860,7 @@ mod tests {
         // The exact mistake this guards: handing over FingerprintConfig, whose
         // keys are snake_case, so every lookup in the core misses and the
         // profile silently reports the host machine.
-        let wrong = serde_json::to_value(fury_shared::fingerprint::samples::macos_arm64()).unwrap();
+        let wrong = serde_json::to_value(xiumbrowser_shared::fingerprint::samples::macos_arm64()).unwrap();
         let r = LaunchRestrictions::for_perms(PermSet::full_profile_work());
         let err = spawn(&spec_for(r, &wrong)).unwrap_err();
         assert!(matches!(err, LaunchError::Inconsistent(_)), "got {err:?}");
@@ -877,15 +877,15 @@ mod tests {
 
     #[test]
     fn a_real_canvas_is_a_decision_and_passes_while_a_lost_seed_still_does_not() {
-        use fury_shared::overrides::{CanvasMode, MachineOverrides};
+        use xiumbrowser_shared::overrides::{CanvasMode, MachineOverrides};
         let mut cfg = sample_config();
         MachineOverrides { canvas: Some(CanvasMode::Real), ..Default::default() }.apply_config(&mut cfg);
         assert!(cfg["noise"].get("canvasSeed").is_none());
-        fury_shared::fingerprint::check_core_config(&cfg).expect("real canvas is allowed");
+        xiumbrowser_shared::fingerprint::check_core_config(&cfg).expect("real canvas is allowed");
 
         // The marker is what makes it allowed; the same config without it is
         // the forgotten seed the check exists for.
         cfg["noise"].as_object_mut().unwrap().remove("canvas");
-        assert!(fury_shared::fingerprint::check_core_config(&cfg).is_err());
+        assert!(xiumbrowser_shared::fingerprint::check_core_config(&cfg).is_err());
     }
 }

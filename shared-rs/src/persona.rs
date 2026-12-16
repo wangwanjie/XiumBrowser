@@ -194,7 +194,7 @@ pub struct PersonaGpu {
     /// has its own extensions (EXT_color_buffer_float, OES_draw_buffers_indexed)
     /// and drops the ones WebGL2 made core. With one list for both, the core
     /// answered a WebGL2 context with the 18 names the two happened to share
-    /// (ctx-fury baseline, Windows persona); a real Chrome on the same machine
+    /// (ctx-xiumbrowser baseline, Windows persona); a real Chrome on the same machine
     /// lists 32.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub webgl1_extensions: Vec<String>,
@@ -295,7 +295,7 @@ pub struct ProfileContext {
     /// this copy exists so the config is a faithful record of what the profile
     /// claims rather than a partial one.
     ///
-    /// Measured: tools/detect-suite/baselines/final.json is a Fury capture with
+    /// Measured: tools/detect-suite/baselines/final.json is a XiumBrowser capture with
     /// `navigator.languages = en-US,en`, a Windows persona and America/New_York
     /// — reporting `locale.locale = ru` and formatting numbers `123 456,789`,
     /// because the core inherited the developer's Mac locale. Timezone and
@@ -340,7 +340,7 @@ fn sub_seed(seed: u64, purpose: &str) -> u32 {
         h = mix(h ^ u64::from(*byte));
     }
     // Masked to 31 bits because the core reads these through
-    // FuryConfig::GetInt, which is base::Value's int — 32-bit and SIGNED. A
+    // XiumBrowserConfig::GetInt, which is base::Value's int — 32-bit and SIGNED. A
     // seed above 2^31 does not clamp or error there; GetIfInt returns nullopt,
     // GetCanvasNoiseSeed answers false, and the surface is left entirely
     // unnoised while every log line still says the profile is configured.
@@ -442,7 +442,7 @@ impl Persona {
 
     /// Builds the JSON the patched core reads.
     ///
-    /// Key paths match what components/fury reads and what
+    /// Key paths match what components/xiumbrowser reads and what
     /// tools/detect-suite/probe.js dumps, so a capture from a real machine can
     /// be turned into a persona and back without translation.
     pub fn derive_core_config(&self, seed: u64, ctx: &ProfileContext) -> serde_json::Value {
@@ -679,7 +679,7 @@ impl Persona {
         });
 
         // Only when there is one. An absent key is what tells the core to leave
-        // the platform provider alone — see FuryLocationProvider::MaybeCreate.
+        // the platform provider alone — see XiumBrowserLocationProvider::MaybeCreate.
         if let Some((lat, lng)) = ctx.geolocation {
             config["geolocation"] = serde_json::json!({
                 "latitude": lat,
@@ -698,7 +698,7 @@ impl Persona {
         // says so with `cdp`, and that is a different decision.
         config["automation"] = serde_json::json!({ "hideTraces": true });
 
-        // Not a persona property — a consequence of how Fury reaches the
+        // Not a persona property — a consequence of how XiumBrowser reaches the
         // network, and true for every profile because every profile goes
         // through the relay.
         //

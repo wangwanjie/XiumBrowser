@@ -41,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 /// The key in a bookmark node's `meta_info` that names the set it came from.
-const MARK: &str = "fury_set";
+const MARK: &str = "xiumbrowser_set";
 const MAX_DEPTH: usize = 8;
 const MAX_NODES: usize = 2000;
 
@@ -206,7 +206,7 @@ fn chrome_now() -> String {
 /// launch which changes nothing writes the file it read.
 fn guid(set: &str, path: &str) -> String {
     use sha2::Digest;
-    let h = sha2::Sha256::digest(format!("fury-bookmark\n{set}\n{path}").as_bytes());
+    let h = sha2::Sha256::digest(format!("xiumbrowser-bookmark\n{set}\n{path}").as_bytes());
     let mut b = [0u8; 16];
     b.copy_from_slice(&h[..16]);
     // The version and variant bits of a random UUID: Chromium rejects a guid
@@ -333,7 +333,7 @@ pub fn apply(profile_dir: &Path, sets: &[Set], profile_id: &str) -> anyhow::Resu
     }
 
     std::fs::create_dir_all(path.parent().expect("the file is inside Default"))?;
-    let tmp = path.with_extension("fury.tmp");
+    let tmp = path.with_extension("xiumbrowser.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?)?;
     std::fs::rename(&tmp, &path)?;
     Ok(true)
@@ -491,15 +491,15 @@ mod tests {
     /// Writes a profile directory for a real browser to read, which is the
     /// only way to know the file is one Chromium takes:
     ///
-    ///     FURY_TEST_BOOKMARKS_DIR=<empty dir> cargo test -p fury-agent bookmarks -- --ignored
+    ///     XIUMBROWSER_TEST_BOOKMARKS_DIR=<empty dir> cargo test -p xiumbrowser-agent bookmarks -- --ignored
     ///
     /// then start a core on that directory and look at chrome://bookmarks.
     /// Done 10.11.2026 on core 157: both sets on the bar, folders nested, the
     /// marks still in the file after the browser rewrote it.
     #[test]
-    #[ignore = "writes a profile for a real core: set FURY_TEST_BOOKMARKS_DIR"]
+    #[ignore = "writes a profile for a real core: set XIUMBROWSER_TEST_BOOKMARKS_DIR"]
     fn a_profile_for_a_real_browser_to_read() {
-        let dir = PathBuf::from(std::env::var("FURY_TEST_BOOKMARKS_DIR").expect("FURY_TEST_BOOKMARKS_DIR"));
+        let dir = PathBuf::from(std::env::var("XIUMBROWSER_TEST_BOOKMARKS_DIR").expect("XIUMBROWSER_TEST_BOOKMARKS_DIR"));
         let sets = [
             set("a", &["p"], vec![folder("Work", vec![link("Mail", "https://mail.example/"), folder("Deep", vec![link("X", "https://x.example/")])])]),
             Set { all_profiles: true, ..set("b", &[], vec![link("Everywhere", "https://everywhere.example/")]) },

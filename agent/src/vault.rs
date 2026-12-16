@@ -13,7 +13,7 @@
 //!
 //! So the secret columns are sealed with a key that lives in the OS keychain
 //! rather than beside them. What that buys is real but bounded, and worth
-//! stating plainly: a copied `fury.db` is now useless on its own. It is not a
+//! stating plainly: a copied `xiumbrowser.db` is now useless on its own. It is not a
 //! defence against a process running as this user, which can ask the keychain
 //! for the key exactly as the agent does.
 //!
@@ -35,9 +35,10 @@ use base64::Engine;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
-const SERVICE: &str = "dev.fury.agent";
+// XiumBrowser：钥匙串条目归属本应用（前缀 PREFIX 是密文格式标记，保持不变）
+const SERVICE: &str = "cn.vanjay.XiumBrowser.agent";
 const ACCOUNT: &str = "vault-key";
-const PREFIX: &str = "fury:v1:";
+const PREFIX: &str = "xiumbrowser:v1:";
 const NONCE_LEN: usize = 24;
 
 /// The machine key, created on first use.
@@ -58,7 +59,7 @@ const NONCE_LEN: usize = 24;
 /// A failed read is remembered too, so a refused keychain does not put its
 /// dialog up again at every list refresh -- but only until `retry`. It used to
 /// be remembered for the life of the process: one dismissed dialog after an
-/// update and every sealed proxy password read back as empty until Fury was
+/// update and every sealed proxy password read back as empty until XiumBrowser was
 /// restarted, with nothing on screen to say so (tester, 15.10.2026).
 pub struct Vault {
     key: std::sync::Mutex<Key>,

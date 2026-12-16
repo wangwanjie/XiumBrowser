@@ -25,7 +25,7 @@
 //!      explicitly here, to this user's own SID and SYSTEM, so that what is
 //!      granted is a decision rather than a default.
 //!
-//!   2. Pipe names live in ONE machine-wide namespace. `\\.\pipe\fury-…` is a
+//!   2. Pipe names live in ONE machine-wide namespace. `\\.\pipe\xiumbrowser-…` is a
 //!      name another account can create first, and then the shell connects to
 //!      the squatter and believes its answers. Two halves to that: the server
 //!      passes `first_pipe_instance(true)` so it refuses to be the second
@@ -86,7 +86,7 @@ impl std::fmt::Display for Endpoint {
 /// developer's real agent — which it otherwise would, and would then launch
 /// browsers in the developer's own profiles.
 ///
-/// `FURY_SOCKET` overrides it, which is how the tests get their own.
+/// `XIUMBROWSER_SOCKET` overrides it, which is how the tests get their own.
 ///
 /// On Unix the address is a path, and it is deliberately NOT under the data
 /// directory. `sockaddr_un.sun_path` holds about 104 bytes on macOS and bind()
@@ -100,32 +100,32 @@ impl std::fmt::Display for Endpoint {
 /// limit is 256 characters, the location is a namespace rather than a
 /// directory, and privacy comes from the DACL rather than from where it sits.
 pub fn endpoint(tag: &str) -> Endpoint {
-    if let Ok(explicit) = std::env::var("FURY_SOCKET") {
+    if let Ok(explicit) = std::env::var("XIUMBROWSER_SOCKET") {
         if !explicit.is_empty() {
             return Endpoint(explicit.into());
         }
     }
 
-    named(&format!("fury-{tag}"))
+    named(&format!("xiumbrowser-{tag}"))
 }
 
-/// Where the desktop shell listens for `fury-agent mcp`, for an installation
+/// Where the desktop shell listens for `xiumbrowser-agent mcp`, for an installation
 /// identified by `tag`: the one thing an assistant needs that the agent does
 /// not have, a team profile, whose lock and keys live in the shell.
 ///
 /// Its own address beside the agent's, with the same privacy (`Listener::bind`
-/// makes both owner-only). `FURY_SHELL_SOCKET` overrides it; with only
-/// `FURY_SOCKET` set, as the tests set it, it sits beside that one, so a test
+/// makes both owner-only). `XIUMBROWSER_SHELL_SOCKET` overrides it; with only
+/// `XIUMBROWSER_SOCKET` set, as the tests set it, it sits beside that one, so a test
 /// shell never answers for the real one.
 pub fn shell_endpoint(tag: &str) -> Endpoint {
-    for (var, suffix) in [("FURY_SHELL_SOCKET", ""), ("FURY_SOCKET", ".shell")] {
+    for (var, suffix) in [("XIUMBROWSER_SHELL_SOCKET", ""), ("XIUMBROWSER_SOCKET", ".shell")] {
         if let Ok(explicit) = std::env::var(var) {
             if !explicit.is_empty() {
                 return Endpoint(format!("{explicit}{suffix}").into());
             }
         }
     }
-    named(&format!("fury-shell-{tag}"))
+    named(&format!("xiumbrowser-shell-{tag}"))
 }
 
 fn named(name: &str) -> Endpoint {
@@ -345,7 +345,7 @@ impl Listener {
                     io::Error::new(
                         io::ErrorKind::AddrInUse,
                         format!(
-                            "another fury-agent is already running on this machine ({endpoint})"
+                            "another xiumbrowser-agent is already running on this machine ({endpoint})"
                         ),
                     )
                 } else {

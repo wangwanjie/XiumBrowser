@@ -9,15 +9,15 @@
 // the way the desktop shell drives it, and through the browser's DevTools
 // protocol for what a person would click.
 //
-// Started by tools/team-e2e/run.sh, which brings up PostgreSQL, fury-server and
-// two agents with separate FURY_HOMEs. Run directly, it expects:
+// Started by tools/team-e2e/run.sh, which brings up PostgreSQL, xiumbrowser-server and
+// two agents with separate XIUMBROWSER_HOMEs. Run directly, it expects:
 //
-//   FURY_E2E_SERVER   http://127.0.0.1:18080 (FURY_OPEN_SIGNUP=1)
-//   FURY_E2E_SOCK_A   agent A's socket (FURY_SOCKET)
-//   FURY_E2E_SOCK_B   agent B's socket
-//   FURY_E2E_HOME_A   agent A's FURY_HOME, for its log and profile directory
-//   FURY_E2E_HOME_B   agent B's FURY_HOME
-//   FURY_E2E_BUNDLES  the server's FURY_BUNDLE_DIR, to measure what was stored
+//   XIUMBROWSER_E2E_SERVER   http://127.0.0.1:18080 (XIUMBROWSER_OPEN_SIGNUP=1)
+//   XIUMBROWSER_E2E_SOCK_A   agent A's socket (XIUMBROWSER_SOCKET)
+//   XIUMBROWSER_E2E_SOCK_B   agent B's socket
+//   XIUMBROWSER_E2E_HOME_A   agent A's XIUMBROWSER_HOME, for its log and profile directory
+//   XIUMBROWSER_E2E_HOME_B   agent B's XIUMBROWSER_HOME
+//   XIUMBROWSER_E2E_BUNDLES  the server's XIUMBROWSER_BUNDLE_DIR, to measure what was stored
 //
 // What it does NOT cover, said so it is not trusted for more: both machines are
 // one person signed in twice, not a colleague invited with a narrower role, and
@@ -34,19 +34,19 @@ const env = (k) => {
   if (!v) throw new Error(`${k} is not set; see the top of this file`);
   return v;
 };
-const SERVER = env("FURY_E2E_SERVER");
-const BUNDLES = env("FURY_E2E_BUNDLES");
+const SERVER = env("XIUMBROWSER_E2E_SERVER");
+const BUNDLES = env("XIUMBROWSER_E2E_BUNDLES");
 const MACHINES = {
-  A: { sock: env("FURY_E2E_SOCK_A"), home: env("FURY_E2E_HOME_A") },
-  B: { sock: env("FURY_E2E_SOCK_B"), home: env("FURY_E2E_HOME_B") },
+  A: { sock: env("XIUMBROWSER_E2E_SOCK_A"), home: env("XIUMBROWSER_E2E_HOME_A") },
+  B: { sock: env("XIUMBROWSER_E2E_SOCK_B"), home: env("XIUMBROWSER_E2E_HOME_B") },
 };
-const PERSONA = process.env.FURY_E2E_PERSONA ||
+const PERSONA = process.env.XIUMBROWSER_E2E_PERSONA ||
   (process.platform === "darwin" ? "macos-m2-1512x982" : "win11-rtx3060-1920x1080");
 // No window at all (the Local API's "headless"), for a run on a computer
 // someone is working at. The Dock check is skipped: there is no Dock icon.
-const HEADLESS = process.env.FURY_E2E_HEADLESS === "1";
+const HEADLESS = process.env.XIUMBROWSER_E2E_HEADLESS === "1";
 // A page that answers anywhere and sets nothing of its own.
-const SITE = process.env.FURY_E2E_SITE || "https://example.com/";
+const SITE = process.env.XIUMBROWSER_E2E_SITE || "https://example.com/";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.now();
@@ -331,12 +331,12 @@ function storedBytes(t) {
 //            by hand only when the agent was not running the browser. Until
 //            01.10.2026 it released the lock and did nothing else; the browser
 //            stayed open, and closing it later was refused "not locked by
-//            you". FURY_E2E_OLD_STOP=1 does it the old way, to see that again.
+//            you". XIUMBROWSER_E2E_OLD_STOP=1 does it the old way, to see that again.
 async function close(t, run, how) {
   const before = logSize(run.machine);
   const v0 = await serverVersion(t);
   const started = now();
-  const oldStop = how === "button" && process.env.FURY_E2E_OLD_STOP === "1";
+  const oldStop = how === "button" && process.env.XIUMBROWSER_E2E_OLD_STOP === "1";
   if (how === "agent") {
     await ipc(run.machine, "profile.stop", { id: t.profileId });
   } else if (how === "button" && !oldStop) {
@@ -430,7 +430,7 @@ async function main() {
     // dock.rs: the core runs from a copy named after the profile.
     const { execFileSync } = await import("node:child_process");
     const dock = execFileSync("osascript", ["-e", 'tell application "System Events" to get name of every UI element of list 1 of process "Dock"']).toString();
-    claim(dock.split(",").map((x) => x.trim()).includes("e2e team profile"), "the Dock names the profile, not Fury");
+    claim(dock.split(",").map((x) => x.trim()).includes("e2e team profile"), "the Dock names the profile, not XiumBrowser");
   }
   await work(a.cdp, "one");
   await setPref(a.cdp, "bookmark_bar.show_on_all_tabs", true);
@@ -554,7 +554,7 @@ async function main() {
     const run = await launch(t, "A");
     run.cdp.close();
     const v0 = await serverVersion(t);
-    const WARM_SITE = process.env.FURY_E2E_WARM_SITE || "https://httpbin.org/cookies/set?fury_warm=1";
+    const WARM_SITE = process.env.XIUMBROWSER_E2E_WARM_SITE || "https://httpbin.org/cookies/set?xiumbrowser_warm=1";
     const out = await ipc("A", "warm.start", {
       profile_ids: [t.profileId],
       names: { [t.profileId]: "e2e team profile" },
@@ -593,7 +593,7 @@ async function main() {
     }
     const b8 = await launch(t, "B");
     const { cookies } = await b8.cdp.send("Storage.getCookies");
-    claim(cookies.some((k) => k.name === "fury_warm"), "B has the cookie the warm-up collected on A");
+    claim(cookies.some((k) => k.name === "xiumbrowser_warm"), "B has the cookie the warm-up collected on A");
     await close(t, b8, "agent");
   }
 
@@ -670,7 +670,7 @@ async function main() {
     s = await seen(cdp, "two");
     claim(s.bookmark && s.cookie, `and those made on B (${JSON.stringify(s)})`);
     const { cookies } = await cdp.send("Storage.getCookies");
-    claim(cookies.some((k) => k.name === "fury_warm"), "and the cookie the warm-up collected");
+    claim(cookies.some((k) => k.name === "xiumbrowser_warm"), "and the cookie the warm-up collected");
     cdp.close();
     await ipc("A", "profile.stop", { id: taken.id });
   }

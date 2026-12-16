@@ -72,7 +72,7 @@ static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0)
 
 fn unique_name() -> String {
     format!(
-        "fury-fp-{}-{}",
+        "xiumbrowser-fp-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     )
@@ -116,16 +116,16 @@ impl Carrier {
 
     /// The switch that tells the core where to look.
     ///
-    /// `stem` is the family — `"fury-fp"` yields `--fury-fp-fd=3` on Unix and
-    /// `--fury-fp-file-handle=1234` on Windows.
+    /// `stem` is the family — `"xiumbrowser-fp"` yields `--xiumbrowser-fp-fd=3` on Unix and
+    /// `--xiumbrowser-fp-file-handle=1234` on Windows.
     ///
     /// Three names for two things, and the third one is not tidiness. The core
-    /// ALREADY has a `--fury-fp-handle`: patch 0001 uses it to hand children a
+    /// ALREADY has a `--xiumbrowser-fp-handle`: patch 0001 uses it to hand children a
     /// read-only shared memory region, which is a completely different object
     /// from the file this carries. Had the carrier reused that name, the agent
-    /// would have launched the browser with `--fury-fp-handle=<a file>`, the
-    /// browser would have ignored it — its own branch reads `--fury-fp-fd` and
-    /// nothing else — and then appended `--fury-fp-handle=<a region>` for each
+    /// would have launched the browser with `--xiumbrowser-fp-handle=<a file>`, the
+    /// browser would have ignored it — its own branch reads `--xiumbrowser-fp-fd` and
+    /// nothing else — and then appended `--xiumbrowser-fp-handle=<a region>` for each
     /// child on top of a switch that was already set.
     ///
     /// The visible symptom would have been a browser with no persona at all on
@@ -259,26 +259,26 @@ mod tests {
     #[test]
     fn the_switch_names_the_slot() {
         let carrier = Carrier::new(b"x", 3).unwrap();
-        let switch = carrier.switch("fury-fp");
-        assert!(switch.starts_with("--fury-fp-"), "{switch}");
+        let switch = carrier.switch("xiumbrowser-fp");
+        assert!(switch.starts_with("--xiumbrowser-fp-"), "{switch}");
         let (_, slot) = switch.split_once('=').unwrap();
         assert!(!slot.is_empty(), "{switch}");
 
         #[cfg(unix)]
-        assert_eq!(switch, "--fury-fp-fd=3");
+        assert_eq!(switch, "--xiumbrowser-fp-fd=3");
         #[cfg(windows)]
-        assert!(switch.starts_with("--fury-fp-file-handle="), "{switch}");
+        assert!(switch.starts_with("--xiumbrowser-fp-file-handle="), "{switch}");
     }
 
-    /// The collision that was nearly shipped. `--fury-fp-handle` belongs to
+    /// The collision that was nearly shipped. `--xiumbrowser-fp-handle` belongs to
     /// patch 0001's browser-to-child shared memory region; a carrier that took
     /// that name would have been silently ignored by the browser.
     #[test]
     fn the_carrier_does_not_take_the_shared_memory_switch() {
-        let switch = Carrier::new(b"x", 3).unwrap().switch("fury-fp");
+        let switch = Carrier::new(b"x", 3).unwrap().switch("xiumbrowser-fp");
         let (name, _) = switch.split_once('=').unwrap();
         assert_ne!(
-            name, "--fury-fp-handle",
+            name, "--xiumbrowser-fp-handle",
             "that name is patch 0001's child shared-memory switch"
         );
     }
@@ -301,6 +301,6 @@ mod tests {
     #[test]
     fn the_switch_does_not_contain_the_payload() {
         let carrier = Carrier::new(b"timezone-and-fonts-and-everything", 3).unwrap();
-        assert!(!carrier.switch("fury-fp").contains("timezone"));
+        assert!(!carrier.switch("xiumbrowser-fp").contains("timezone"));
     }
 }

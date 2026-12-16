@@ -512,8 +512,8 @@ fn jitter(lo: u64, hi: u64) -> u64 {
     rand::thread_rng().gen_range(lo..=hi)
 }
 
-const BINDING: &str = "__furyMirror";
-const WORLD: &str = "fury-mirror";
+const BINDING: &str = "__xiumbrowserMirror";
+const WORLD: &str = "xiumbrowser-mirror";
 
 /// Installed in an isolated world in every page of every member. Reports
 /// clicks, keys and wheel ticks through the binding; nothing it does is visible
@@ -524,8 +524,8 @@ const WORLD: &str = "fury-mirror";
 /// less so.
 const LISTENER: &str = r#"
 (() => {
-  if (window.__furyArmed) return; window.__furyArmed = true;
-  const send = (o) => { try { window.__furyMirror(JSON.stringify(o)); } catch (e) {} };
+  if (window.__xiumbrowserArmed) return; window.__xiumbrowserArmed = true;
+  const send = (o) => { try { window.__xiumbrowserMirror(JSON.stringify(o)); } catch (e) {} };
   const path = (el) => {
     const parts = [];
     while (el && el.nodeType === 1 && parts.length < 8) {

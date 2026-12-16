@@ -9,7 +9,7 @@
 # or a commit that has not been released.
 services:
   server:
-    image: fury-server:local
+    image: xiumbrowser-server:local
     build:
       context: .
       dockerfile: server/Dockerfile

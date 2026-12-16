@@ -32,7 +32,7 @@
 //!
 //! The format is CDP's own `Network.Cookie` / `Network.CookieParam` JSON. One
 //! format, both directions, and it is the wire format of the thing doing the
-//! writing — any other choice would need a translation table between Fury's idea
+//! writing — any other choice would need a translation table between XiumBrowser's idea
 //! of a cookie and Chromium's, which is a second source of truth for one fact.
 
 use futures_util::{SinkExt, StreamExt};

@@ -258,7 +258,7 @@ impl std::fmt::Display for Error {
             Self::BadUri => "this otpauth:// link is malformed",
             Self::NotTotp => {
                 "this is an otpauth://hotp link, which counts logins rather than \
-                 seconds. Fury generates time-based codes only"
+                 seconds. XiumBrowser generates time-based codes only"
             }
             Self::NoSecret => "this otpauth:// link carries no secret",
         };

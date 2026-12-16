@@ -5,7 +5,7 @@ outside (which profiles it opens, which sites it visits, how long it takes).
 
 ## Needs
 
-- Fury 0.5.0 or later, with the Local API on: Settings, Data, Local API, or `FURY_API_PORT=35000`
+- XiumBrowser 0.5.0 or later, with the Local API on: Settings, Data, Local API, or `XIUMBROWSER_API_PORT=35000`
 - Python 3.9+ (or Node, or nothing beyond curl)
 - Anything else: libraries, an MCP client
 
@@ -22,4 +22,4 @@ what it never touches.
 
 ## Tested on
 
-Fury release and OS it was run on, e.g. "0.5.3, macOS 26 and Windows 11".
+XiumBrowser release and OS it was run on, e.g. "0.5.3, macOS 26 and Windows 11".

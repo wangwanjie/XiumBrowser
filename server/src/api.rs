@@ -19,11 +19,11 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use fury_shared::api::{
+use xiumbrowser_shared::api::{
     AcquireLockResponse, GrantRequest, LockInfo, ProfileSummary, ProjectSummary, ProxySummary,
 };
-use fury_shared::overrides::MachineOverrides;
-use fury_shared::rbac::{effective, LaunchRestrictions, Perm, PermSet};
+use xiumbrowser_shared::overrides::MachineOverrides;
+use xiumbrowser_shared::rbac::{effective, LaunchRestrictions, Perm, PermSet};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
@@ -213,7 +213,7 @@ async fn login(
     .fetch_optional(&state.db)
     .await?;
     let org_id = org.as_ref().map(|(o, _)| *o);
-    let role = org.as_ref().and_then(|(_, r)| auth::parse_role(r)).unwrap_or(fury_shared::rbac::OrgRole::Member);
+    let role = org.as_ref().and_then(|(_, r)| auth::parse_role(r)).unwrap_or(xiumbrowser_shared::rbac::OrgRole::Member);
     let policy = match org_id {
         Some(o) => {
             let mut conn = state.db.acquire().await?;
@@ -571,7 +571,7 @@ pub struct SignupRequest {
 ///
 /// The only way onto a server used to be a code issued from its shell, which is
 /// right for a team someone runs and wrong for a product someone downloads: a
-/// person who installs Fury and wants their profiles on a server had nowhere to
+/// person who installs XiumBrowser and wants their profiles on a server had nowhere to
 /// go. This is that path.
 ///
 /// Every sign-up creates its OWN organisation, with the caller as owner. That is
@@ -587,7 +587,7 @@ async fn signup(
     if !state.open_signup {
         return Err(ApiError::BadRequest(
             "this server does not take open sign-ups. Ask whoever runs it for an \
-             invitation, or set FURY_OPEN_SIGNUP=1 if it is yours"
+             invitation, or set XIUMBROWSER_OPEN_SIGNUP=1 if it is yours"
                 .into(),
         ));
     }
@@ -867,7 +867,7 @@ async fn complete_enrollment(
         if !proven {
             return Err(ApiError::BadRequest(
                 "this server confirms the invited address by email first. If the app did not ask for \
-                 a code from a letter, update Fury to 0.3.12 or later"
+                 a code from a letter, update XiumBrowser to 0.3.12 or later"
                     .into(),
             ));
         }
@@ -1055,7 +1055,7 @@ async fn list_projects(
         "#,
     )
     .bind(caller.user_id)
-    .bind(fury_shared::rbac::has_implicit_project_access(caller.role))
+    .bind(xiumbrowser_shared::rbac::has_implicit_project_access(caller.role))
     .fetch_all(db.as_mut())
     .await?;
 
@@ -1095,7 +1095,7 @@ async fn create_project(
     // handler needs both in the same expression constantly.
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -1171,7 +1171,7 @@ async fn delete_project(
     // handler needs both in the same expression constantly.
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -1465,7 +1465,7 @@ async fn list_all_profiles(
          ORDER BY p.name",
     )
     .bind(caller.user_id)
-    .bind(fury_shared::rbac::has_implicit_project_access(caller.role))
+    .bind(xiumbrowser_shared::rbac::has_implicit_project_access(caller.role))
     .fetch_all(db.as_mut())
     .await?;
 
@@ -1581,7 +1581,7 @@ async fn grant_access(
         }
         None => PermSet::from_iter(req.permissions.iter().copied()),
     };
-    let capped = requested.intersect(fury_shared::rbac::role_ceiling(role));
+    let capped = requested.intersect(xiumbrowser_shared::rbac::role_ceiling(role));
 
     // $5::timestamptz, not $5. The expiry arrives as an RFC 3339 string — the
     // same shape this API hands out — and Postgres will not coerce text into a
@@ -1649,15 +1649,15 @@ struct DomainListUpsert {
 /// server was built with, then the organisation's own (0016), which may not
 /// reuse a built-in id. A stored persona that no longer parses -- a schema
 /// change since it was added -- is left out rather than failing every lookup.
-pub(crate) async fn org_catalogue(db: &mut sqlx::PgConnection, org_id: Uuid) -> ApiResult<Vec<fury_shared::Persona>> {
-    let mut catalogue = fury_shared::catalogue::all();
+pub(crate) async fn org_catalogue(db: &mut sqlx::PgConnection, org_id: Uuid) -> ApiResult<Vec<xiumbrowser_shared::Persona>> {
+    let mut catalogue = xiumbrowser_shared::catalogue::all();
     let rows: Vec<(String, serde_json::Value)> =
         sqlx::query_as("SELECT id, persona FROM org_personas WHERE org_id = $1 ORDER BY id")
             .bind(org_id)
             .fetch_all(&mut *db)
             .await?;
     for (id, value) in rows {
-        match serde_json::from_value::<fury_shared::Persona>(value) {
+        match serde_json::from_value::<xiumbrowser_shared::Persona>(value) {
             Ok(p) if p.id == id && !catalogue.iter().any(|b| b.id == id) => catalogue.push(p),
             Ok(_) => {}
             Err(e) => tracing::warn!(persona = %id, error = %e, "an organisation persona no longer parses"),
@@ -1700,13 +1700,13 @@ async fn add_org_persona(mut db: auth::Db, Json(req): Json<OrgPersonaRequest>) -
     if !rbac_guard::holds_somewhere(db.as_mut(), caller.user_id, caller.org_id, caller.role, Perm::CreateProfile).await? {
         return Err(ApiError::Denied(Perm::CreateProfile));
     }
-    let persona: fury_shared::Persona = serde_json::from_value(req.persona.clone())
+    let persona: xiumbrowser_shared::Persona = serde_json::from_value(req.persona.clone())
         .map_err(|e| ApiError::BadRequest(format!("this is not a persona: {e}")))?;
     let id = persona.id.clone();
     if id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return Err(ApiError::BadRequest("a persona id is letters, digits, - and _, up to 100".into()));
     }
-    if fury_shared::catalogue::all().iter().any(|b| b.id == id) {
+    if xiumbrowser_shared::catalogue::all().iter().any(|b| b.id == id) {
         return Err(ApiError::BadRequest(format!("{id:?} is already in the built-in catalogue")));
     }
     if let Err(errs) = persona.validate() {
@@ -1723,7 +1723,7 @@ async fn add_org_persona(mut db: auth::Db, Json(req): Json<OrgPersonaRequest>) -
             .await?;
     if let Some(author) = existing {
         let mine = author == Some(caller.user_id);
-        if !mine && !fury_shared::rbac::has_implicit_project_access(caller.role) {
+        if !mine && !xiumbrowser_shared::rbac::has_implicit_project_access(caller.role) {
             return Err(ApiError::Refused("persona_not_yours"));
         }
     }
@@ -1752,7 +1752,7 @@ async fn delete_org_persona(mut db: auth::Db, Path(id): Path<String>) -> ApiResu
             .fetch_optional(db.as_mut())
             .await?;
     let Some(author) = author else { return Err(ApiError::NotFound) };
-    if author != Some(caller.user_id) && !fury_shared::rbac::has_implicit_project_access(caller.role) {
+    if author != Some(caller.user_id) && !xiumbrowser_shared::rbac::has_implicit_project_access(caller.role) {
         return Err(ApiError::Refused("persona_not_yours"));
     }
     let used: i64 = sqlx::query_scalar(
@@ -1786,7 +1786,7 @@ async fn list_domain_lists(mut db: auth::Db) -> ApiResult<Json<serde_json::Value
     Ok(Json(json!(rows
         .into_iter()
         .map(|(id, name, body, updated_at)| {
-            let parsed = fury_shared::domains::summarise(&body);
+            let parsed = xiumbrowser_shared::domains::summarise(&body);
             json!({ "id": id, "name": name, "body": body, "updated_at": updated_at,
                     "domains": parsed.entries, "allow_only": parsed.allow_only, "local": parsed.local })
         })
@@ -1795,14 +1795,14 @@ async fn list_domain_lists(mut db: auth::Db) -> ApiResult<Json<serde_json::Value
 
 async fn upsert_domain_list(mut db: auth::Db, Json(req): Json<DomainListUpsert>) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
-    if !matches!(caller.role, fury_shared::rbac::OrgRole::Owner | fury_shared::rbac::OrgRole::Admin) {
+    if !matches!(caller.role, xiumbrowser_shared::rbac::OrgRole::Owner | xiumbrowser_shared::rbac::OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
     let name = req.name.trim();
     if name.is_empty() || name.len() > 64 {
         return Err(ApiError::BadRequest("a list needs a name of up to 64 characters".into()));
     }
-    let domains = fury_shared::domains::summarise(&req.body).entries;
+    let domains = xiumbrowser_shared::domains::summarise(&req.body).entries;
     if domains == 0 {
         return Err(ApiError::BadRequest("the list names no domains — check the format: a hosts file, an Adblock list, or one domain per line".into()));
     }
@@ -1841,7 +1841,7 @@ async fn upsert_domain_list(mut db: auth::Db, Json(req): Json<DomainListUpsert>)
 
 async fn delete_domain_list(mut db: auth::Db, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
-    if !matches!(caller.role, fury_shared::rbac::OrgRole::Owner | fury_shared::rbac::OrgRole::Admin) {
+    if !matches!(caller.role, xiumbrowser_shared::rbac::OrgRole::Owner | xiumbrowser_shared::rbac::OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
     let n = sqlx::query("DELETE FROM org_domain_lists WHERE id = $1 AND org_id = $2")
@@ -1903,7 +1903,7 @@ async fn list_access_roles(mut db: auth::Db) -> ApiResult<Json<serde_json::Value
 
 async fn upsert_access_role(mut db: auth::Db, Json(req): Json<AccessRoleUpsert>) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
-    if !matches!(caller.role, fury_shared::rbac::OrgRole::Owner | fury_shared::rbac::OrgRole::Admin) {
+    if !matches!(caller.role, xiumbrowser_shared::rbac::OrgRole::Owner | xiumbrowser_shared::rbac::OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
     let name = req.name.trim();
@@ -1949,7 +1949,7 @@ async fn upsert_access_role(mut db: auth::Db, Json(req): Json<AccessRoleUpsert>)
 
 async fn delete_access_role(mut db: auth::Db, Path(id): Path<Uuid>) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
-    if !matches!(caller.role, fury_shared::rbac::OrgRole::Owner | fury_shared::rbac::OrgRole::Admin) {
+    if !matches!(caller.role, xiumbrowser_shared::rbac::OrgRole::Owner | xiumbrowser_shared::rbac::OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
     // The grants on it keep the boxes they have and lose the link (ON DELETE
@@ -1995,7 +1995,7 @@ pub(crate) async fn relink(
     let mut n = 0;
     for (project_id, user_id, org_role, bits) in rows {
         let Some(org_role) = auth::parse_role(&org_role) else { continue };
-        let capped = PermSet(bits).intersect(fury_shared::rbac::role_ceiling(org_role));
+        let capped = PermSet(bits).intersect(xiumbrowser_shared::rbac::role_ceiling(org_role));
         n += sqlx::query("UPDATE project_grants SET permissions = $3 WHERE project_id = $1 AND user_id = $2")
             .bind(project_id)
             .bind(user_id)
@@ -2278,7 +2278,7 @@ async fn list_audit(
 ) -> ApiResult<Json<Vec<AuditEntry>>> {
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -2386,7 +2386,7 @@ async fn list_proxies(
 
     // Who may change which, by the rule edit_proxy and delete_proxy enforce,
     // so the list can say it instead of the Save button.
-    let implicit = fury_shared::rbac::has_implicit_project_access(caller.role);
+    let implicit = xiumbrowser_shared::rbac::has_implicit_project_access(caller.role);
     let may_add = !implicit
         && rbac_guard::may_add_proxies(db.as_mut(), caller.user_id, caller.org_id, caller.role).await?;
 
@@ -2424,8 +2424,8 @@ async fn list_proxies(
 /// are. The agent checks again at launch; this is so nobody stores one.
 fn check_overrides(
     overrides: &MachineOverrides,
-    persona: &fury_shared::Persona,
-    catalogue: &[fury_shared::Persona],
+    persona: &xiumbrowser_shared::Persona,
+    catalogue: &[xiumbrowser_shared::Persona],
 ) -> ApiResult<()> {
     overrides.apply(persona, catalogue).map(|_| ()).map_err(|errs| {
         ApiError::BadRequest(format!(
@@ -2490,7 +2490,7 @@ async fn create_profile(
     if req.name.trim().is_empty() {
         return Err(ApiError::BadRequest("a profile needs a name".into()));
     }
-    let seed = fury_shared::persona::seed::from_hex(&req.fp_seed).ok_or_else(|| {
+    let seed = xiumbrowser_shared::persona::seed::from_hex(&req.fp_seed).ok_or_else(|| {
         ApiError::BadRequest("fp_seed must be sixteen hex characters".into())
     })?;
     // An empty timezone or language list is now a decision rather than an
@@ -2541,7 +2541,7 @@ async fn create_profile(
     .bind(&req.notes)
     .bind(&req.tags)
     .bind(&req.persona_id)
-    .bind(fury_shared::persona::seed::to_bytes(seed).as_slice())
+    .bind(xiumbrowser_shared::persona::seed::to_bytes(seed).as_slice())
     .bind(Some(req.timezone.trim()).filter(|t| !t.is_empty()))
     .bind(&req.languages)
     .bind(req.proxy_id)
@@ -2708,7 +2708,7 @@ async fn clone_profile(
         .bind(&source.notes)
         .bind(&source.tags)
         .bind(&source.persona_id)
-        .bind(fury_shared::persona::seed::to_bytes(seed).as_slice())
+        .bind(xiumbrowser_shared::persona::seed::to_bytes(seed).as_slice())
         .bind(source.timezone.as_deref())
         .bind(&source.languages)
         .bind(source.proxy_id)
@@ -3218,7 +3218,7 @@ async fn list_trash(
             rfc3339("f.deleted_at"),
         ))
         .bind(caller.user_id)
-        .bind(fury_shared::rbac::has_implicit_project_access(caller.role))
+        .bind(xiumbrowser_shared::rbac::has_implicit_project_access(caller.role))
         .fetch_all(db.as_mut())
         .await?;
 
@@ -3393,7 +3393,7 @@ async fn create_invitation(
 ) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -3468,7 +3468,7 @@ async fn hand_over_key(
 ) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -3543,7 +3543,7 @@ async fn set_member_role(
 ) -> ApiResult<Json<serde_json::Value>> {
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -3622,7 +3622,7 @@ async fn rotation_material(
     // handler needs both in the same expression constantly.
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -3679,7 +3679,7 @@ async fn rotation_material(
             "id": id, "wrapped_cookie_key": ck.as_deref().map(hex),
         })).collect::<Vec<_>>(),
         // Every version of every bundle sealed under a profile key. Stored as
-        // the agent's own text (`fury:ork1:` and base64), so it goes out as
+        // the agent's own text (`xiumbrowser:ork1:` and base64), so it goes out as
         // that text and comes back as it.
         "bundles": bundles.iter().map(|(id, profile_id, w)| json!({
             "id": id, "profile_id": profile_id, "wrapped_dek": String::from_utf8_lossy(w),
@@ -3732,7 +3732,7 @@ pub(crate) async fn rotation_bundles(
          WHERE p.org_id = $1 AND position($2::bytea IN b.wrapped_dek) = 1",
     )
     .bind(org_id)
-    .bind(fury_shared::keys::SHARED_BUNDLE_PREFIX.as_bytes())
+    .bind(xiumbrowser_shared::keys::SHARED_BUNDLE_PREFIX.as_bytes())
     .fetch_all(db)
     .await
 }
@@ -3797,7 +3797,7 @@ pub struct RotateRequest {
     /// rather than silently left out, so that "this client could not" and
     /// "this client did not know to" stay two different things: the first is
     /// left as it is, the second refuses the rotation. They are already lost
-    /// to the old key -- an earlier rotation by a Fury that did not carry them
+    /// to the old key -- an earlier rotation by a XiumBrowser that did not carry them
     /// over -- and refusing would make one such profile block removing anyone
     /// for good.
     #[serde(default)]
@@ -3813,7 +3813,7 @@ pub struct RotatedCookieKey {
 #[derive(Deserialize)]
 pub struct RotatedBundle {
     id: Uuid,
-    /// The agent's text form, `fury:ork1:` and base64.
+    /// The agent's text form, `xiumbrowser:ork1:` and base64.
     wrapped_dek: String,
 }
 
@@ -3858,8 +3858,8 @@ pub struct RotatedProxy {
 /// Whether `caller` may remove a member whose role is `target`. The same
 /// line set_member_role draws: the owner is out of reach, and an admin
 /// manages managers and members, not other admins.
-fn may_remove(caller: fury_shared::rbac::OrgRole, target: fury_shared::rbac::OrgRole) -> ApiResult<()> {
-    use fury_shared::rbac::OrgRole;
+fn may_remove(caller: xiumbrowser_shared::rbac::OrgRole, target: xiumbrowser_shared::rbac::OrgRole) -> ApiResult<()> {
+    use xiumbrowser_shared::rbac::OrgRole;
     match (caller, target) {
         (_, OrgRole::Owner) => Err(ApiError::BadRequest("the owner cannot be removed from the organisation".into())),
         (OrgRole::Owner, _) => Ok(()),
@@ -3872,7 +3872,7 @@ fn may_remove(caller: fury_shared::rbac::OrgRole, target: fury_shared::rbac::Org
 #[cfg(test)]
 mod may_remove_tests {
     use super::may_remove;
-    use fury_shared::rbac::OrgRole::*;
+    use xiumbrowser_shared::rbac::OrgRole::*;
 
     #[test]
     fn nobody_removes_the_owner_and_an_admin_stays_below_admin() {
@@ -3898,7 +3898,7 @@ async fn rotate_org_key(
     // handler needs both in the same expression constantly.
     let caller = db.caller;
 
-    use fury_shared::rbac::OrgRole;
+    use xiumbrowser_shared::rbac::OrgRole;
     if !matches!(caller.role, OrgRole::Owner | OrgRole::Admin) {
         return Err(ApiError::Denied(Perm::ManageAccess));
     }
@@ -4038,12 +4038,12 @@ async fn rotate_org_key(
     // rather than be left under a key nobody will hold.
     let unreadable: std::collections::HashSet<Uuid> = req.unreadable.iter().copied().collect();
     // Said once for all four. The likely cause of a gap is not a bug but a
-    // Fury from before 0.3.20, which rotates members and proxies and knows
+    // XiumBrowser from before 0.3.20, which rotates members and proxies and knows
     // nothing else -- and finishing its rotation is what broke profiles.
     let missing = |what: &str, id: Uuid| {
         ApiError::BadRequest(format!(
             "this rotation leaves {what} {id} under the old key, where nobody could open it \
-             again. Update Fury on this machine and remove the member again"
+             again. Update XiumBrowser on this machine and remove the member again"
         ))
     };
 
@@ -4078,7 +4078,7 @@ async fn rotate_org_key(
         return Err(missing("bundle", *id));
     }
     for b in &req.bundles {
-        if !b.wrapped_dek.starts_with(fury_shared::keys::SHARED_BUNDLE_PREFIX) || b.wrapped_dek.len() < 60 {
+        if !b.wrapped_dek.starts_with(xiumbrowser_shared::keys::SHARED_BUNDLE_PREFIX) || b.wrapped_dek.len() < 60 {
             return Err(ApiError::BadRequest("that is not a wrapped bundle key".into()));
         }
         sqlx::query(
@@ -4318,7 +4318,7 @@ pub(crate) async fn domain_lists_for(
     db: &mut sqlx::PgConnection,
     caller: Uuid,
     profile_id: Uuid,
-) -> ApiResult<Vec<fury_shared::api::DomainListText>> {
+) -> ApiResult<Vec<xiumbrowser_shared::api::DomainListText>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT l.name, l.body FROM project_grants g \
          JOIN profiles f ON f.project_id = g.project_id \
@@ -4330,10 +4330,10 @@ pub(crate) async fn domain_lists_for(
     .bind(caller)
     .fetch_all(&mut *db)
     .await?;
-    Ok(rows.into_iter().map(|(name, body)| fury_shared::api::DomainListText { name, body }).collect())
+    Ok(rows.into_iter().map(|(name, body)| xiumbrowser_shared::api::DomainListText { name, body }).collect())
 }
 
-async fn launch_spec(db: &mut sqlx::PgConnection, profile_id: Uuid) -> ApiResult<fury_shared::api::LaunchSpec> {
+async fn launch_spec(db: &mut sqlx::PgConnection, profile_id: Uuid) -> ApiResult<xiumbrowser_shared::api::LaunchSpec> {
     #[derive(sqlx::FromRow)]
     struct Row {
         name: String,
@@ -4397,8 +4397,8 @@ async fn launch_spec(db: &mut sqlx::PgConnection, profile_id: Uuid) -> ApiResult
     let timezone = row.timezone;
     let languages = (!row.languages.is_empty()).then_some(row.languages);
 
-    let fp_seed = fury_shared::persona::seed::from_bytes(&row.fp_seed)
-        .map(fury_shared::persona::seed::to_hex)
+    let fp_seed = xiumbrowser_shared::persona::seed::from_bytes(&row.fp_seed)
+        .map(xiumbrowser_shared::persona::seed::to_hex)
         .ok_or_else(|| {
             ApiError::Internal(anyhow::anyhow!(
                 "profile {profile_id} has a {}-byte seed; it must be 8",
@@ -4406,7 +4406,7 @@ async fn launch_spec(db: &mut sqlx::PgConnection, profile_id: Uuid) -> ApiResult
             ))
         })?;
 
-    Ok(fury_shared::api::LaunchSpec {
+    Ok(xiumbrowser_shared::api::LaunchSpec {
         profile_id,
         name: row.name,
         persona_id: row.persona_id,
@@ -4422,7 +4422,7 @@ async fn launch_spec(db: &mut sqlx::PgConnection, profile_id: Uuid) -> ApiResult
             .wrapped_cookie_key
             .map(|v| v.iter().map(|b| format!("{b:02x}")).collect()),
         key_generation: row.key_generation,
-        proxy: fury_shared::api::SealedProxy {
+        proxy: xiumbrowser_shared::api::SealedProxy {
             id: px_id,
             kind,
             host,
@@ -4658,9 +4658,9 @@ async fn delete_credential(
 // without being able to read it.
 
 pub fn bundle_root() -> std::path::PathBuf {
-    std::env::var("FURY_BUNDLE_DIR")
+    std::env::var("XIUMBROWSER_BUNDLE_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::PathBuf::from("/var/lib/fury/bundles"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("/var/lib/xiumbrowser/bundles"))
 }
 
 /// Checked once, at startup.
@@ -4675,7 +4675,7 @@ pub fn check_bundle_root() -> anyhow::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&dir).map_err(|e| {
         anyhow::anyhow!(
             "cannot create the bundle directory {} ({e}). Create it and give this process \
-             ownership, or set FURY_BUNDLE_DIR somewhere writable",
+             ownership, or set XIUMBROWSER_BUNDLE_DIR somewhere writable",
             dir.display()
         )
     })?;
@@ -4798,17 +4798,17 @@ pub fn sweep_abandoned_uploads(root: &std::path::Path, idle: std::time::Duration
 /// near enough that the disk cost stays bounded — ten times a couple of
 /// megabytes for a cache-free bundle.
 ///
-/// Set FURY_KEEP_BUNDLE_VERSIONS=0 to keep everything, which is what a server
+/// Set XIUMBROWSER_KEEP_BUNDLE_VERSIONS=0 to keep everything, which is what a server
 /// with cheap disk and nervous operators may want.
 pub fn keep_bundle_versions() -> i64 {
-    std::env::var("FURY_KEEP_BUNDLE_VERSIONS")
+    std::env::var("XIUMBROWSER_KEEP_BUNDLE_VERSIONS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(10)
 }
 
 pub fn max_bundle_bytes() -> usize {
-    std::env::var("FURY_MAX_BUNDLE_BYTES")
+    std::env::var("XIUMBROWSER_MAX_BUNDLE_BYTES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1024 * 1024 * 1024)
@@ -4841,17 +4841,17 @@ async fn upload_bundle(
         headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string)
     };
 
-    let wrapped_key = header("x-fury-wrapped-key")
-        .ok_or_else(|| ApiError::BadRequest("missing x-fury-wrapped-key".into()))?;
-    let sha256 = header("x-fury-sha256")
-        .ok_or_else(|| ApiError::BadRequest("missing x-fury-sha256".into()))?;
-    let base_version: i32 = header("x-fury-base-version")
+    let wrapped_key = header("x-xiumbrowser-wrapped-key")
+        .ok_or_else(|| ApiError::BadRequest("missing x-xiumbrowser-wrapped-key".into()))?;
+    let sha256 = header("x-xiumbrowser-sha256")
+        .ok_or_else(|| ApiError::BadRequest("missing x-xiumbrowser-sha256".into()))?;
+    let base_version: i32 = header("x-xiumbrowser-base-version")
         .and_then(|v| v.parse().ok())
-        .ok_or_else(|| ApiError::BadRequest("missing x-fury-base-version".into()))?;
+        .ok_or_else(|| ApiError::BadRequest("missing x-xiumbrowser-base-version".into()))?;
     // The organisation key generation the bundle's key was derived from, as
     // the shell checked it at launch. Absent from an agent older than the
     // check, which is let through as before.
-    let key_generation: Option<i32> = header("x-fury-key-generation").and_then(|v| v.parse().ok());
+    let key_generation: Option<i32> = header("x-xiumbrowser-key-generation").and_then(|v| v.parse().ok());
 
     // Holding the lock is what authorises an upload — the permission only says
     // this person may work on the profile at all.
@@ -4863,8 +4863,8 @@ async fn upload_bundle(
     // Her cookies are still on her disk, which is a recovery, not an outcome.
     // The token rather than the user id, so that a second machine signed in as
     // the same person cannot upload over the machine actually running it.
-    let lock_token = header("x-fury-lock-token")
-        .ok_or_else(|| ApiError::BadRequest("missing x-fury-lock-token".into()))?;
+    let lock_token = header("x-xiumbrowser-lock-token")
+        .ok_or_else(|| ApiError::BadRequest("missing x-xiumbrowser-lock-token".into()))?;
     let holds_lock: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM profile_locks \
          WHERE profile_id = $1 AND token_hash = $2 AND expires_at > now())",
@@ -4911,7 +4911,7 @@ async fn upload_bundle(
     let org_used: i64 = sqlx::query_scalar(
         // ::BIGINT is load-bearing. sum() over BIGINT returns NUMERIC in
         // PostgreSQL, and decoding that into i64 fails at runtime — so without
-        // the cast, setting FURY_MAX_STORAGE_PER_ORG turns every upload into a
+        // the cast, setting XIUMBROWSER_MAX_STORAGE_PER_ORG turns every upload into a
         // 500 and the limit breaks the thing it was meant to protect. Found by
         // uploading, not by reading.
         "SELECT coalesce(sum(b.size_bytes), 0)::BIGINT FROM bundles b
@@ -5128,7 +5128,7 @@ async fn download_bundle(
         .is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
     if held {
         let mut response = axum::http::StatusCode::NOT_MODIFIED.into_response();
-        response.headers_mut().insert("x-fury-version", version.to_string().parse().unwrap());
+        response.headers_mut().insert("x-xiumbrowser-version", version.to_string().parse().unwrap());
         response.headers_mut().insert(axum::http::header::ETAG, etag.parse().unwrap());
         return Ok(response);
     }
@@ -5136,13 +5136,13 @@ async fn download_bundle(
     let path = bundle_root().join(&key);
     // The row and the bytes are in different places, so they can disagree: a
     // restore that brought back the database but not the disk, or a server
-    // started with a different FURY_BUNDLE_DIR than the one that wrote them.
+    // started with a different XIUMBROWSER_BUNDLE_DIR than the one that wrote them.
     // Both happen, and "No such file or directory" with no path in it is a
     // 500 that tells the operator nothing about which of the two it was.
     let bytes = std::fs::read(&path).map_err(|e| {
         ApiError::Internal(anyhow::anyhow!(
             "the database has version {version} of this profile but its bundle is not at {} ({e}). \
-             Either FURY_BUNDLE_DIR points somewhere other than where it was written, or the \
+             Either XIUMBROWSER_BUNDLE_DIR points somewhere other than where it was written, or the \
              bundle directory was not restored with the database",
             path.display()
         ))
@@ -5150,10 +5150,10 @@ async fn download_bundle(
 
     let mut response = bytes.into_response();
     let headers = response.headers_mut();
-    headers.insert("x-fury-version", version.to_string().parse().unwrap());
+    headers.insert("x-xiumbrowser-version", version.to_string().parse().unwrap());
     headers.insert(axum::http::header::ETAG, etag.parse().unwrap());
     headers.insert(
-        "x-fury-wrapped-key",
+        "x-xiumbrowser-wrapped-key",
         String::from_utf8_lossy(&wrapped).parse().unwrap(),
     );
     Ok(response)
@@ -5289,7 +5289,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("fury-server-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xiumbrowser-server-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

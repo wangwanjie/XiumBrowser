@@ -21,7 +21,7 @@ import struct
 import sys
 import urllib.request
 
-DEFAULT_DB = os.path.expanduser("~/Library/Application Support/Fury/geo/dbip-city-lite.mmdb")
+DEFAULT_DB = os.path.expanduser("~/Library/Application Support/XiumBrowser/geo/dbip-city-lite.mmdb")
 
 
 def get(url):

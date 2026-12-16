@@ -4,7 +4,7 @@
 //! Where the agent keeps things.
 //!
 //! One directory holds the local database, the profile data dirs and the IPC
-//! socket, so "back up Fury" and "wipe Fury" are each one operation on one path.
+//! socket, so "back up XiumBrowser" and "wipe XiumBrowser" are each one operation on one path.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// the UI closed (docs/01 — it holds locks and serves the automation API), and
 /// tying its data to a GUI application's identity would be wrong the first time
 /// someone runs the agent headless on a box with no desktop.
-pub use fury_platform::dirs::data_dir;
+pub use xiumbrowser_platform::dirs::data_dir;
 
 /// Personas added on this machine, beside the built-in catalogue: a capture of
 /// this computer, kept here instead of published. See personas.rs.
@@ -23,7 +23,7 @@ pub fn personas_dir() -> PathBuf {
 }
 
 pub fn db_path() -> PathBuf {
-    data_dir().join("fury.db")
+    data_dir().join("xiumbrowser.db")
 }
 
 /// Where an installed core lives.
@@ -36,17 +36,17 @@ pub fn db_path() -> PathBuf {
 /// launch, with a message about damage rather than about signing.
 ///
 /// So the shell is a signed bundle that stays as it was shipped, and the core
-/// is data next to the profiles. `fury-agent install-core` puts it here.
+/// is data next to the profiles. `xiumbrowser-agent install-core` puts it here.
 ///
 /// On macOS the directory ends in `.noindex`, because Spotlight indexes a
 /// `.app` as an application and the core showed up in search as a second
-/// thing called Fury beside the one the user opens. Spotlight lists nothing
+/// thing called XiumBrowser beside the one the user opens. Spotlight lists nothing
 /// under a `.noindex` directory (dock_dir has relied on that since 12.10.2026).
 ///
 /// It was `core.bundle` from 0.2.x to 0.7.0, on the belief that Spotlight does
 /// not look inside a package. It does: on 26.11.2026 `mdfind` listed
-/// core.bundle/Fury.app as an application, and the 0.7.0 core, the first with
-/// Fury's own icon, would have made that a second Fury in every search. A
+/// core.bundle/XiumBrowser.app as an application, and the 0.7.0 core, the first with
+/// XiumBrowser's own icon, would have made that a second XiumBrowser in every search. A
 /// `.metadata_never_index` file does not help either (macOS 26 indexed a
 /// bundle with one). install_core::migrate_legacy_dir moves an existing core.
 ///
@@ -93,9 +93,9 @@ pub fn legacy_core_dirs() -> Vec<PathBuf> {
 /// for the macOS Dock (dock.rs).
 ///
 /// `.noindex`, not `.bundle`: measured 12.10.2026, Spotlight lists
-/// core.bundle/Fury.app as an application despite what core_dir says, and
+/// core.bundle/XiumBrowser.app as an application despite what core_dir says, and
 /// lists nothing under a `.noindex` directory (core/src/out/*.noindex holds
-/// several Fury.app and none appears). A clone per profile in search would be
+/// several XiumBrowser.app and none appears). A clone per profile in search would be
 /// a list of fake applications named after accounts.
 pub fn dock_dir() -> PathBuf {
     data_dir().join("dock.noindex")
@@ -174,15 +174,15 @@ pub fn extensions_dir(profile_id: &str) -> PathBuf {
 }
 
 /// The name of [`extensions_dir`] inside a profile directory.
-pub const EXTENSIONS_DIR: &str = "Fury Extensions";
+pub const EXTENSIONS_DIR: &str = "XiumBrowser Extensions";
 
 /// Where the desktop shell reaches this agent.
 ///
 /// A Unix socket on macOS, a named pipe on Windows. Both this and the shell
-/// call the same function in `fury_platform::dirs`, which is the point — the
+/// call the same function in `xiumbrowser_platform::dirs`, which is the point — the
 /// two find each other by computing the same address from the same inputs, and
 /// there is no discovery step to fall back on if they disagree.
-pub use fury_platform::dirs::ipc_endpoint;
+pub use xiumbrowser_platform::dirs::ipc_endpoint;
 
 /// Creates the data directory if needed, readable only by this user.
 ///
@@ -191,7 +191,7 @@ pub use fury_platform::dirs::ipc_endpoint;
 pub fn ensure_data_dir() -> std::io::Result<PathBuf> {
     let dir = data_dir();
     std::fs::create_dir_all(&dir)?;
-    fury_platform::perms::owner_only_dir(&dir)?;
+    xiumbrowser_platform::perms::owner_only_dir(&dir)?;
     Ok(dir)
 }
 
@@ -208,13 +208,13 @@ pub fn log_file() -> PathBuf {
 mod tests {
     use super::*;
 
-    // The address itself is tested in fury_platform::dirs, which is now the
+    // The address itself is tested in xiumbrowser_platform::dirs, which is now the
     // only place that computes it.
 
     #[test]
-    fn the_core_is_out_of_spotlight_so_search_shows_one_fury() {
+    fn the_core_is_out_of_spotlight_so_search_shows_one_xiumbrowser() {
         // The whole reason for the extension. Losing it silently would put a
-        // second "Fury" in everybody's Spotlight and nobody would connect the
+        // second "XiumBrowser" in everybody's Spotlight and nobody would connect the
         // two.
         let want = if cfg!(target_os = "macos") { "noindex" } else { "bundle" };
         assert_eq!(
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn an_installed_core_is_under_the_same_root() {
-        // "Wipe Fury" has to remove the browser as well, or 134 MB survives an
+        // "Wipe XiumBrowser" has to remove the browser as well, or 134 MB survives an
         // uninstall in a directory nobody would think to look in.
         assert!(core_dir().starts_with(data_dir()));
     }

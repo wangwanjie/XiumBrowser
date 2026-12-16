@@ -41,7 +41,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 DIST = HERE / "dist"
 
-REPO = "furyteamtop/fury-antidetect-browser"
+REPO = "wangwanjie/XiumBrowser"
 # The partner link the application itself opens (desktop/src/components/Partner.tsx).
 PROXY_URL = "https://proxys.io/?refid=278406"
 

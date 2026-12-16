@@ -16,7 +16,7 @@
 -- organisations and none of them removes one.
 --
 -- It matters most on the deployment it was written for. With open sign-ups and
--- FURY_MAX_ORGS, every organisation ever created counts against the ceiling —
+-- XIUMBROWSER_MAX_ORGS, every organisation ever created counts against the ceiling —
 -- deliberately, so that delete-and-recreate cannot walk past it — and an
 -- abandoned or abusive one that cannot be removed is a slot gone for good.
 --

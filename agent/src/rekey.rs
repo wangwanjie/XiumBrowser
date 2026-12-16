@@ -44,7 +44,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Row};
 
 /// What the profile's key provider writes in front of a value. Patch 0110,
-/// `kFuryKeyTag`; on disk in every team profile, so it never changes.
+/// `kXiumBrowserKeyTag`; on disk in every team profile, so it never changes.
 const TAG: &str = "f10";
 
 /// Where the jar is, relative to the profile directory. The second is where
@@ -53,7 +53,7 @@ const JARS: &[&str] = &["Default/Network/Cookies", "Default/Cookies"];
 
 /// The file the agent keeps beside a team profile's data: the fingerprint of
 /// the key its cookies are under (ipc.rs, `err.cookieKeyChanged`).
-pub const KEY_MARKER: &str = "Fury Key Id";
+pub const KEY_MARKER: &str = "XiumBrowser Key Id";
 
 /// The jar of this profile, as a path relative to it, if it has one.
 pub fn jar(profile_dir: &Path) -> Option<PathBuf> {
@@ -108,7 +108,7 @@ pub struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> std::io::Result<Self> {
-        let dir = std::env::temp_dir().join(format!("fury-rekey-{}", uuid::Uuid::now_v7()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-rekey-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir)?;
         Ok(Self(dir))
     }
@@ -157,8 +157,8 @@ impl Browser {
             config: core.config,
             relay_port: nowhere.local_addr()?.port(),
             extensions: &[],
-            restrictions: fury_shared::rbac::LaunchRestrictions::for_perms(
-                fury_shared::rbac::PermSet::full_profile_work(),
+            restrictions: xiumbrowser_shared::rbac::LaunchRestrictions::for_perms(
+                xiumbrowser_shared::rbac::PermSet::full_profile_work(),
             ),
             start_urls: &urls,
             os_crypt_key: key,
@@ -294,7 +294,7 @@ async fn finish(
     }
 
     let marker = scratch.0.join("key-id");
-    std::fs::write(&marker, fury_shared::keys::key_fingerprint(&key))?;
+    std::fs::write(&marker, xiumbrowser_shared::keys::key_fingerprint(&key))?;
     tracing::info!(
         rows_before = before.rows,
         machine_bound = before.machine_bound,
@@ -469,7 +469,7 @@ mod tests {
         jar_with(&dir, &[b"f10\x01", b"f10\x02"]).await;
         let config = serde_json::json!({});
         // A core that does not exist: reaching for it would be the failure.
-        let core = Core { binary: Path::new("/nonexistent/Fury"), config: &config, ui_locale: "en-US" };
+        let core = Core { binary: Path::new("/nonexistent/XiumBrowser"), config: &config, ui_locale: "en-US" };
         assert!(rekey(&dir, &core, [7; 32]).await.unwrap().is_none());
         // And neither does a profile that was never opened.
         let empty = TempDir::new("rekey-empty");
@@ -480,19 +480,19 @@ mod tests {
     /// of it: a jar written under the machine's key, converted, and read back
     /// by a browser that has the profile's key and a different machine key.
     ///
-    ///     FURY_TEST_CORE=<chrome> FURY_TEST_PERSONA=<persona.json> \
-    ///         cargo test -p fury-agent rekey -- --ignored --nocapture
+    ///     XIUMBROWSER_TEST_CORE=<chrome> XIUMBROWSER_TEST_PERSONA=<persona.json> \
+    ///         cargo test -p xiumbrowser-agent rekey -- --ignored --nocapture
     #[tokio::test]
-    #[ignore = "needs a core: set FURY_TEST_CORE and FURY_TEST_PERSONA"]
+    #[ignore = "needs a core: set XIUMBROWSER_TEST_CORE and XIUMBROWSER_TEST_PERSONA"]
     async fn a_local_jar_reads_back_under_the_profiles_key_on_another_machine() {
-        let binary = PathBuf::from(std::env::var("FURY_TEST_CORE").expect("FURY_TEST_CORE"));
-        let persona: fury_shared::persona::Persona = serde_json::from_slice(
-            &std::fs::read(std::env::var("FURY_TEST_PERSONA").expect("FURY_TEST_PERSONA")).unwrap(),
+        let binary = PathBuf::from(std::env::var("XIUMBROWSER_TEST_CORE").expect("XIUMBROWSER_TEST_CORE"));
+        let persona: xiumbrowser_shared::persona::Persona = serde_json::from_slice(
+            &std::fs::read(std::env::var("XIUMBROWSER_TEST_PERSONA").expect("XIUMBROWSER_TEST_PERSONA")).unwrap(),
         )
         .unwrap();
         let config = persona.derive_core_config(
             1,
-            &fury_shared::persona::ProfileContext {
+            &xiumbrowser_shared::persona::ProfileContext {
                 timezone: "UTC".into(),
                 languages: vec!["en-US".into(), "en".into()],
                 ui_locale: "en-US".into(),

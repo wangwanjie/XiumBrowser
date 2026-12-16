@@ -1,6 +1,6 @@
 # Automation
 
-Driving Fury profiles from a script: what the API is, what it deliberately is
+Driving XiumBrowser profiles from a script: what the API is, what it deliberately is
 not, and four working examples.
 
 ## Turning it on
@@ -10,7 +10,7 @@ you say so. In the app: Settings, Data, Local API, Turn on (port 35000 unless yo
 change it). Without the app, start the agent yourself:
 
 ```bash
-FURY_API_PORT=35000 fury-agent serve
+XIUMBROWSER_API_PORT=35000 xiumbrowser-agent serve
 ```
 
 A local HTTP port is a way into every logged-in profile on the machine, so it
@@ -21,7 +21,7 @@ mistake should fail in.
 Authentication is one token, in one file, created on first use:
 
 ```bash
-cat "$HOME/Library/Application Support/Fury/api-token"
+cat "$HOME/Library/Application Support/XiumBrowser/api-token"
 ```
 
 Mode 0600, and file permissions are the whole authorisation story — the port
@@ -45,7 +45,7 @@ wrong.
 | `POST` | `/v1/profiles/stop`   | `{"id": "..."}` |
 | `POST` | `/v1/profiles`        | create one or a batch, see below |
 | `POST` | `/v1/profiles/update` | `{"id": "...", "name"?, "tags"?, "stage"?, "notes"?, "start_urls"?, "proxy"? or "proxy_line"?}`; only what is given changes |
-| `POST` | `/v1/profiles/trash`  | `{"id": "..."}`: into Fury's Trash, restorable from there |
+| `POST` | `/v1/profiles/trash`  | `{"id": "..."}`: into XiumBrowser's Trash, restorable from there |
 | `GET`  | `/v1/trash`           | what is in the Trash |
 | `POST` | `/v1/profiles/purge`  | `{"id": "..."}`: gone for good, browser data included; only a profile already in the Trash, and not while it is open |
 | `POST` | `/v1/profiles/extensions` | `{"ids": [...], "path": "..."}` or `"store_id"`, or `"extensions": [...]` |
@@ -102,7 +102,7 @@ carries a `warning` when the machines are not of this computer's OS. A batch wit
 create them one at a time, each with its own `proxy_line`.
 
 An extension from a folder keeps one id in every profile: the key in its
-manifest, or the one Fury made for it the first time and keeps under its name.
+manifest, or the one XiumBrowser made for it the first time and keeps under its name.
 So a wallet or an anti-captcha set up in one profile is the same extension in
 the next.
 
@@ -118,7 +118,7 @@ seed is new for every profile and cannot be given. Machine settings stay in the
 window.
 
 **Team profiles are opened, not made, here.** Listing, start and stop reach
-them through the Fury window; creating, changing and trashing are for this
+them through the XiumBrowser window; creating, changing and trashing are for this
 machine's profiles. A team profile is created in the window, where the server
 and the organisation key are. The window answers while it is open and signed in
 to the team, and only after the person turns on "Let assistants use team
@@ -133,8 +133,8 @@ in which case the request succeeds and returns no endpoint — check for
 `ws_endpoint` rather than assuming it.
 
 **Automation is detectable and this does not hide that.** `navigator.webdriver`
-is false in Fury, but a page can time `console.debug` and see a driver. Measured
-on Fury 150, microseconds per call:
+is false in XiumBrowser, but a page can time `console.debug` and see a driver. Measured
+on XiumBrowser 150, microseconds per call:
 
 | | `"hello"` | 50-key object | 800-key object |
 |---|---|---|---|
@@ -144,7 +144,7 @@ on Fury 150, microseconds per call:
 
 Attaching costs nothing; `Runtime.enable` costs 2.7x on a string and more as the
 argument grows. Every driver calls it. Real Chrome measures the same, so this
-detects a driven browser rather than Fury — which is no comfort if the driven
+detects a driven browser rather than XiumBrowser — which is no comfort if the driven
 browser is yours. Run it yourself with
 [`tools/detect-suite/cdp-timing.py`](../tools/detect-suite/cdp-timing.py).
 

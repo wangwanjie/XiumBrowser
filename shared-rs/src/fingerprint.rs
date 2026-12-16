@@ -590,7 +590,7 @@ pub const CORE_CONFIG_KEYS: &[&str] = &[
 /// `geolocation` is absent when the exit checker could not place the proxy —
 /// and absent is the right answer there, not a fallback coordinate. Patch 0082
 /// creates no provider without it, so the machine's own location service
-/// answers, exactly as it would in a browser with no Fury in it. Inventing a
+/// answers, exactly as it would in a browser with no XiumBrowser in it. Inventing a
 /// position from the country alone would drop the profile in the middle of a
 /// country while its address resolves to a city, which is worse than not
 /// knowing: geolocation needs a permission prompt to be read at all, and the
@@ -697,7 +697,7 @@ pub fn check_core_config(config: &serde_json::Value) -> Result<(), Vec<String>> 
     }
 }
 
-/// Dotted-path lookup, matching the core's own `FuryConfig::Get*`.
+/// Dotted-path lookup, matching the core's own `XiumBrowserConfig::Get*`.
 fn lookup<'a>(config: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
     path.split('.')
         .try_fold(config, |node, part| node.get(part))

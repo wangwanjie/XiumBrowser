@@ -3,7 +3,7 @@
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 #
-# Install a Fury server on a fresh Ubuntu box. Run as root, on the server.
+# Install a XiumBrowser server on a fresh Ubuntu box. Run as root, on the server.
 #
 # Native rather than Docker, deliberately: this runs on the smallest VPS anyone
 # will rent, and a daemon plus an image layer to hold one 12 MB binary and one
@@ -12,9 +12,9 @@
 # which matters the day something is wrong at an hour nobody wants to debug
 # container networking.
 #
-# Idempotent: safe to re-run to upgrade. Everything it creates is named `fury`.
+# Idempotent: safe to re-run to upgrade. Everything it creates is named `xiumbrowser`.
 #
-#   HOSTNAME=fury.example.com ./server-install.sh
+#   HOSTNAME=xiumbrowser.example.com ./server-install.sh
 #
 # HOSTNAME is what the certificate is issued for and what operators type into
 # the app. With no domain, pass the sslip.io form of the address — it resolves
@@ -27,12 +27,12 @@
 # saved its old address -- Caddy issues a certificate for each, and nobody has
 # to retype anything:
 #
-#   HOSTNAME=fury.example.com ALIASES=203-0-113-7.sslip.io ./server-install.sh
+#   HOSTNAME=xiumbrowser.example.com ALIASES=203-0-113-7.sslip.io ./server-install.sh
 set -euo pipefail
 
 HOSTNAME="${HOSTNAME:?set HOSTNAME to the name this server answers to}"
 ALIASES="${ALIASES:-}"
-SRC="${SRC:-/opt/fury/src}"
+SRC="${SRC:-/opt/xiumbrowser/src}"
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
 # Swap, on a box that has none.
@@ -75,31 +75,31 @@ if ! command -v caddy >/dev/null; then
 fi
 
 say "User and directories"
-id fury >/dev/null 2>&1 || useradd --system --home /var/lib/fury --shell /usr/sbin/nologin fury
+id xiumbrowser >/dev/null 2>&1 || useradd --system --home /var/lib/xiumbrowser --shell /usr/sbin/nologin xiumbrowser
 # The bundles are the profiles: cookie jars for live accounts, encrypted, but
 # still the thing a competitor would most like. Nothing else on the box reads
 # this directory.
-install -d -o fury -g fury -m 0700 /var/lib/fury /var/lib/fury/bundles
-install -d -o root -g fury -m 0750 /etc/fury
+install -d -o xiumbrowser -g xiumbrowser -m 0700 /var/lib/xiumbrowser /var/lib/xiumbrowser/bundles
+install -d -o root -g xiumbrowser -m 0750 /etc/xiumbrowser
 
 say "Database"
-DB_PASS_FILE=/etc/fury/db-password
+DB_PASS_FILE=/etc/xiumbrowser/db-password
 if [ ! -f "$DB_PASS_FILE" ]; then
     # Generated here and never printed. A password in the installer's output is
     # a password in somebody's terminal scrollback and then in a screenshot.
     head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$DB_PASS_FILE"
-    chmod 0640 "$DB_PASS_FILE"; chown root:fury "$DB_PASS_FILE"
+    chmod 0640 "$DB_PASS_FILE"; chown root:xiumbrowser "$DB_PASS_FILE"
 fi
 DB_PASS="$(cat "$DB_PASS_FILE")"
 
-sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='fury'" | grep -q 1 \
-    || sudo -u postgres psql -qc "CREATE ROLE fury LOGIN PASSWORD '${DB_PASS}'"
-sudo -u postgres psql -qc "ALTER ROLE fury PASSWORD '${DB_PASS}'"
-sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='fury'" | grep -q 1 \
-    || sudo -u postgres createdb -O fury fury
+sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='xiumbrowser'" | grep -q 1 \
+    || sudo -u postgres psql -qc "CREATE ROLE xiumbrowser LOGIN PASSWORD '${DB_PASS}'"
+sudo -u postgres psql -qc "ALTER ROLE xiumbrowser PASSWORD '${DB_PASS}'"
+sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='xiumbrowser'" | grep -q 1 \
+    || sudo -u postgres createdb -O xiumbrowser xiumbrowser
 # citext is used for email addresses, so that Bogdan@ and bogdan@ are one
 # account rather than two people who cannot see each other's work.
-sudo -u postgres psql -q -d fury -c "CREATE EXTENSION IF NOT EXISTS citext"
+sudo -u postgres psql -q -d xiumbrowser -c "CREATE EXTENSION IF NOT EXISTS citext"
 
 say "Server binary"
 # The release's own binary when there is one, and a build only when there is
@@ -109,27 +109,27 @@ say "Server binary"
 # .github/workflows/server-release.yml builds these, statically, for x86_64
 # and aarch64, and checks each answers with its release's version.
 #
-# FURY_BUILD_FROM_SOURCE=1 skips the download. deploy/push.sh sets it: it ships
+# XIUMBROWSER_BUILD_FROM_SOURCE=1 skips the download. deploy/push.sh sets it: it ships
 # a working tree, which may be ahead of the release carrying its version.
-FURY_VER="${FURY_SERVER_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC/deploy/workspace.toml" | head -1)}"
+XIUMBROWSER_VER="${XIUMBROWSER_SERVER_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' "$SRC/deploy/workspace.toml" | head -1)}"
 case "$(uname -m)" in
-    x86_64) FURY_ARCH=x86_64 ;;
-    aarch64|arm64) FURY_ARCH=aarch64 ;;
-    *) FURY_ARCH="" ;;
+    x86_64) XIUMBROWSER_ARCH=x86_64 ;;
+    aarch64|arm64) XIUMBROWSER_ARCH=aarch64 ;;
+    *) XIUMBROWSER_ARCH="" ;;
 esac
 PREBUILT=""
-if [ "${FURY_BUILD_FROM_SOURCE:-0}" != "1" ] && [ -n "$FURY_VER" ] && [ -n "$FURY_ARCH" ]; then
-    URL="https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v$FURY_VER/fury-server-$FURY_VER-linux-$FURY_ARCH.tar.gz"
+if [ "${XIUMBROWSER_BUILD_FROM_SOURCE:-0}" != "1" ] && [ -n "$XIUMBROWSER_VER" ] && [ -n "$XIUMBROWSER_ARCH" ]; then
+    URL="https://github.com/wangwanjie/XiumBrowser/releases/download/v$XIUMBROWSER_VER/xiumbrowser-server-$XIUMBROWSER_VER-linux-$XIUMBROWSER_ARCH.tar.gz"
     DL="$(mktemp -d)"
     if curl -fsSL "$URL" -o "$DL/server.tar.gz" && curl -fsSL "$URL.sha256" -o "$DL/server.sha256" \
         && echo "$(cut -d' ' -f1 "$DL/server.sha256")  $DL/server.tar.gz" | sha256sum -c --quiet \
         && tar -xzf "$DL/server.tar.gz" -C "$DL" \
-        && [ "$("$DL/fury-server" --version)" = "fury-server $FURY_VER" ]; then
-        install -o root -g root -m 0755 "$DL/fury-server" /usr/local/bin/fury-server
+        && [ "$("$DL/xiumbrowser-server" --version)" = "xiumbrowser-server $XIUMBROWSER_VER" ]; then
+        install -o root -g root -m 0755 "$DL/xiumbrowser-server" /usr/local/bin/xiumbrowser-server
         PREBUILT=1
-        echo "   fury-server $FURY_VER for $FURY_ARCH, from the release, checksum verified"
+        echo "   xiumbrowser-server $XIUMBROWSER_VER for $XIUMBROWSER_ARCH, from the release, checksum verified"
     else
-        echo "   no ready binary for $FURY_VER on $FURY_ARCH; building it here instead"
+        echo "   no ready binary for $XIUMBROWSER_VER on $XIUMBROWSER_ARCH; building it here instead"
     fi
     rm -rf "$DL"
 fi
@@ -165,8 +165,8 @@ else
 fi
 
 cd "$SRC"
-cargo build --release -p fury-server
-install -o root -g root -m 0755 target/release/fury-server /usr/local/bin/fury-server
+cargo build --release -p xiumbrowser-server
+install -o root -g root -m 0755 target/release/xiumbrowser-server /usr/local/bin/xiumbrowser-server
 fi
 
 say "Configuration"
@@ -175,7 +175,7 @@ say "Configuration"
 #
 # This script is the deploy script: it runs on every update, and the first
 # version rewrote this file each time. That silently reset whatever the operator
-# had chosen — an update reverted FURY_OPEN_SIGNUP to 0 and emptied the limits,
+# had chosen — an update reverted XIUMBROWSER_OPEN_SIGNUP to 0 and emptied the limits,
 # and nothing said so. It was found by enabling open sign-ups, deploying a fix
 # ten minutes later, and discovering sign-ups closed again.
 #
@@ -183,37 +183,37 @@ say "Configuration"
 # install gets; new settings added later are appended by the block after it,
 # which only ever adds keys that are missing and never changes one that is
 # there.
-if [ -f /etc/fury/fury.env ]; then
-    say "Keeping the existing /etc/fury/fury.env"
+if [ -f /etc/xiumbrowser/xiumbrowser.env ]; then
+    say "Keeping the existing /etc/xiumbrowser/xiumbrowser.env"
     # Anything this version knows about and the file does not. Appended with
     # its default, so an old installation gains a new knob without losing an
     # old choice.
     add_setting() {
-        grep -qE "^${1}=" /etc/fury/fury.env || {
-            printf '\n# %s\n%s=%s\n' "$3" "$1" "$2" >> /etc/fury/fury.env
+        grep -qE "^${1}=" /etc/xiumbrowser/xiumbrowser.env || {
+            printf '\n# %s\n%s=%s\n' "$3" "$1" "$2" >> /etc/xiumbrowser/xiumbrowser.env
             echo "   added ${1}=${2}"
         }
     }
-    add_setting FURY_MAX_ORGS "" "Organisations on this server, total. Empty means no limit."
-    add_setting FURY_MAX_PROFILES_PER_ORG "" "Profiles one organisation may hold. Empty means no limit."
-    add_setting FURY_MAX_STORAGE_PER_ORG "" "Bundle bytes per organisation. Empty means no limit."
-    add_setting FURY_KEEP_BUNDLE_VERSIONS "10" "Bundle versions kept per profile. 0 keeps everything."
-    add_setting FURY_SMTP_URL "" "Mail for confirming invited addresses, e.g. smtps://user:pass@smtp.example.com:465. Empty: invitation codes are not confirmed by email."
-    add_setting FURY_MAIL_FROM "" "Sender of those letters, e.g. Fury <noreply@example.com>. Needed when FURY_SMTP_URL is set."
+    add_setting XIUMBROWSER_MAX_ORGS "" "Organisations on this server, total. Empty means no limit."
+    add_setting XIUMBROWSER_MAX_PROFILES_PER_ORG "" "Profiles one organisation may hold. Empty means no limit."
+    add_setting XIUMBROWSER_MAX_STORAGE_PER_ORG "" "Bundle bytes per organisation. Empty means no limit."
+    add_setting XIUMBROWSER_KEEP_BUNDLE_VERSIONS "10" "Bundle versions kept per profile. 0 keeps everything."
+    add_setting XIUMBROWSER_SMTP_URL "" "Mail for confirming invited addresses, e.g. smtps://user:pass@smtp.example.com:465. Empty: invitation codes are not confirmed by email."
+    add_setting XIUMBROWSER_MAIL_FROM "" "Sender of those letters, e.g. XiumBrowser <noreply@example.com>. Needed when XIUMBROWSER_SMTP_URL is set."
 else
-cat > /etc/fury/fury.env <<ENV
-DATABASE_URL=postgres://fury:${DB_PASS}@127.0.0.1:5432/fury
+cat > /etc/xiumbrowser/xiumbrowser.env <<ENV
+DATABASE_URL=postgres://xiumbrowser:${DB_PASS}@127.0.0.1:5432/xiumbrowser
 # Loopback only. Caddy terminates TLS and forwards; nothing reaches the
 # application except through it, so a misconfigured firewall cannot expose
 # plain HTTP carrying session tokens.
 BIND=127.0.0.1:8901
-FURY_BUNDLE_DIR=/var/lib/fury/bundles
-RUST_LOG=fury_server=info,tower_http=warn
+XIUMBROWSER_BUNDLE_DIR=/var/lib/xiumbrowser/bundles
+RUST_LOG=xiumbrowser_server=info,tower_http=warn
 # Whether a stranger who finds this address may make themselves an account.
 #
 # Off. A self-hosted server is somebody's own machine, and "yes" is not a
 # default anyone should inherit by installing something. Set it to 1 to run a
-# server other people can join, then restart: systemctl restart fury-server.
+# server other people can join, then restart: systemctl restart xiumbrowser-server.
 #
 # It is less alarming than it sounds — every sign-up creates its OWN
 # organisation, and an organisation is the boundary every query already filters
@@ -223,14 +223,14 @@ RUST_LOG=fury_server=info,tower_http=warn
 # it: invite colleagues from the application, hand them the organisation key,
 # and grant per-project access. That is the whole team feature, and it is theirs
 # as much as yours — the two organisations simply never meet.
-FURY_OPEN_SIGNUP=0
+XIUMBROWSER_OPEN_SIGNUP=0
 
 # What one organisation may take.
 #
 # Empty means no limit, which is right for a box you run for your own team: a
 # quota somebody hits at nine on a Monday is worse than no quota.
 #
-# They exist for the other case. With FURY_OPEN_SIGNUP=1 the isolation between
+# They exist for the other case. With XIUMBROWSER_OPEN_SIGNUP=1 the isolation between
 # organisations is total and the FAIRNESS is not — nobody can read anybody's
 # data, and one stranger with a loop can still take the whole disk. Set all
 # three before you open sign-ups.
@@ -245,21 +245,21 @@ FURY_OPEN_SIGNUP=0
 # an organisation with a few very heavy profiles should hit bytes rather than a
 # profile count that has nothing to do with what it is using.
 #
-#   FURY_MAX_ORGS=20                      organisations, total
-#   FURY_MAX_PROFILES_PER_ORG=300         profiles one organisation may hold
-#   FURY_MAX_STORAGE_PER_ORG=1073741824   bundle bytes per organisation (1 GB)
+#   XIUMBROWSER_MAX_ORGS=20                      organisations, total
+#   XIUMBROWSER_MAX_PROFILES_PER_ORG=300         profiles one organisation may hold
+#   XIUMBROWSER_MAX_STORAGE_PER_ORG=1073741824   bundle bytes per organisation (1 GB)
 #
 # Twenty times one gigabyte is 20 GB, which on the 38 GB box this was written
 # for leaves ten to the system and the database. Scale both to your disk.
 #
-FURY_MAX_ORGS=
-FURY_MAX_PROFILES_PER_ORG=
-FURY_MAX_STORAGE_PER_ORG=
+XIUMBROWSER_MAX_ORGS=
+XIUMBROWSER_MAX_PROFILES_PER_ORG=
+XIUMBROWSER_MAX_STORAGE_PER_ORG=
 
 # Bundle versions kept per profile. Every close writes one; without a ceiling
 # a profile opened ten times a day grows by ten bundles a day, for ever, and a
 # storage quota fills up from ordinary use. 0 keeps everything.
-FURY_KEEP_BUNDLE_VERSIONS=10
+XIUMBROWSER_KEEP_BUNDLE_VERSIONS=10
 
 # Mail, for one thing: confirming that whoever redeems an invitation reads the
 # inbox it was issued for. Without it an invitation code works for whoever
@@ -267,29 +267,29 @@ FURY_KEEP_BUNDLE_VERSIONS=10
 # takes six digits the server emails to the invited address. Any SMTP service
 # works; check the log after a restart for "mail: on".
 #
-#   FURY_SMTP_URL=smtps://user:password@smtp.example.com:465
-#   FURY_SMTP_URL=smtp://user:password@smtp.example.com:587?tls=required
-#   FURY_MAIL_FROM=Fury <noreply@example.com>
+#   XIUMBROWSER_SMTP_URL=smtps://user:password@smtp.example.com:465
+#   XIUMBROWSER_SMTP_URL=smtp://user:password@smtp.example.com:587?tls=required
+#   XIUMBROWSER_MAIL_FROM=XiumBrowser <noreply@example.com>
 #
-FURY_SMTP_URL=
-FURY_MAIL_FROM=
+XIUMBROWSER_SMTP_URL=
+XIUMBROWSER_MAIL_FROM=
 ENV
 fi
-chmod 0640 /etc/fury/fury.env; chown root:fury /etc/fury/fury.env
+chmod 0640 /etc/xiumbrowser/xiumbrowser.env; chown root:xiumbrowser /etc/xiumbrowser/xiumbrowser.env
 
-cat > /etc/systemd/system/fury-server.service <<'UNIT'
+cat > /etc/systemd/system/xiumbrowser-server.service <<'UNIT'
 [Unit]
-Description=Fury server
+Description=XiumBrowser server
 After=network-online.target postgresql.service
 Wants=network-online.target
 Requires=postgresql.service
 
 [Service]
 Type=simple
-User=fury
-Group=fury
-EnvironmentFile=/etc/fury/fury.env
-ExecStart=/usr/local/bin/fury-server
+User=xiumbrowser
+Group=xiumbrowser
+EnvironmentFile=/etc/xiumbrowser/xiumbrowser.env
+ExecStart=/usr/local/bin/xiumbrowser-server
 Restart=on-failure
 RestartSec=5
 
@@ -307,7 +307,7 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
-ReadWritePaths=/var/lib/fury
+ReadWritePaths=/var/lib/xiumbrowser
 
 [Install]
 WantedBy=multi-user.target
@@ -337,7 +337,7 @@ ${HOSTNAME}${ALIASES:+, ${ALIASES//,/, }} {
     # invitation code in /v1/auth/enroll/{code} and the address in
     # /v1/users/lookup?email=. Headers carrying tokens are dropped.
     log {
-        output file /var/log/caddy/fury-access.log {
+        output file /var/log/caddy/xiumbrowser-access.log {
             roll_size 50MiB
             roll_keep 20
             roll_keep_for 720h
@@ -365,18 +365,18 @@ ufw --force enable >/dev/null
 
 say "Start"
 systemctl daemon-reload
-systemctl enable --now postgresql fury-server caddy
-systemctl restart fury-server caddy
+systemctl enable --now postgresql xiumbrowser-server caddy
+systemctl restart xiumbrowser-server caddy
 
 sleep 3
 say "Check"
-systemctl is-active --quiet fury-server && echo "  fury-server: running" || { echo "  fury-server FAILED"; journalctl -u fury-server -n 30 --no-pager; exit 1; }
+systemctl is-active --quiet xiumbrowser-server && echo "  xiumbrowser-server: running" || { echo "  xiumbrowser-server FAILED"; journalctl -u xiumbrowser-server -n 30 --no-pager; exit 1; }
 systemctl is-active --quiet caddy && echo "  caddy: running" || echo "  caddy: NOT running"
 
 # The app checks for exactly this pair before it will save an address, so the
 # install is not finished until it answers the way the app expects.
-code=$(curl -s -o /tmp/fury-probe -w '%{http_code}' "https://${HOSTNAME}/v1/me" || echo 000)
-body=$(cat /tmp/fury-probe 2>/dev/null || true)
+code=$(curl -s -o /tmp/xiumbrowser-probe -w '%{http_code}' "https://${HOSTNAME}/v1/me" || echo 000)
+body=$(cat /tmp/xiumbrowser-probe 2>/dev/null || true)
 echo "  https://${HOSTNAME}/v1/me -> ${code} ${body}"
 if [ "$code" = "401" ] && [ "$body" = '{"error":"unauthenticated"}' ]; then
     echo

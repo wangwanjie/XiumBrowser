@@ -35,7 +35,7 @@ pub fn crx_url(id: &str) -> String {
 
 /// Download the package for `id`, through `proxy_url` when there is one.
 pub async fn fetch(id: &str, proxy_url: Option<&str>) -> Result<Vec<u8>> {
-    if !fury_shared::extensions::is_id(id) {
+    if !xiumbrowser_shared::extensions::is_id(id) {
         bail!("{id:?} is not an extension id");
     }
     let mut b = reqwest::Client::builder()

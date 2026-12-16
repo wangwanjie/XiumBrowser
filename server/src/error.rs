@@ -16,7 +16,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use fury_shared::rbac::Perm;
+use xiumbrowser_shared::rbac::Perm;
 use serde_json::json;
 
 #[derive(Debug, thiserror::Error)]

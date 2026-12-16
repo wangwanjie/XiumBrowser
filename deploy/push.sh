@@ -27,17 +27,17 @@ SSH=(ssh -o StrictHostKeyChecking=accept-new)
 [ -n "$KEY" ] && SSH+=(-i "$KEY")
 
 echo "==> preparing $TARGET"
-"${SSH[@]}" "$TARGET" 'mkdir -p /opt/fury/src'
+"${SSH[@]}" "$TARGET" 'mkdir -p /opt/xiumbrowser/src'
 
 echo "==> copying source"
 rsync -az --delete \
     -e "$(printf '%q ' "${SSH[@]}")" \
     --exclude 'target/' \
     ./server ./shared-rs ./shared ./deploy \
-    "$TARGET:/opt/fury/src/"
+    "$TARGET:/opt/xiumbrowser/src/"
 
 echo "==> installing"
 # -t so apt and rustup have a terminal; without it rustup writes progress bars
 # into a pipe and some apt prompts hang forever rather than defaulting.
 "${SSH[@]}" -t "$TARGET" \
-    "chmod +x /opt/fury/src/deploy/server-install.sh && HOSTNAME='$HOSTNAME' ALIASES='${ALIASES:-}' FURY_BUILD_FROM_SOURCE=1 /opt/fury/src/deploy/server-install.sh"
+    "chmod +x /opt/xiumbrowser/src/deploy/server-install.sh && HOSTNAME='$HOSTNAME' ALIASES='${ALIASES:-}' XIUMBROWSER_BUILD_FROM_SOURCE=1 /opt/xiumbrowser/src/deploy/server-install.sh"

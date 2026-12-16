@@ -1,15 +1,15 @@
 [package]
-name = "fury-agent"
+name = "xiumbrowser-agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-fury-shared = { path = "../shared-rs" }
+xiumbrowser-shared = { path = "../shared-rs" }
 # Named pipes, DACLs and the config carrier. Its own crate so that
 # `cargo check --target x86_64-pc-windows-msvc` runs on a Mac, which it cannot
 # do for this one — see platform-rs/src/lib.rs.
-fury-platform = { path = "../platform-rs" }
+xiumbrowser-platform = { path = "../platform-rs" }
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -88,6 +88,8 @@ smoltcp = { version = "0.12", default-features = false, features = [
     "socket-dns",
 ] }
 base64 = "0.22"
+# 校验下载的内核包签名（与 tauri updater 同一套 minisign 格式，lock 里已有此版本）
+minisign-verify = "0.3"
 # Mihomo nodes (mihomo.rs, mihomo_nodes.rs): a Clash subscription is YAML,
 # and the Windows build of Mihomo ships as a .zip. serde_yaml_ng is the
 # maintained fork of the archived serde_yaml; zip is already in the lock

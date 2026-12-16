@@ -199,7 +199,7 @@ fn derive(shared: &[u8], eph_public: &[u8; KEY_LEN], recipient: &[u8; KEY_LEN]) 
     salt.extend_from_slice(recipient);
     let hk = hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), shared);
     let mut key = [0u8; KEY_LEN];
-    hk.expand(b"fury-seal-v1", &mut key)
+    hk.expand(b"xiumbrowser-seal-v1", &mut key)
         .expect("32 bytes is within HKDF-SHA256's output range");
     key
 }
@@ -264,7 +264,7 @@ fn getrandom(buf: &mut [u8]) {
 /// while this one cannot change without the browser rewriting every row it
 /// protects.
 pub fn os_crypt_key(profile_key: &[u8; KEY_LEN], profile_id: &str) -> [u8; KEY_LEN] {
-    subkey(profile_key, "fury-oscrypt-v1", profile_id)
+    subkey(profile_key, "xiumbrowser-oscrypt-v1", profile_id)
 }
 
 /// The prefix of a bundle data key wrapped under a profile key, as the agent
@@ -273,7 +273,7 @@ pub fn os_crypt_key(profile_key: &[u8; KEY_LEN], profile_id: &str) -> [u8; KEY_L
 /// processes write it -- the agent sealing a bundle, the shell re-wrapping it
 /// during a rotation -- and a rotation that spelled it differently would leave
 /// every bundle unopenable while looking like it had succeeded.
-pub const SHARED_BUNDLE_PREFIX: &str = "fury:ork1:";
+pub const SHARED_BUNDLE_PREFIX: &str = "xiumbrowser:ork1:";
 
 /// A name for a key that is safe to write down.
 ///
@@ -288,7 +288,7 @@ pub const SHARED_BUNDLE_PREFIX: &str = "fury:ork1:";
 pub fn key_fingerprint(key: &[u8; KEY_LEN]) -> String {
     let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, key);
     let mut out = [0u8; 8];
-    hk.expand(b"fury-oscrypt-id-v1", &mut out)
+    hk.expand(b"xiumbrowser-oscrypt-id-v1", &mut out)
         .expect("8 bytes is within HKDF-SHA256's output range");
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -364,15 +364,15 @@ mod tests {
     #[test]
     fn a_subkey_opens_one_thing_and_not_its_neighbour() {
         let ork = new_org_key();
-        let a = subkey(&ork, "fury-profile-v1", "profile-a");
-        let b = subkey(&ork, "fury-profile-v1", "profile-b");
+        let a = subkey(&ork, "xiumbrowser-profile-v1", "profile-a");
+        let b = subkey(&ork, "xiumbrowser-profile-v1", "profile-b");
 
         assert_ne!(a, b, "one subkey for two profiles");
-        assert_eq!(a, subkey(&ork, "fury-profile-v1", "profile-a"), "not stable");
+        assert_eq!(a, subkey(&ork, "xiumbrowser-profile-v1", "profile-a"), "not stable");
         assert_ne!(a, ork, "the subkey is the organisation key");
 
         // A different organisation cannot reach it either.
-        assert_ne!(a, subkey(&new_org_key(), "fury-profile-v1", "profile-a"));
+        assert_ne!(a, subkey(&new_org_key(), "xiumbrowser-profile-v1", "profile-a"));
 
         // The zero byte: a label and an id must not be re-cuttable.
         assert_ne!(subkey(&ork, "ab", "c"), subkey(&ork, "a", "bc"));
@@ -382,7 +382,7 @@ mod tests {
     fn a_subkey_cannot_be_walked_back_to_the_organisation_key() {
         // Not a proof, a guard: the derived bytes must not contain the input.
         let ork = new_org_key();
-        let sub = subkey(&ork, "fury-profile-v1", "p");
+        let sub = subkey(&ork, "xiumbrowser-profile-v1", "p");
         assert!(!sub.windows(8).any(|w| ork.windows(8).any(|o| o == w)));
     }
 
@@ -459,7 +459,7 @@ mod tests {
 
         // Separate from the bundle subkey it is derived beside. One key for
         // two purposes makes a weakness in either a weakness in both.
-        assert_ne!(a, subkey(&ork, "fury-profile-v1", "profile-a"));
+        assert_ne!(a, subkey(&ork, "xiumbrowser-profile-v1", "profile-a"));
 
         // A different profile key cannot derive it — which is what stops one
         // colleague's access to profile A from opening profile B's jar.

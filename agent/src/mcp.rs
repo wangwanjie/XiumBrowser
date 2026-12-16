@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-//! `fury-agent mcp`: Fury as an MCP server, for Claude Desktop, Cursor, Claude
+//! `xiumbrowser-agent mcp`: XiumBrowser as an MCP server, for Claude Desktop, Cursor, Claude
 //! Code and any other client that speaks the Model Context Protocol.
 //!
 //! It is this binary rather than a script because a script needs an
-//! interpreter, and the Python one that came before it (tools/mcp/fury-mcp.py,
+//! interpreter, and the Python one that came before it (tools/mcp/xiumbrowser-mcp.py,
 //! removed in 0.2.18) also needed the local HTTP API switched on with an
 //! environment variable no ordinary install sets. So it worked for whoever
 //! wrote it. A tester looking for MCP "like AdsPower has" found the paragraph
@@ -44,7 +44,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// The skill, delivered by the server itself: clients put `instructions` from
-/// the handshake in front of the model, so it knows how Fury works without the
+/// the handshake in front of the model, so it knows how XiumBrowser works without the
 /// person installing anything else. The same text ships as SKILL.md from the
 /// desktop for clients that read skills from disk.
 pub const SKILL: &str = include_str!("../../shared/mcp/SKILL.md");
@@ -71,18 +71,18 @@ struct Tool {
 }
 
 fn profile_arg() -> Value {
-    json!({ "type": "string", "description": "Profile id, or its exact name as shown in Fury" })
+    json!({ "type": "string", "description": "Profile id, or its exact name as shown in XiumBrowser" })
 }
 
 const TOOLS: &[Tool] = &[
     Tool {
-        name: "fury_status",
-        description: "Fury's version, whether the browser is installed, and which profiles are open.",
+        name: "xiumbrowser_status",
+        description: "XiumBrowser's version, whether the browser is installed, and which profiles are open.",
         schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
-        name: "fury_list_profiles",
-        description: "The profiles: this machine's own and, while the Fury window is open and allows it, the team's \
+        name: "xiumbrowser_list_profiles",
+        description: "The profiles: this machine's own and, while the XiumBrowser window is open and allows it, the team's \
                       (origin: team). Id, name, tags, stage, project, proxy and whether each is open; a team profile \
                       also says where it is in use and whether it can be opened and driven here. \
                       Filter by text, tag or project; with none, everything.",
@@ -94,12 +94,12 @@ const TOOLS: &[Tool] = &[
         }}),
     },
     Tool {
-        name: "fury_list_proxies",
+        name: "xiumbrowser_list_proxies",
         description: "Saved proxies: name, type, host, port, last seen country and IP. Passwords are never returned.",
         schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
-        name: "fury_list_personas",
+        name: "xiumbrowser_list_personas",
         description: "The machines a profile can be: id, OS, GPU, the machine's own screen, and how common each is among \
                       real users. A desktop profile does not report that screen: unless a size is chosen in the \
                       profile's settings, sites see the monitor it runs on. A phone reports its own. \
@@ -109,7 +109,7 @@ const TOOLS: &[Tool] = &[
         }}),
     },
     Tool {
-        name: "fury_create_profiles",
+        name: "xiumbrowser_create_profiles",
         description: "Create one profile or a batch on this machine. Each gets its own fingerprint seed. \
                       Without a persona, machines of this computer's OS (or of `os`) are spread by how common they are. \
                       Give each account its own proxy: profiles sharing one exit are linked by it.",
@@ -117,16 +117,16 @@ const TOOLS: &[Tool] = &[
             "name": { "type": "string", "description": "Name, or a pattern with {n} for a batch, e.g. \"Shop {n}\"" },
             "count": { "type": "integer", "description": "How many, 1-50 (default 1)" },
             "tags": { "type": "array", "items": { "type": "string" } },
-            "proxy": { "type": "string", "description": "A saved proxy's id or name (fury_list_proxies)" },
+            "proxy": { "type": "string", "description": "A saved proxy's id or name (xiumbrowser_list_proxies)" },
             "proxy_line": { "type": "string", "description": "Or a proxy as a line, e.g. socks5://user:pass@host:port; it is saved first" },
-            "persona": { "type": "string", "description": "Persona id from fury_list_personas" },
+            "persona": { "type": "string", "description": "Persona id from xiumbrowser_list_personas" },
             "os": { "type": "string", "description": "Or just the OS: windows, macos" },
             "start_urls": { "type": "array", "items": { "type": "string" } },
             "stage": { "type": "string", "description": "The account's stage, e.g. warming" },
         }, "required": ["name"] }),
     },
     Tool {
-        name: "fury_update_profile",
+        name: "xiumbrowser_update_profile",
         description: "Change a profile on this machine: name, tags, stage, proxy, start pages. \
                       Only the fields given change. The fingerprint is never changed here. Not team profiles.",
         schema: || json!({ "type": "object", "properties": {
@@ -139,7 +139,7 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_add_proxies",
+        name: "xiumbrowser_add_proxies",
         description: "Save proxies from text, one per line, in any common format (host:port:user:pass, \
                       user:pass@host:port, scheme://...). Returns what was saved and which lines were not understood.",
         schema: || json!({ "type": "object", "properties": {
@@ -148,13 +148,13 @@ const TOOLS: &[Tool] = &[
         }, "required": ["lines"] }),
     },
     Tool {
-        name: "fury_move_to_trash",
-        description: "Move a profile to Fury's Trash. It can be restored from there; nothing is erased. \
+        name: "xiumbrowser_move_to_trash",
+        description: "Move a profile to XiumBrowser's Trash. It can be restored from there; nothing is erased. \
                       Ask the person before doing this.",
         schema: || json!({ "type": "object", "properties": { "profile": profile_arg() }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_start_profile",
+        name: "xiumbrowser_start_profile",
         description: "Open a profile's browser window, through its proxy, ready to be driven with the page tools. \
                       A visible window opens on the person's screen; with background it opens behind their \
                       other windows without taking focus, and stays there until they switch to it.",
@@ -166,12 +166,12 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_stop_profile",
+        name: "xiumbrowser_stop_profile",
         description: "Close a profile's browser. Cookies and history are kept in the profile.",
         schema: || json!({ "type": "object", "properties": { "profile": profile_arg() }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_open_url",
+        name: "xiumbrowser_open_url",
         description: "Go to an address in an open profile's current tab and wait for it to load.",
         schema: || json!({ "type": "object", "properties": {
             "profile": profile_arg(),
@@ -179,11 +179,11 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile", "url"] }),
     },
     Tool {
-        name: "fury_read_page",
+        name: "xiumbrowser_read_page",
         description: "The current page of an open profile: address, title, visible text, and a numbered list of \
                       links, buttons, fields, radio buttons, drop-downs and options, with their state (checked, \
-                      selected, expanded, value). Use the numbers with fury_click, fury_type and fury_scroll. \
-                      File inputs come in a list of their own, file_inputs, for fury_upload. To read less, pass \
+                      selected, expanded, value). Use the numbers with xiumbrowser_click, xiumbrowser_type and xiumbrowser_scroll. \
+                      File inputs come in a list of their own, file_inputs, for xiumbrowser_upload. To read less, pass \
                       dialog (only inside the open dialog), within (only inside element N) or filter (only \
                       elements whose label contains this text); the numbers stay the same either way.",
         schema: || json!({ "type": "object", "properties": {
@@ -195,32 +195,32 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_click",
-        description: "Click element N from the last fury_read_page, as a mouse click at its position. For something \
+        name: "xiumbrowser_click",
+        description: "Click element N from the last xiumbrowser_read_page, as a mouse click at its position. For something \
                       the read does not list, click a point instead: x and y are pixels of the picture \
-                      fury_screenshot returns (its width and height say the size).",
+                      xiumbrowser_screenshot returns (its width and height say the size).",
         schema: || json!({ "type": "object", "properties": {
             "profile": profile_arg(),
-            "element": { "type": "integer", "description": "The number from fury_read_page" },
+            "element": { "type": "integer", "description": "The number from xiumbrowser_read_page" },
             "x": { "type": "number", "description": "Or a point: pixels from the left of the screenshot" },
             "y": { "type": "number", "description": "and pixels from its top" },
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_type",
+        name: "xiumbrowser_type",
         description: "Type text into element N (it is clicked first), or into whatever has focus. The text goes in \
                       at the cursor, after what the field already holds; replace: true replaces the field's \
                       contents instead (with empty text it clears the field). submit presses Enter afterwards.",
         schema: || json!({ "type": "object", "properties": {
             "profile": profile_arg(),
             "text": { "type": "string" },
-            "element": { "type": "integer", "description": "The number from fury_read_page" },
+            "element": { "type": "integer", "description": "The number from xiumbrowser_read_page" },
             "replace": { "type": "boolean", "description": "Replace what the field holds instead of adding to it" },
             "submit": { "type": "boolean" },
         }, "required": ["profile", "text"] }),
     },
     Tool {
-        name: "fury_press",
+        name: "xiumbrowser_press",
         description: "Press a key in an open profile, sent to whatever has focus: Enter, Tab, Escape, Backspace, \
                       Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, a letter or a digit, \
                       with modifiers joined by +, e.g. Shift+Tab or Cmd+A. Returns what has focus afterwards.",
@@ -231,7 +231,7 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile", "key"] }),
     },
     Tool {
-        name: "fury_scroll",
+        name: "xiumbrowser_scroll",
         description: "Turn the mouse wheel in an open profile: over element N, over a point of the screenshot, or \
                       over the middle of the page. What is under the pointer scrolls, so a panel with its own \
                       scroll bar scrolls on its own. Default is most of a screen down. moved says whether \
@@ -246,9 +246,9 @@ const TOOLS: &[Tool] = &[
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_upload",
+        name: "xiumbrowser_upload",
         description: "Give files to a file input on the page, as choosing them in the system's file dialog would, \
-                      with no dialog and no size limit. Open the page's upload dialog first; fury_read_page lists \
+                      with no dialog and no size limit. Open the page's upload dialog first; xiumbrowser_read_page lists \
                       the inputs under file_inputs. If the page shows nothing after that, pass the button that \
                       opens the file dialog instead (element, or x,y of the screenshot): it is clicked, the \
                       system dialog is caught before it shows, and the files go to the input the page asked \
@@ -259,37 +259,37 @@ const TOOLS: &[Tool] = &[
             "path": { "type": "string", "description": "Full path of the file" },
             "paths": { "type": "array", "items": { "type": "string" }, "description": "Or several, for an input that takes several" },
             "input": { "type": "integer", "description": "Which file input, from file_inputs; not needed when there is one" },
-            "element": { "type": "integer", "description": "Or the button that opens the file dialog, from fury_read_page" },
+            "element": { "type": "integer", "description": "Or the button that opens the file dialog, from xiumbrowser_read_page" },
             "x": { "type": "number", "description": "Or that button as a point of the screenshot: pixels from the left" },
             "y": { "type": "number", "description": "and pixels from its top" },
         }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_screenshot",
+        name: "xiumbrowser_screenshot",
         description: "A picture of what an open profile's tab shows now, at the page's own size: width and height \
-                      are the picture's, and a point in it is what fury_click and fury_scroll take as x and y.",
+                      are the picture's, and a point in it is what xiumbrowser_click and xiumbrowser_scroll take as x and y.",
         schema: || json!({ "type": "object", "properties": { "profile": profile_arg() }, "required": ["profile"] }),
     },
     Tool {
-        name: "fury_warm_up",
+        name: "xiumbrowser_warm_up",
         description: "Warm profiles: open each, visit sites with human-like pauses and scrolling so it collects \
-                      ordinary cookies, optionally close it after. Runs in the background; see fury_warm_status.",
+                      ordinary cookies, optionally close it after. Runs in the background; see xiumbrowser_warm_status.",
         schema: || json!({ "type": "object", "properties": {
             "profiles": { "type": "array", "items": { "type": "string" }, "description": "Ids or exact names" },
-            "urls": { "type": "array", "items": { "type": "string" }, "description": "Sites to visit; default is Fury's list" },
+            "urls": { "type": "array", "items": { "type": "string" }, "description": "Sites to visit; default is XiumBrowser's list" },
             "close_after": { "type": "boolean", "description": "Close each profile when done (default true)" },
         }, "required": ["profiles"] }),
     },
     Tool {
-        name: "fury_warm_status",
+        name: "xiumbrowser_warm_status",
         description: "Progress of warm-ups: which site each profile is on, cookies collected, finished or failed.",
         schema: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
-        name: "fury_farm_plan",
+        name: "xiumbrowser_farm_plan",
         description: "Farm profiles on a schedule: every day for a number of days, each opens a few of the sites at \
                       random times within the given hours (in the profile's own timezone), reads them like a warm-up \
-                      and closes. Runs while Fury's agent runs; see fury_farm_status.",
+                      and closes. Runs while XiumBrowser's agent runs; see xiumbrowser_farm_status.",
         schema: || json!({ "type": "object", "properties": {
             "profiles": { "type": "array", "items": { "type": "string" }, "description": "Ids or exact names" },
             "days": { "type": "integer", "description": "How many days (1-90)" },
@@ -297,12 +297,12 @@ const TOOLS: &[Tool] = &[
             "sites_max": { "type": "integer", "description": "Most sites a day (default 12)" },
             "hour_from": { "type": "integer", "description": "Earliest local hour (default 10)" },
             "hour_to": { "type": "integer", "description": "Local hour to stop by (default 22)" },
-            "urls": { "type": "array", "items": { "type": "string" }, "description": "Sites to draw from; default is Fury's list" },
+            "urls": { "type": "array", "items": { "type": "string" }, "description": "Sites to draw from; default is XiumBrowser's list" },
             "name": { "type": "string", "description": "A name for the plan" },
         }, "required": ["profiles", "days"] }),
     },
     Tool {
-        name: "fury_farm_status",
+        name: "xiumbrowser_farm_status",
         description: "Farming plans: for each profile, days done of days, sites read, cookies, when the next session is, \
                       and the last error.",
         schema: || json!({ "type": "object", "properties": {} }),
@@ -356,7 +356,7 @@ pub async fn handle(backend: &Backend, msg: Value) -> Option<Value> {
             ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "fury", "title": "Fury", "version": env!("CARGO_PKG_VERSION") },
+                "serverInfo": { "name": "xiumbrowser", "title": "XiumBrowser", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": instructions(),
             }))
         }
@@ -395,7 +395,7 @@ fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 
 async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Result<Vec<Value>> {
     match name {
-        "fury_status" => {
+        "xiumbrowser_status" => {
             let st = backend("status", json!({})).await?;
             Ok(text(&json!({
                 "version": st.get("version"),
@@ -404,7 +404,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 "open_profiles": st.get("running"),
             })))
         }
-        "fury_list_profiles" => {
+        "xiumbrowser_list_profiles" => {
             let all = backend("profiles.list", json!({})).await?;
             let mut rows: Vec<Value> = all.as_array().map(|a| a.iter().map(summary).collect()).unwrap_or_default();
             let team = backend("team.list", json!({})).await;
@@ -426,12 +426,12 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&out))
         }
-        "fury_list_proxies" => {
+        "xiumbrowser_list_proxies" => {
             let all = backend("proxies.list", json!({})).await?;
             let rows: Vec<Value> = all.as_array().map(|a| a.iter().map(proxy_summary).collect()).unwrap_or_default();
             Ok(text(&json!({ "count": rows.len(), "proxies": rows })))
         }
-        "fury_list_personas" => {
+        "xiumbrowser_list_personas" => {
             let all = backend("personas.list", json!({})).await?;
             let want = s(args, "os").map(os_word);
             let rows: Vec<Value> = all
@@ -445,12 +445,12 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 .unwrap_or_default();
             Ok(text(&json!({ "count": rows.len(), "personas": rows })))
         }
-        "fury_create_profiles" => {
+        "xiumbrowser_create_profiles" => {
             let count = args.get("count").and_then(Value::as_u64).unwrap_or(1);
             // Fifty, not the five hundred the window allows: a model that
             // misread "5" as "500" should not get to fill the list.
             if !(1..=50).contains(&count) {
-                anyhow::bail!("count must be 1-50 here; for more, create them in the Fury window");
+                anyhow::bail!("count must be 1-50 here; for more, create them in the XiumBrowser window");
             }
             let name = s(args, "name").ok_or_else(|| anyhow::anyhow!("name is required"))?;
             let proxy_id: Option<String> = match (s(args, "proxy"), s(args, "proxy_line")) {
@@ -499,7 +499,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             let mut out = json!({ "created": created, "failed": failed });
             // Said when the machines are of another OS than this computer's:
             // allowed, because the person may mean it, but checkers flag it.
-            if let Some(host) = fury_shared::catalogue::host_os() {
+            if let Some(host) = xiumbrowser_shared::catalogue::host_os() {
                 let asked = match (s(args, "persona"), s(args, "os")) {
                     (Some(id), _) => backend("personas.list", json!({})).await?
                         .as_array()
@@ -516,27 +516,27 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 }
             }
             if proxy_id.is_none() {
-                out["note"] = json!("No proxy: these profiles will not open until one is set (fury_update_profile).");
+                out["note"] = json!("No proxy: these profiles will not open until one is set (xiumbrowser_update_profile).");
             } else if count > 1 {
                 out["note"] = json!("All of them share one proxy. Give each account its own exit before using them.");
             }
             Ok(text(&out))
         }
-        "fury_update_profile" => {
+        "xiumbrowser_update_profile" => {
             let id = resolve(backend, args).await?.local_only()?.id;
             Ok(text(&update_local(backend, &id, args).await?))
         }
-        "fury_add_proxies" => {
+        "xiumbrowser_add_proxies" => {
             let lines = s(args, "lines").ok_or_else(|| anyhow::anyhow!("lines is required"))?;
             let r = backend("proxies.importMany", json!({ "text": lines, "name_prefix": s(args, "name_prefix").unwrap_or_default() })).await?;
             Ok(text(&r))
         }
-        "fury_move_to_trash" => {
+        "xiumbrowser_move_to_trash" => {
             let Found { id, name, .. } = resolve(backend, args).await?.local_only()?;
             backend("profiles.delete", json!({ "id": id })).await?;
-            Ok(text(&json!({ "moved_to_trash": name, "id": id, "restore": "Fury → Trash → Restore" })))
+            Ok(text(&json!({ "moved_to_trash": name, "id": id, "restore": "XiumBrowser → Trash → Restore" })))
         }
-        "fury_start_profile" => {
+        "xiumbrowser_start_profile" => {
             let Found { id, name, team } = resolve(backend, args).await?;
             let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
             let r = if team {
@@ -547,7 +547,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 if r.get("already_open").and_then(Value::as_bool) == Some(true) {
                     return Ok(text(&json!({ "opened": name, "id": id, "team": true, "already_open": true,
                         "note": "it was already open on this machine; if a page tool says it has no automation \
-                                 port, it was opened from the Fury window: close it with fury_stop_profile and start it again" })));
+                                 port, it was opened from the XiumBrowser window: close it with xiumbrowser_stop_profile and start it again" })));
                 }
                 r
             } else {
@@ -561,7 +561,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&json!({ "opened": name, "id": id, "page_tools": true, "background": background })))
         }
-        "fury_stop_profile" => {
+        "xiumbrowser_stop_profile" => {
             let Found { id, name, team } = resolve(backend, args).await?;
             if team {
                 // The window's Stop: the agent packs the profile, sends it to
@@ -572,12 +572,12 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&json!({ "closed": name, "id": id })))
         }
-        "fury_open_url" => {
+        "xiumbrowser_open_url" => {
             let id = open_id(backend, args).await?;
             let url = s(args, "url").ok_or_else(|| anyhow::anyhow!("url is required"))?;
             Ok(text(&backend("page.navigate", json!({ "id": id, "url": url })).await?))
         }
-        "fury_read_page" => {
+        "xiumbrowser_read_page" => {
             let id = open_id(backend, args).await?;
             let mut p = json!({ "id": id });
             for key in ["max_chars", "within"] {
@@ -593,7 +593,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&backend("page.read", p).await?))
         }
-        "fury_click" => {
+        "xiumbrowser_click" => {
             let id = open_id(backend, args).await?;
             let mut p = json!({ "id": id });
             match (
@@ -607,11 +607,11 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                     p["y"] = json!(y);
                 }
                 (Some(_), _, _) => anyhow::bail!("give an element number or x and y, not both"),
-                _ => anyhow::bail!("element, or x and y from fury_screenshot, is required"),
+                _ => anyhow::bail!("element, or x and y from xiumbrowser_screenshot, is required"),
             }
             Ok(text(&backend("page.click", p).await?))
         }
-        "fury_type" => {
+        "xiumbrowser_type" => {
             let id = open_id(backend, args).await?;
             let mut p = json!({
                 "id": id,
@@ -624,7 +624,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&backend("page.type", p).await?))
         }
-        "fury_press" => {
+        "xiumbrowser_press" => {
             let id = open_id(backend, args).await?;
             let key = s(args, "key").ok_or_else(|| anyhow::anyhow!("key is required, e.g. Enter or Shift+Tab"))?;
             let mut p = json!({ "id": id, "key": key });
@@ -633,7 +633,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&backend("page.press", p).await?))
         }
-        "fury_scroll" => {
+        "xiumbrowser_scroll" => {
             let id = open_id(backend, args).await?;
             let mut p = json!({ "id": id });
             for key in ["element", "x", "y", "dx", "dy"] {
@@ -643,7 +643,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&backend("page.scroll", p).await?))
         }
-        "fury_upload" => {
+        "xiumbrowser_upload" => {
             let id = open_id(backend, args).await?;
             let mut p = json!({ "id": id });
             if let Some(path) = s(args, "path") {
@@ -667,7 +667,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(text(&backend("page.upload", p).await?))
         }
-        "fury_screenshot" => {
+        "xiumbrowser_screenshot" => {
             let id = open_id(backend, args).await?;
             let mut r = backend("page.screenshot", json!({ "id": id })).await?;
             let image = r.as_object_mut().and_then(|o| o.remove("image")).unwrap_or(Value::Null);
@@ -677,7 +677,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             }
             Ok(content)
         }
-        "fury_warm_up" => {
+        "xiumbrowser_warm_up" => {
             let names: Vec<String> = args
                 .get("profiles")
                 .and_then(Value::as_array)
@@ -712,8 +712,8 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             let ids: Vec<&str> = found.iter().map(|f| f.id.as_str()).collect();
             Ok(text(&backend("warm.start", json!({ "profile_ids": ids, "plan": plan })).await?))
         }
-        "fury_warm_status" => Ok(text(&backend("warm.status", json!({})).await?)),
-        "fury_farm_plan" => {
+        "xiumbrowser_warm_status" => Ok(text(&backend("warm.status", json!({})).await?)),
+        "xiumbrowser_farm_plan" => {
             let names: Vec<String> = args
                 .get("profiles")
                 .and_then(Value::as_array)
@@ -748,7 +748,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
             });
             Ok(text(&backend("farm.create", json!({ "spec": spec, "targets": targets })).await?))
         }
-        "fury_farm_status" => Ok(text(&farm_summary(&backend("farm.list", json!({})).await?))),
+        "xiumbrowser_farm_status" => Ok(text(&farm_summary(&backend("farm.list", json!({})).await?))),
         other => anyhow::bail!("no tool {other:?}"),
     }
 }
@@ -836,7 +836,7 @@ pub(crate) async fn proxy_ref(backend: &Backend, want: &str) -> anyhow::Result<S
     let by_name: Vec<&Value> = all.iter().filter(|p| field(p, "name").eq_ignore_ascii_case(want)).collect();
     match by_name.as_slice() {
         [one] => Ok(field(one, "id")),
-        [] => anyhow::bail!("no saved proxy {want:?}; fury_list_proxies shows them, fury_add_proxies saves new ones"),
+        [] => anyhow::bail!("no saved proxy {want:?}; xiumbrowser_list_proxies shows them, xiumbrowser_add_proxies saves new ones"),
         _ => anyhow::bail!("{} proxies are called {want:?}; use the id", by_name.len()),
     }
 }
@@ -857,7 +857,7 @@ async fn pick_persona(backend: &Backend, os: Option<&str>) -> anyhow::Result<Str
     // persona on a Windows machine is caught by fingerprint.com and the like
     // (the profile dialog warns about it); a tester on Windows showed a
     // checker flagging a Mac persona on 04.12.2026.
-    let want = os.map(os_word).or_else(|| fury_shared::catalogue::host_os().map(os_word));
+    let want = os.map(os_word).or_else(|| xiumbrowser_shared::catalogue::host_os().map(os_word));
     let all = backend("personas.list", json!({})).await?;
     let pool: Vec<(String, f64)> = all
         .as_array()
@@ -874,7 +874,7 @@ async fn pick_persona(backend: &Backend, os: Option<&str>) -> anyhow::Result<Str
         })
         .unwrap_or_default();
     if pool.is_empty() {
-        anyhow::bail!("no persona for {:?}; fury_list_personas shows what there is", os.unwrap_or_default());
+        anyhow::bail!("no persona for {:?}; xiumbrowser_list_personas shows what there is", os.unwrap_or_default());
     }
     let total: f64 = pool.iter().map(|(_, w)| w).sum();
     let mut x = rand::random::<f64>() * total;
@@ -954,7 +954,7 @@ struct Found {
     id: String,
     name: String,
     /// On the team server rather than in this machine's store: opened,
-    /// closed and warmed through the Fury window (broker.rs).
+    /// closed and warmed through the XiumBrowser window (broker.rs).
     team: bool,
 }
 
@@ -967,7 +967,7 @@ impl Found {
     fn local_only(self) -> anyhow::Result<Self> {
         if self.team {
             anyhow::bail!(
-                "{:?} is a team profile; it is changed in the Fury window. Here a team profile can be listed, \
+                "{:?} is a team profile; it is changed in the XiumBrowser window. Here a team profile can be listed, \
                  opened, closed, driven and warmed",
                 self.name
             );
@@ -983,7 +983,7 @@ impl Found {
 async fn resolve(backend: &Backend, args: &Value) -> anyhow::Result<Found> {
     let want = s(args, "profile")
         .or_else(|| s(args, "id"))
-        .ok_or_else(|| anyhow::anyhow!("profile is required: an id or a name from fury_list_profiles"))?;
+        .ok_or_else(|| anyhow::anyhow!("profile is required: an id or a name from xiumbrowser_list_profiles"))?;
     let all = backend("profiles.list", json!({})).await?;
     let all = all.as_array().cloned().unwrap_or_default();
     let name_of = |p: &Value| p.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1008,12 +1008,12 @@ async fn resolve(backend: &Backend, args: &Value) -> anyhow::Result<Found> {
         1 => Ok(matches.pop().unwrap()),
         0 => match team_err {
             Some(e) => anyhow::bail!(
-                "no profile {want:?} on this machine; fury_list_profiles shows the ones there are. \
+                "no profile {want:?} on this machine; xiumbrowser_list_profiles shows the ones there are. \
                  Team profiles could not be searched: {e}"
             ),
-            None => anyhow::bail!("no profile {want:?}; fury_list_profiles shows the ones there are"),
+            None => anyhow::bail!("no profile {want:?}; xiumbrowser_list_profiles shows the ones there are"),
         },
-        n => anyhow::bail!("{n} profiles are called {want:?}; use the id from fury_list_profiles"),
+        n => anyhow::bail!("{n} profiles are called {want:?}; use the id from xiumbrowser_list_profiles"),
     }
 }
 
@@ -1036,20 +1036,20 @@ async fn open_id(backend: &Backend, args: &Value) -> anyhow::Result<String> {
 }
 
 /// One request to the running agent over its socket, starting it first if
-/// nothing answers -- Fury does not have to be open for the assistant to work.
+/// nothing answers -- XiumBrowser does not have to be open for the assistant to work.
 async fn agent_call(method: &'static str, params: Value) -> anyhow::Result<Value> {
     let endpoint = crate::paths::ipc_endpoint();
-    let stream = match fury_platform::Stream::connect(&endpoint).await {
+    let stream = match xiumbrowser_platform::Stream::connect(&endpoint).await {
         Ok(s) => s,
         Err(_) => {
             start_agent()?;
             let mut tries = 0;
             loop {
                 tokio::time::sleep(Duration::from_millis(150)).await;
-                match fury_platform::Stream::connect(&endpoint).await {
+                match xiumbrowser_platform::Stream::connect(&endpoint).await {
                     Ok(s) => break s,
                     Err(_) if tries < 60 => tries += 1,
-                    Err(e) => anyhow::bail!("Fury's agent did not start: {e}. Open the Fury app once and try again"),
+                    Err(e) => anyhow::bail!("XiumBrowser's agent did not start: {e}. Open the XiumBrowser app once and try again"),
                 }
             }
         }
@@ -1065,7 +1065,7 @@ async fn agent_call(method: &'static str, params: Value) -> anyhow::Result<Value
     let within = if method == "profile.launch" || method.starts_with("page.") { 120 } else { 30 };
     tokio::time::timeout(Duration::from_secs(within), BufReader::new(read).read_line(&mut line))
         .await
-        .map_err(|_| anyhow::anyhow!("Fury's agent did not answer {method}"))??;
+        .map_err(|_| anyhow::anyhow!("XiumBrowser's agent did not answer {method}"))??;
     let r: Value = serde_json::from_str(&line)?;
     if let Some(e) = r.get("err").and_then(Value::as_str) {
         anyhow::bail!("{e}");
@@ -1073,15 +1073,15 @@ async fn agent_call(method: &'static str, params: Value) -> anyhow::Result<Value
     Ok(r.get("ok").cloned().unwrap_or(Value::Null))
 }
 
-/// One request to the Fury window, for a team profile (broker.rs); the local
+/// One request to the XiumBrowser window, for a team profile (broker.rs); the local
 /// HTTP API sends its team starts and stops here too (http.rs). Nothing is
 /// started when it does not answer: the window is where the person signs in,
 /// and only they can open it.
 pub(crate) async fn shell_call(method: &'static str, params: Value) -> anyhow::Result<Value> {
-    let endpoint = fury_platform::shell_endpoint();
-    let stream = fury_platform::Stream::connect(&endpoint).await.map_err(|_| {
+    let endpoint = xiumbrowser_platform::shell_endpoint();
+    let stream = xiumbrowser_platform::Stream::connect(&endpoint).await.map_err(|_| {
         anyhow::anyhow!(
-            "the Fury window is not open. Team profiles are reached through it: the person has to open Fury \
+            "the XiumBrowser window is not open. Team profiles are reached through it: the person has to open XiumBrowser \
              and sign in to the team"
         )
     })?;
@@ -1101,7 +1101,7 @@ pub(crate) async fn shell_call(method: &'static str, params: Value) -> anyhow::R
     };
     tokio::time::timeout(Duration::from_secs(within), BufReader::new(read).read_line(&mut line))
         .await
-        .map_err(|_| anyhow::anyhow!("the Fury window did not answer {method}"))??;
+        .map_err(|_| anyhow::anyhow!("the XiumBrowser window did not answer {method}"))??;
     let r: Value = serde_json::from_str(&line)?;
     if let Some(e) = r.get("err").and_then(Value::as_str) {
         anyhow::bail!("{e}");
@@ -1167,7 +1167,7 @@ mod tests {
                                     "params": { "protocolVersion": "2025-03-26" } })).await.unwrap();
         assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
         let skill = r["result"]["instructions"].as_str().unwrap();
-        assert!(skill.contains("fury_read_page") && skill.starts_with("# Fury"), "{skill}");
+        assert!(skill.contains("xiumbrowser_read_page") && skill.starts_with("# XiumBrowser"), "{skill}");
         let r = handle(&*b, json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize",
                                     "params": { "protocolVersion": "1999-01-01" } })).await.unwrap();
         assert_eq!(r["result"]["protocolVersion"], PROTOCOLS[0]);
@@ -1186,7 +1186,7 @@ mod tests {
     #[tokio::test]
     async fn no_password_and_no_notes_leave_through_a_list() {
         let b = fake();
-        for tool in ["fury_list_profiles", "fury_list_proxies"] {
+        for tool in ["xiumbrowser_list_profiles", "xiumbrowser_list_proxies"] {
             let r = call(&*b, tool, json!({})).await.to_string();
             assert!(!r.contains("hunter2"), "{tool}: {r}");
             assert!(!r.contains("secret"), "{tool}: {r}");
@@ -1196,19 +1196,19 @@ mod tests {
     #[tokio::test]
     async fn profiles_filter_by_tag_and_text() {
         let b = fake();
-        let r = call(&*b, "fury_list_profiles", json!({ "tag": "WARM" })).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({ "tag": "WARM" })).await;
         assert!(r.to_string().contains("Shop DE") && !r.to_string().contains("Shop FR"));
-        let r = call(&*b, "fury_list_profiles", json!({ "query": "de.exit" })).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({ "query": "de.exit" })).await;
         assert!(r.to_string().contains("\\\"count\\\": 1"), "{r}");
     }
 
     #[tokio::test]
     async fn a_profile_is_found_by_name_and_opened_with_the_port() {
         let b = fake();
-        let r = call(&*b, "fury_start_profile", json!({ "profile": "shop de" })).await;
+        let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "shop de" })).await;
         assert_eq!(r["isError"], false, "{r}");
         assert!(r.to_string().contains("p1"));
-        let r = call(&*b, "fury_start_profile", json!({ "profile": "nobody" })).await;
+        let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "nobody" })).await;
         assert_eq!(r["isError"], true);
     }
 
@@ -1229,9 +1229,9 @@ mod tests {
                 })
             })
         });
-        let r = call(&*b, "fury_start_profile", json!({ "profile": "p1", "background": true })).await;
+        let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "p1", "background": true })).await;
         assert_eq!(r["isError"], false, "{r}");
-        call(&*b, "fury_start_profile", json!({ "profile": "p1" })).await;
+        call(&*b, "xiumbrowser_start_profile", json!({ "profile": "p1" })).await;
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0]["background"], true, "{seen:?}");
         assert_eq!(seen[1]["background"], false, "a plain start must stay in front: {seen:?}");
@@ -1241,7 +1241,7 @@ mod tests {
     #[tokio::test]
     async fn a_screenshot_is_an_image() {
         let b = fake();
-        let r = call(&*b, "fury_screenshot", json!({ "profile": "p2" })).await;
+        let r = call(&*b, "xiumbrowser_screenshot", json!({ "profile": "p2" })).await;
         let content = r["content"].as_array().unwrap();
         assert_eq!(content[1]["type"], "image");
         assert_eq!(content[1]["mimeType"], "image/jpeg");
@@ -1279,10 +1279,10 @@ mod tests {
     #[tokio::test]
     async fn a_click_takes_an_element_or_a_point_but_not_both() {
         let (b, seen) = recorder();
-        assert_eq!(call(&*b, "fury_click", json!({ "profile": "p1", "x": 120, "y": 48.5 })).await["isError"], false);
-        assert_eq!(call(&*b, "fury_click", json!({ "profile": "p1", "element": 4 })).await["isError"], false);
-        assert_eq!(call(&*b, "fury_click", json!({ "profile": "p1", "element": 4, "x": 1, "y": 2 })).await["isError"], true);
-        assert_eq!(call(&*b, "fury_click", json!({ "profile": "p1", "x": 1 })).await["isError"], true);
+        assert_eq!(call(&*b, "xiumbrowser_click", json!({ "profile": "p1", "x": 120, "y": 48.5 })).await["isError"], false);
+        assert_eq!(call(&*b, "xiumbrowser_click", json!({ "profile": "p1", "element": 4 })).await["isError"], false);
+        assert_eq!(call(&*b, "xiumbrowser_click", json!({ "profile": "p1", "element": 4, "x": 1, "y": 2 })).await["isError"], true);
+        assert_eq!(call(&*b, "xiumbrowser_click", json!({ "profile": "p1", "x": 1 })).await["isError"], true);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2, "refused calls reach nothing: {seen:?}");
         assert_eq!((seen[0].1["x"].as_f64(), seen[0].1["y"].as_f64()), (Some(120.0), Some(48.5)));
@@ -1293,8 +1293,8 @@ mod tests {
     #[tokio::test]
     async fn type_replaces_only_when_asked() {
         let (b, seen) = recorder();
-        call(&*b, "fury_type", json!({ "profile": "p1", "text": "Not Again, Ray", "element": 2, "replace": true })).await;
-        call(&*b, "fury_type", json!({ "profile": "p1", "text": "more" })).await;
+        call(&*b, "xiumbrowser_type", json!({ "profile": "p1", "text": "Not Again, Ray", "element": 2, "replace": true })).await;
+        call(&*b, "xiumbrowser_type", json!({ "profile": "p1", "text": "more" })).await;
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].1["replace"], true);
         assert_eq!(seen[1].1["replace"], false, "appending stays the default: {seen:?}");
@@ -1303,12 +1303,12 @@ mod tests {
     #[tokio::test]
     async fn keys_scrolls_reads_and_uploads_reach_the_agent_as_given() {
         let (b, seen) = recorder();
-        call(&*b, "fury_press", json!({ "profile": "p1", "key": "Shift+Tab", "times": 3 })).await;
-        call(&*b, "fury_scroll", json!({ "profile": "p1", "element": 9, "dy": -300, "x": "junk" })).await;
-        call(&*b, "fury_read_page", json!({ "profile": "p1", "within": 12, "filter": " Brasil ", "max_chars": 500 })).await;
-        call(&*b, "fury_upload", json!({ "profile": "p1", "path": "/Users/me/Movies/ep1.mp4", "input": 1 })).await;
-        assert_eq!(call(&*b, "fury_upload", json!({ "profile": "p1" })).await["isError"], true);
-        assert_eq!(call(&*b, "fury_press", json!({ "profile": "p1" })).await["isError"], true);
+        call(&*b, "xiumbrowser_press", json!({ "profile": "p1", "key": "Shift+Tab", "times": 3 })).await;
+        call(&*b, "xiumbrowser_scroll", json!({ "profile": "p1", "element": 9, "dy": -300, "x": "junk" })).await;
+        call(&*b, "xiumbrowser_read_page", json!({ "profile": "p1", "within": 12, "filter": " Brasil ", "max_chars": 500 })).await;
+        call(&*b, "xiumbrowser_upload", json!({ "profile": "p1", "path": "/Users/me/Movies/ep1.mp4", "input": 1 })).await;
+        assert_eq!(call(&*b, "xiumbrowser_upload", json!({ "profile": "p1" })).await["isError"], true);
+        assert_eq!(call(&*b, "xiumbrowser_press", json!({ "profile": "p1" })).await["isError"], true);
         let seen = seen.lock().unwrap();
         let methods: Vec<&str> = seen.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(methods, ["page.press", "page.scroll", "page.read", "page.upload"]);
@@ -1323,10 +1323,10 @@ mod tests {
     #[tokio::test]
     async fn an_upload_can_go_through_the_button_and_a_read_through_the_dialog() {
         let (b, seen) = recorder();
-        call(&*b, "fury_upload", json!({ "profile": "p1", "path": "/Users/me/thumb.jpg", "element": 30 })).await;
-        call(&*b, "fury_upload", json!({ "profile": "p1", "path": "/Users/me/thumb.jpg", "x": 677.5, "y": 585 })).await;
-        call(&*b, "fury_read_page", json!({ "profile": "p1", "dialog": true, "filter": "Adicionar" })).await;
-        call(&*b, "fury_read_page", json!({ "profile": "p1", "dialog": false })).await;
+        call(&*b, "xiumbrowser_upload", json!({ "profile": "p1", "path": "/Users/me/thumb.jpg", "element": 30 })).await;
+        call(&*b, "xiumbrowser_upload", json!({ "profile": "p1", "path": "/Users/me/thumb.jpg", "x": 677.5, "y": 585 })).await;
+        call(&*b, "xiumbrowser_read_page", json!({ "profile": "p1", "dialog": true, "filter": "Adicionar" })).await;
+        call(&*b, "xiumbrowser_read_page", json!({ "profile": "p1", "dialog": false })).await;
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].1["element"], 30);
         assert_eq!((seen[1].1["x"].as_f64(), seen[1].1["y"].as_f64()), (Some(677.5), Some(585.0)));
@@ -1348,7 +1348,7 @@ mod tests {
                     "profiles.list" => Ok(json!([{ "id": "p1", "name": "Shop DE", "tags": ["warm"], "running": false,
                                                   "proxy": { "host": "de.exit" } }])),
                     "status" => Ok(json!({ "running": ["t1"] })),
-                    "team.list" => team.ok_or_else(|| anyhow::anyhow!("the Fury window is not open")),
+                    "team.list" => team.ok_or_else(|| anyhow::anyhow!("the XiumBrowser window is not open")),
                     "team.launch" | "profile.launch" => Ok(json!({ "pid": 1, "ws_endpoint": "ws://127.0.0.1:1/x" })),
                     "warm.defaults" => Ok(json!({ "urls": ["https://a"] })),
                     _ => Ok(json!({ "url": "https://a" })),
@@ -1374,24 +1374,24 @@ mod tests {
     #[tokio::test]
     async fn team_profiles_are_listed_beside_local_ones_and_filtered_the_same() {
         let (b, _) = with_team(Some(team_rows()));
-        let r = call(&*b, "fury_list_profiles", json!({})).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({})).await;
         let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(body["count"], 3, "{body}");
         assert!(body.get("team_profiles").is_none(), "{body}");
         let origins: Vec<&str> = body["profiles"].as_array().unwrap().iter().map(|p| p["origin"].as_str().unwrap()).collect();
         assert_eq!(origins, ["local", "team", "team"]);
-        let r = call(&*b, "fury_list_profiles", json!({ "tag": "warm", "open_only": true })).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({ "tag": "warm", "open_only": true })).await;
         let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(body["count"], 1, "{body}");
         assert_eq!(body["profiles"][0]["id"], "t1");
-        let r = call(&*b, "fury_list_profiles", json!({ "project": "us" })).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({ "project": "us" })).await;
         assert!(r.to_string().contains("Shop US") && !r.to_string().contains("p1"), "{r}");
     }
 
     #[tokio::test]
     async fn without_the_window_the_list_says_why_team_profiles_are_missing() {
         let (b, _) = with_team(None);
-        let r = call(&*b, "fury_list_profiles", json!({})).await;
+        let r = call(&*b, "xiumbrowser_list_profiles", json!({})).await;
         assert_eq!(r["isError"], false, "local profiles still come: {r}");
         let body: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(body["count"], 1);
@@ -1401,9 +1401,9 @@ mod tests {
     #[tokio::test]
     async fn a_team_profile_opens_and_closes_through_the_window() {
         let (b, seen) = with_team(Some(team_rows()));
-        let r = call(&*b, "fury_start_profile", json!({ "profile": "Shop US", "background": true })).await;
+        let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "Shop US", "background": true })).await;
         assert_eq!(r["isError"], false, "{r}");
-        call(&*b, "fury_stop_profile", json!({ "profile": "t1" })).await;
+        call(&*b, "xiumbrowser_stop_profile", json!({ "profile": "t1" })).await;
         let seen = seen.lock().unwrap();
         let launch = seen.iter().find(|(m, _)| m == "team.launch").expect("launched through the window");
         assert_eq!((launch.1["id"].as_str(), launch.1["background"].as_bool()), (Some("t1"), Some(true)));
@@ -1414,14 +1414,14 @@ mod tests {
     #[tokio::test]
     async fn a_local_profile_found_first_never_asks_the_team() {
         let (b, seen) = with_team(Some(team_rows()));
-        call(&*b, "fury_start_profile", json!({ "profile": "p1" })).await;
+        call(&*b, "xiumbrowser_start_profile", json!({ "profile": "p1" })).await;
         assert_eq!(methods(&seen), ["profiles.list", "profile.launch"]);
     }
 
     #[tokio::test]
     async fn one_name_on_this_machine_and_in_the_team_needs_the_id() {
         let (b, seen) = with_team(Some(team_rows()));
-        let r = call(&*b, "fury_start_profile", json!({ "profile": "shop de" })).await;
+        let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "shop de" })).await;
         assert_eq!(r["isError"], true);
         assert!(r.to_string().contains("2 profiles"), "{r}");
         assert!(!methods(&seen).iter().any(|m| m.ends_with("launch")));
@@ -1430,7 +1430,7 @@ mod tests {
     #[tokio::test]
     async fn a_team_profile_is_not_changed_or_trashed_from_here() {
         let (b, seen) = with_team(Some(team_rows()));
-        for tool in ["fury_update_profile", "fury_move_to_trash"] {
+        for tool in ["xiumbrowser_update_profile", "xiumbrowser_move_to_trash"] {
             let r = call(&*b, tool, json!({ "profile": "t2", "name": "x" })).await;
             assert_eq!(r["isError"], true, "{tool}: {r}");
             assert!(r.to_string().contains("team profile"), "{r}");
@@ -1441,7 +1441,7 @@ mod tests {
     #[tokio::test]
     async fn the_page_of_an_open_team_profile_is_driven_without_asking_the_team() {
         let (b, seen) = with_team(Some(team_rows()));
-        let r = call(&*b, "fury_read_page", json!({ "profile": "t1" })).await;
+        let r = call(&*b, "xiumbrowser_read_page", json!({ "profile": "t1" })).await;
         assert_eq!(r["isError"], false, "{r}");
         assert_eq!(methods(&seen), ["status", "page.read"]);
     }
@@ -1449,9 +1449,9 @@ mod tests {
     #[tokio::test]
     async fn a_warm_up_with_a_team_profile_goes_through_the_window_and_farms_keep_the_origin() {
         let (b, seen) = with_team(Some(team_rows()));
-        call(&*b, "fury_warm_up", json!({ "profiles": ["p1", "Shop US"] })).await;
-        call(&*b, "fury_warm_up", json!({ "profiles": ["p1"] })).await;
-        call(&*b, "fury_farm_plan", json!({ "profiles": ["p1", "t1"], "days": 3 })).await;
+        call(&*b, "xiumbrowser_warm_up", json!({ "profiles": ["p1", "Shop US"] })).await;
+        call(&*b, "xiumbrowser_warm_up", json!({ "profiles": ["p1"] })).await;
+        call(&*b, "xiumbrowser_farm_plan", json!({ "profiles": ["p1", "t1"], "days": 3 })).await;
         let seen = seen.lock().unwrap();
         let warm = seen.iter().find(|(m, _)| m == "team.warm").expect("a mixed warm-up goes to the window");
         assert_eq!(warm.1["targets"], json!([{ "id": "p1", "origin": "local" }, { "id": "t1", "origin": "team" }]));

@@ -213,7 +213,7 @@ pub struct Profile {
     /// profile, and applied — and re-validated — at every launch, never baked
     /// into the persona id.
     #[serde(default)]
-    pub overrides: fury_shared::overrides::MachineOverrides,
+    pub overrides: xiumbrowser_shared::overrides::MachineOverrides,
     pub start_urls: Vec<String>,
     pub last_opened_at: Option<String>,
 }
@@ -243,7 +243,7 @@ impl Store {
         // Best effort on both platforms — an unwritable ACL is not a reason to
         // refuse to start — but it is ATTEMPTED on both, which a `#[cfg(unix)]`
         // here would not have been.
-        let _ = fury_platform::perms::owner_only_file(path);
+        let _ = xiumbrowser_platform::perms::owner_only_file(path);
 
         let store = Self {
             pool,
@@ -699,7 +699,7 @@ impl Store {
         // It also refuses here, in front of the person who pasted it, rather
         // than at the moment they need a code to log in.
         let totp = match c.totp.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-            Some(raw) => Some(fury_shared::totp::Totp::parse(raw)?.to_uri()),
+            Some(raw) => Some(xiumbrowser_shared::totp::Totp::parse(raw)?.to_uri()),
             None => None,
         };
 
@@ -1749,7 +1749,7 @@ mod tests {
         let project = s.default_project().await.unwrap();
         let id = s.upsert_profile(&blank(&project, "gone")).await.unwrap();
 
-        let dir = std::env::temp_dir().join(format!("fury-purge-{id}"));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-purge-{id}"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cookies"), b"secrets").unwrap();
 
@@ -1767,7 +1767,7 @@ mod tests {
         let s = store().await;
         let project = s.default_project().await.unwrap();
         let id = s.upsert_profile(&blank(&project, "live")).await.unwrap();
-        let dir = std::env::temp_dir().join(format!("fury-nopurge-{id}"));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-nopurge-{id}"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cookies"), b"logins").unwrap();
 

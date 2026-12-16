@@ -25,16 +25,16 @@
 ## Что понадобится
 
 - VPS: 1 vCPU и 1 ГБ RAM. С 0.2.21 сервер ставится готовым: к каждому релизу
-  приложены статические `fury-server-<версия>-linux-x86_64.tar.gz` и
+  приложены статические `xiumbrowser-server-<версия>-linux-x86_64.tar.gz` и
   `…-linux-aarch64.tar.gz` с контрольными суммами, а образ лежит в
-  `ghcr.io/furyteamtop/fury-server`. И [`deploy/server-install.sh`](../deploy/server-install.sh),
+  `ghcr.io/wangwanjie/xiumbrowser-server`. И [`deploy/server-install.sh`](../deploy/server-install.sh),
   и `docker compose` берут готовое; собирать из исходников нужно только свой
-  код (`FURY_BUILD_FROM_SOURCE=1` или `docker-compose.build.yml`). Для сборки
+  код (`XIUMBROWSER_BUILD_FROM_SOURCE=1` или `docker-compose.build.yml`). Для сборки
   на самом VPS нужно 2 vCPU и 4 ГБ: скрипт заводит 2 ГБ свопа, потому что на
   четырёх гигабайтах линковка временами падает OOM-киллом.
 - Диск считается по бандлам, а не по базе. Бандл — это цельный профиль
   браузера, Caddy принимает до 512 МБ на загрузку (:198-202), и всё это лежит
-  на самом сервере в `/var/lib/fury/bundles` (:70, :143). 10 ГБ — это десяток
+  на самом сервере в `/var/lib/xiumbrowser/bundles` (:70, :143). 10 ГБ — это десяток
   профилей, а не команда.
 - Сервер при этом остаётся намеренно «тупым»: не генерирует отпечатки, не
   расшифровывает бандлы, не проксирует трафик профилей. Этого хватает на
@@ -43,7 +43,7 @@
 - Доменное имя и TLS. Без него сессионные токены пойдут открытым текстом.
 
 S3-совместимое хранилище не нужно и не используется. Сервер кладёт бандлы прямо
-в файловую систему: `FURY_BUNDLE_DIR`, по умолчанию `/var/lib/fury/bundles`, — и
+в файловую систему: `XIUMBROWSER_BUNDLE_DIR`, по умолчанию `/var/lib/xiumbrowser/bundles`, — и
 проверяет каталог на запись при старте, до открытия сокета, а не при первой
 загрузке ([server/src/api.rs:2640-2675](../server/src/api.rs)). Узнать, что
 каталога нет, в момент, когда оператор закрывает браузер после рабочего дня, —
@@ -55,17 +55,17 @@ S3-совместимое хранилище не нужно и не испол�
 ## Быстрый путь: docker compose
 
 ```bash
-git clone https://github.com/furyteamtop/fury-antidetect-browser && cd fury-antidetect-browser
-cp .env.example .env          # задайте FURY_DB_PASSWORD
+git clone https://github.com/wangwanjie/XiumBrowser && cd XiumBrowser
+cp .env.example .env          # задайте XIUMBROWSER_DB_PASSWORD
 docker compose up -d
 ```
 
 Всё. Поднимается Postgres и сервер, миграции применяются сами при старте.
-Сервер скачивается готовым образом, ничего не компилируется. `FURY_VERSION` в
+Сервер скачивается готовым образом, ничего не компилируется. `XIUMBROWSER_VERSION` в
 `.env` закрепляет версию; без неё берётся последняя. Собрать из исходников:
 `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 Сервер слушает `127.0.0.1:8901` — наружу его выводит обратный прокси, см. TLS
-ниже. База лежит в томе `fury-db`, профили — в томе `fury-bundles`; копировать
+ниже. База лежит в томе `xiumbrowser-db`, профили — в томе `xiumbrowser-bundles`; копировать
 нужно оба. До 02.10.2026 тома для профилей не было, и сервер из этого файла не
 стартовал. Обновление, резервные копии и настройки nginx для профилей — в
 [docs/14](14-team-server.md#если-на-машине-уже-есть-другие-сайты--docker-вместо-pushsh).
@@ -77,11 +77,11 @@ curl -s http://127.0.0.1:8901/v1/me
 ```
 
 Ответ должен быть ровно `{"error":"unauthenticated"}` с кодом 401 — приложение
-использует это как признак «здесь Fury».
+использует это как признак «здесь XiumBrowser».
 
 Дальше — [первый пользователь](#первый-пользователь-если-регистрация-закрыта):
 на пустом сервере некому вас пригласить, и первый код печатает сам сервер. В
-compose это одна команда, `docker compose exec server fury-server invite …`, там
+compose это одна команда, `docker compose exec server xiumbrowser-server invite …`, там
 она и описана.
 
 ## Установка без docker
@@ -90,27 +90,27 @@ compose это одна команда, `docker compose exec server fury-server 
 
 ```bash
 V=0.2.21; A=x86_64
-curl -fLO https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v$V/fury-server-$V-linux-$A.tar.gz
-curl -fL https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v$V/fury-server-$V-linux-$A.tar.gz.sha256 | sha256sum -c
-tar -xzf fury-server-$V-linux-$A.tar.gz && ./fury-server --version
+curl -fLO https://github.com/wangwanjie/XiumBrowser/releases/download/v$V/xiumbrowser-server-$V-linux-$A.tar.gz
+curl -fL https://github.com/wangwanjie/XiumBrowser/releases/download/v$V/xiumbrowser-server-$V-linux-$A.tar.gz.sha256 | sha256sum -c
+tar -xzf xiumbrowser-server-$V-linux-$A.tar.gz && ./xiumbrowser-server --version
 ```
 
 Или из исходников:
 
 ```bash
-cargo build --release -p fury-server
+cargo build --release -p xiumbrowser-server
 ```
 
 Создайте базу:
 
 ```bash
-sudo -u postgres createuser fury --pwprompt && sudo -u postgres createdb -O fury fury
+sudo -u postgres createuser xiumbrowser --pwprompt && sudo -u postgres createdb -O xiumbrowser xiumbrowser
 ```
 
 Запустите. Миграции применяются сами при старте — отдельного шага нет:
 
 ```bash
-DATABASE_URL=postgres://fury:ПАРОЛЬ@127.0.0.1:5432/fury BIND=127.0.0.1:8901 ./target/release/fury-server
+DATABASE_URL=postgres://xiumbrowser:ПАРОЛЬ@127.0.0.1:5432/xiumbrowser BIND=127.0.0.1:8901 ./target/release/xiumbrowser-server
 ```
 
 Проверьте, что сервер отвечает так, как ожидает клиент:
@@ -120,17 +120,17 @@ curl -s http://127.0.0.1:8901/v1/me
 ```
 
 Ответ должен быть ровно `{"error":"unauthenticated"}` с кодом 401. Приложение
-использует это как признак «здесь Fury» — если ответ другой, оно откажется
+использует это как признак «здесь XiumBrowser» — если ответ другой, оно откажется
 подключаться, и это правильно: адрес с опечаткой иначе всплыл бы позже, при входе,
 и выглядел бы как неверный пароль.
 
 ## Первый пользователь
 
 Регистрация есть, но выключена по умолчанию. `POST /v1/auth/signup` отвечает
-отказом, пока сервер не запущен с `FURY_OPEN_SIGNUP=1`
+отказом, пока сервер не запущен с `XIUMBROWSER_OPEN_SIGNUP=1`
 ([server/src/main.rs:73-78](../server/src/main.rs),
 [server/src/api.rs:237-247](../server/src/api.rs)); установщик пишет в
-`/etc/fury/fury.env` явный `FURY_OPEN_SIGNUP=0`
+`/etc/xiumbrowser/xiumbrowser.env` явный `XIUMBROWSER_OPEN_SIGNUP=0`
 ([deploy/server-install.sh:145-154](../deploy/server-install.sh)). Выключена —
 потому что self-hosted сервер это чья-то личная машина, и «пусть заходит любой,
 кто нашёл адрес» не та политика, которую наследуют вместе с установкой.
@@ -143,7 +143,7 @@ curl -s http://127.0.0.1:8901/v1/me
 
 ## Сервер, на который пускают посторонних
 
-Это поддерживаемый режим, а не побочный эффект. Включив `FURY_OPEN_SIGNUP=1`, вы
+Это поддерживаемый режим, а не побочный эффект. Включив `XIUMBROWSER_OPEN_SIGNUP=1`, вы
 получаете сервер, на котором каждый зарегистрировавшийся — **владелец своей
 организации** и может вести её целиком: звать коллег прямо из приложения,
 передавать им ключ организации, раздавать доступ по проектам. Это та же командная
@@ -168,12 +168,12 @@ curl -s http://127.0.0.1:8901/v1/me
 Изоляция полная, **справедливость — нет**. Прочитать чужое нельзя никому, а вот
 занять весь диск может один человек со скриптом, и первое, что вы об этом
 узнаете, — база отказывает в записи всем. Поэтому перед тем как открывать
-регистрацию, поставьте три потолка в `/etc/fury/fury.env`:
+регистрацию, поставьте три потолка в `/etc/xiumbrowser/xiumbrowser.env`:
 
 ```
-FURY_MAX_ORGS=50                    # организаций на сервере всего
-FURY_MAX_PROFILES_PER_ORG=200       # профилей в одной организации
-FURY_MAX_STORAGE_PER_ORG=5368709120 # байт бандлов на организацию (5 ГБ)
+XIUMBROWSER_MAX_ORGS=50                    # организаций на сервере всего
+XIUMBROWSER_MAX_PROFILES_PER_ORG=200       # профилей в одной организации
+XIUMBROWSER_MAX_STORAGE_PER_ORG=5368709120 # байт бандлов на организацию (5 ГБ)
 ```
 
 Пустое значение — без предела, и для сервера своей команды это правильно: квота,
@@ -194,11 +194,11 @@ FURY_MAX_STORAGE_PER_ORG=5368709120 # байт бандлов на органи�
   вслед за целым гигабайтом, уже стоил того диска, который он защищал.
 
 Сервер пишет выбранные пределы в лог при старте и отдельно предупреждает, если
-регистрация открыта, а `FURY_MAX_ORGS` не задан.
+регистрация открыта, а `XIUMBROWSER_MAX_ORGS` не задан.
 
 ### Старые версии бандлов
 
-`FURY_KEEP_BUNDLE_VERSIONS=10` по умолчанию. Каждое закрытие профиля пишет новую
+`XIUMBROWSER_KEEP_BUNDLE_VERSIONS=10` по умолчанию. Каждое закрытие профиля пишет новую
 версию, и до 04.08.2026 ни одна не удалялась никогда — профиль, который открывают
 десять раз в день, рос на десять бандлов в день, вечно. Это не злоупотребление,
 это продукт в работе, и означало бы, что квота на место заполняется обычной
@@ -214,15 +214,15 @@ FURY_MAX_STORAGE_PER_ORG=5368709120 # байт бандлов на органи�
 ### Убрать организацию
 
 На открытом сервере это понадобится: кто-то бросил организацию, кто-то
-злоупотребил. Слот в `FURY_MAX_ORGS` считается за всеми организациями, включая
+злоупотребил. Слот в `XIUMBROWSER_MAX_ORGS` считается за всеми организациями, включая
 удалённые, поэтому брошенная занимает место навсегда, если её не убрать.
 
 Ручки в API нет намеренно — удаление чужой организации не то действие, которое
 делают из приложения. Делается из шелла машины, где стоит база:
 
 ```bash
-sudo -u postgres psql -c "DELETE FROM organizations WHERE name = 'Кого убираем';" fury
-sudo -u postgres psql -c "DELETE FROM users WHERE email = 'кого@убираем';" fury
+sudo -u postgres psql -c "DELETE FROM organizations WHERE name = 'Кого убираем';" xiumbrowser
+sudo -u postgres psql -c "DELETE FROM users WHERE email = 'кого@убираем';" xiumbrowser
 ```
 
 Аудит при этом **остаётся**. Записи теряют ссылку на организацию (`org_id`
@@ -240,7 +240,7 @@ sudo -u postgres psql -c "DELETE FROM users WHERE email = 'кого@убирае
 всё, что описывает событие:
 
 ```
-как роль fury:  UPDATE audit_events SET action='подделка'  →  permission denied
+как роль xiumbrowser:  UPDATE audit_events SET action='подделка'  →  permission denied
                 DELETE FROM audit_events                    →  permission denied
 ```
 
@@ -258,16 +258,16 @@ sudo -u postgres psql -c "DELETE FROM users WHERE email = 'кого@убирае
 шлёт на адрес из приглашения ([server/src/mail.rs](../server/src/mail.rs)).
 Без них аккаунт не создаётся. Цифры живут 15 минут, неверных попыток пять,
 писем на одно приглашение пять, не чаще раза в минуту. Код владельца для первого
-входа (`fury-server invite` из шелла) письма не требует: его печатает сам
+входа (`xiumbrowser-server invite` из шелла) письма не требует: его печатает сам
 сервер тому, кто на нём сидит.
 
 Подойдёт любой SMTP: Resend, Postmark, Mailgun, Яндекс, свой. В
-`/etc/fury/fury.env` (или в `.env` для docker compose):
+`/etc/xiumbrowser/xiumbrowser.env` (или в `.env` для docker compose):
 
 ```bash
-FURY_SMTP_URL=smtps://user:password@smtp.example.com:465
+XIUMBROWSER_SMTP_URL=smtps://user:password@smtp.example.com:465
 # или: smtp://user:password@smtp.example.com:587?tls=required
-FURY_MAIL_FROM=Fury <noreply@example.com>
+XIUMBROWSER_MAIL_FROM=XiumBrowser <noreply@example.com>
 ```
 
 Перезапустите сервер и проверьте лог: `mail: on` значит, что SMTP ответил и
@@ -290,17 +290,17 @@ FURY_MAIL_FROM=Fury <noreply@example.com>
 контейнера, и команда одна:
 
 ```bash
-docker compose exec server fury-server invite --email you@example.com --org "Моя команда"
+docker compose exec server xiumbrowser-server invite --email you@example.com --org "Моя команда"
 ```
 
 Если сервер собран и запущен руками:
 
 ```bash
-DATABASE_URL=postgres://fury:ПАРОЛЬ@127.0.0.1:5432/fury \
-  ./target/release/fury-server invite --email you@example.com --org "Моя команда"
+DATABASE_URL=postgres://xiumbrowser:ПАРОЛЬ@127.0.0.1:5432/xiumbrowser \
+  ./target/release/xiumbrowser-server invite --email you@example.com --org "Моя команда"
 ```
 
-Если ставили `deploy/server-install.sh`, переменная лежит в `/etc/fury/fury.env`,
+Если ставили `deploy/server-install.sh`, переменная лежит в `/etc/xiumbrowser/xiumbrowser.env`,
 и путь описан в [14](14-team-server.md#3-завести-себя--владельца).
 
 Команда напечатает код вида `5rrk-qgfr-gtyd-mw0f-sp12-axzy-0jsz-sx19`. Он живёт
@@ -324,7 +324,7 @@ DATABASE_URL=postgres://fury:ПАРОЛЬ@127.0.0.1:5432/fury \
 `docker compose exec server`):
 
 ```bash
-./target/release/fury-server invite --email colleague@example.com \
+./target/release/xiumbrowser-server invite --email colleague@example.com \
   --org-id <UUID организации> --role member
 ```
 
@@ -342,7 +342,7 @@ DATABASE_URL=postgres://fury:ПАРОЛЬ@127.0.0.1:5432/fury \
 Поставьте перед ним обратный прокси. Caddy делает сертификат сам:
 
 ```
-fury.example.com {
+xiumbrowser.example.com {
     reverse_proxy 127.0.0.1:8901
 }
 ```
@@ -373,29 +373,29 @@ fury.example.com {
 ## Резервные копии
 
 ```bash
-sudo -u postgres pg_dump -Fc fury > fury-$(date +%F).dump
-tar czf fury-bundles-$(date +%F).tar.gz -C /var/lib/fury bundles
+sudo -u postgres pg_dump -Fc xiumbrowser > xiumbrowser-$(date +%F).dump
+tar czf xiumbrowser-bundles-$(date +%F).tar.gz -C /var/lib/xiumbrowser bundles
 ```
 
 Обе, и обе обязательны. База без бандлов — список профилей, которые нельзя
 открыть; бандлы без базы — шифротекст, к которому нет ни ключей, ни версий.
 Это не гипотеза: `download_bundle` отдельно ловит случай «строка есть, файла
 нет» и объясняет его двумя причинами — восстановили базу без диска или подняли
-сервер с другим `FURY_BUNDLE_DIR`
+сервер с другим `XIUMBROWSER_BUNDLE_DIR`
 ([server/src/api.rs:2827-2839](../server/src/api.rs)). Каталог задаётся
-`FURY_BUNDLE_DIR` ([deploy/server-install.sh:143](../deploy/server-install.sh)).
+`XIUMBROWSER_BUNDLE_DIR` ([deploy/server-install.sh:143](../deploy/server-install.sh)).
 
 Локальные данные каждый бэкапит у себя. Агент держит всё в одном каталоге —
-`~/Library/Application Support/Fury` на macOS, `%APPDATA%\Fury` на Windows,
-`$XDG_DATA_HOME/fury` на Linux, либо `FURY_HOME`, если он задан
-([agent/src/paths.rs:17-39](../agent/src/paths.rs)). Команды `fury-agent status`
+`~/Library/Application Support/XiumBrowser` на macOS, `%APPDATA%\XiumBrowser` на Windows,
+`$XDG_DATA_HOME/xiumbrowser` на Linux, либо `XIUMBROWSER_HOME`, если он задан
+([agent/src/paths.rs:17-39](../agent/src/paths.rs)). Команды `xiumbrowser-agent status`
 не существует: у агента есть `serve`, `relay`, `launch`, `check-fingerprint` и
 `install-core` ([agent/src/main.rs](../agent/src/main.rs)).
 
 ## Обновление
 
 ```bash
-git pull && cargo build --release -p fury-server
+git pull && cargo build --release -p xiumbrowser-server
 ```
 
 Перед этим снимите копию базы (`pg_dump`). Перезапустите — миграции
@@ -413,7 +413,7 @@ git pull && cargo build --release -p fury-server
 - **Синхронизация бандлов написана.** `POST` и `GET`
   `/v1/profiles/{id}/bundle` ([server/src/api.rs:2684-2850](../server/src/api.rs)):
   загрузку авторизует не только право, но и удерживаемый лок, а расхождение
-  `x-fury-base-version` — это 409, а не молчаливая перезапись чужой сессии.
+  `x-xiumbrowser-base-version` — это 409, а не молчаливая перезапись чужой сессии.
   Агент тянет бандл перед стартом и толкает после
   ([agent/src/sync.rs](../agent/src/sync.rs)).
 - **Шифрование на клиенте написано.** Бандл пакуется и шифруется на машине

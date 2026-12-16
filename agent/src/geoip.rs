@@ -33,20 +33,20 @@ pub fn split_checker(resolved: &str) -> (String, Option<String>) {
 pub struct Checker {
     pub endpoint: String,
     pub db: Option<String>,
-    /// The database is the one Fury fetched (geodb.rs), not one the operator
+    /// The database is the one XiumBrowser fetched (geodb.rs), not one the operator
     /// named: a lookup that fails falls back to the checker quietly, and a
     /// country that disagrees with the checker's is reported.
     pub bundled: bool,
 }
 
-/// The checker for a proxy: what its field says, else `FURY_IP_CHECK`, else
+/// The checker for a proxy: what its field says, else `XIUMBROWSER_IP_CHECK`, else
 /// ipinfo.io for the address with the fetched database for the rest.
 pub fn checker(field: Option<&str>) -> Checker {
     let named = field
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| std::env::var("FURY_IP_CHECK").ok().filter(|s| !s.trim().is_empty()));
+        .or_else(|| std::env::var("XIUMBROWSER_IP_CHECK").ok().filter(|s| !s.trim().is_empty()));
     match named {
         Some(v) => {
             let (endpoint, db) = split_checker(&v);
@@ -422,11 +422,11 @@ mod tests {
     }
 
     /// Against the real DB-IP file, when one is given:
-    /// FURY_TEST_GEO_DB=/path/dbip-city-lite.mmdb cargo test -p fury-agent geoip
+    /// XIUMBROWSER_TEST_GEO_DB=/path/dbip-city-lite.mmdb cargo test -p xiumbrowser-agent geoip
     #[test]
     fn the_real_database_places_the_testers_proxies_where_sites_do() {
-        let Ok(db) = std::env::var("FURY_TEST_GEO_DB") else {
-            eprintln!("SKIPPED: FURY_TEST_GEO_DB not set");
+        let Ok(db) = std::env::var("XIUMBROWSER_TEST_GEO_DB") else {
+            eprintln!("SKIPPED: XIUMBROWSER_TEST_GEO_DB not set");
             return;
         };
         for (ip, country, zone) in [

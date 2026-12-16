@@ -13,12 +13,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Fury: a free anti-detect browser</title>
+<title>XiumBrowser: a free anti-detect browser</title>
 <meta name="description" content="An anti-detect browser with an open core: its own Chromium {{CHROME_MAJOR}} fork, {{PATCHES}} patches in the repository, teamwork and a server of your own. Free, no per-profile fee and no telemetry.">
 <link rel="icon" href="icon.png">
-<meta property="og:title" content="Fury: a free anti-detect browser">
+<meta property="og:title" content="XiumBrowser: a free anti-detect browser">
 <meta property="og:description" content="Its own Chromium {{CHROME_MAJOR}} fork. A team costs nothing. Every spoofing vector measured and published.">
-<meta property="og:image" content="https://furybrowser.dev/logo.png">
+<meta property="og:image" content="https://wangwanjie.github.io/XiumBrowser/logo.png">
 <meta property="og:type" content="website">
 <style>
   /* Layout concept: a measuring bench. Readouts in monospace against one dark
@@ -243,7 +243,7 @@
 <!-- BODY -->
 <div class="bar">
   <div class="wrap">
-    <a href="#top" aria-label="Fury"><img src="logo.png" alt="Fury"></a>
+    <a href="#top" aria-label="XiumBrowser"><img src="logo.png" alt="XiumBrowser"></a>
     <nav aria-label="[[nav.label]]">
       <a href="#features-{{LANG}}">[[nav.features]]</a>
       <a href="#measured-{{LANG}}">[[nav.measured]]</a>
@@ -274,7 +274,7 @@
     <p class="faint note">[[hero.note]]</p>
 
     <div class="window" role="img" aria-label="[[app.alt]]">
-      <div class="chrome"><i></i><i></i><i></i><span>Fury</span></div>
+      <div class="chrome"><i></i><i></i><i></i><span>XiumBrowser</span></div>
       <div class="app">
         <div class="side">
           <div class="on">[[app.profiles]]</div><div>[[app.proxies]]</div><div>[[app.extensions]]</div><div>[[app.team]]</div><div>[[app.ai]]</div><div>[[app.settings]]</div>
@@ -363,7 +363,7 @@
       </div>
       <div class="card w6">
         <h3>[[f.auto]]</h3><p>[[f.autot]]</p>
-        <div class="demo tags"><span>python</span><span>node</span><span>.fury</span><span>local API</span></div>
+        <div class="demo tags"><span>python</span><span>node</span><span>.xiumbrowser</span><span>local API</span></div>
       </div>
     </div>
     <div class="partner">
@@ -377,11 +377,11 @@
       <div><h2>[[ai.h]]</h2><p class="dim" style="margin-top:14px">[[ai.p1]]</p><p class="dim">[[ai.p2]]</p><p class="dim">[[ai.p3]]</p></div>
       <div class="chat" role="img" aria-label="[[ai.alt]]">
         <div class="me">[[ai.ask]]</div>
-        <div class="tool">fury_list_profiles  tag=warm       <b>3</b>
-fury_start_profile  background=true  <b>ok</b>
-fury_open_url       mail             <b>ok</b>
-fury_read_page                       <b>ok</b>
-fury_stop_profile                    <b>ok</b></div>
+        <div class="tool">xiumbrowser_list_profiles  tag=warm       <b>3</b>
+xiumbrowser_start_profile  background=true  <b>ok</b>
+xiumbrowser_open_url       mail             <b>ok</b>
+xiumbrowser_read_page                       <b>ok</b>
+xiumbrowser_stop_profile                    <b>ok</b></div>
         <div>[[ai.answer]]</div>
       </div>
     </div>
@@ -464,7 +464,7 @@ fury_stop_profile                    <b>ok</b></div>
     <p>[[foot.licence]] <a href="https://t.me/shapovalovbogdan">@shapovalovbogdan</a>, <a href="https://github.com/{{REPO}}/issues">[[foot.issues]]</a>.</p>
     <p>[[foot.also]]</p>
     <div class="also">
-      <a href="https://seo-fury.com"><strong>[[foot.wp]]</strong><span>[[foot.wpt]]</span></a>
+      <a href="https://seo-xiumbrowser.com"><strong>[[foot.wp]]</strong><span>[[foot.wpt]]</span></a>
       <a href="https://chromewebstore.google.com/detail/omkoncaffmikgcdndbnnokjggdmkfkce"><strong>[[foot.ext]]</strong><span>[[foot.extt]]</span></a>
     </div>
     <p class="faint">[[foot.built]] {{COMMIT}}, {{BUILT}}.</p>
@@ -490,10 +490,10 @@ fury_stop_profile                    <b>ok</b></div>
     blocks.forEach(function (b) { b.hidden = b.dataset.block !== lang; });
     buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.lang === lang)); });
     document.documentElement.lang = lang;
-    try { localStorage.setItem('fury-lang', lang); } catch (e) { /* private window */ }
+    try { localStorage.setItem('xiumbrowser-lang', lang); } catch (e) { /* private window */ }
   }
   var stored = null;
-  try { stored = localStorage.getItem('fury-lang'); } catch (e) { /* ignore */ }
+  try { stored = localStorage.getItem('xiumbrowser-lang'); } catch (e) { /* ignore */ }
   apply(stored === 'ru' || stored === 'en' ? stored : 'en');
   buttons.forEach(function (b) {
     b.addEventListener('click', function () { apply(b.dataset.lang); });
@@ -546,7 +546,7 @@ fury_stop_profile                    <b>ok</b></div>
     try {
       var c = document.createElement('canvas'); c.width = 220; c.height = 40;
       var x = c.getContext('2d'); x.font = '16px Arial'; x.fillStyle = '#f60'; x.fillRect(0, 0, 80, 20);
-      x.fillStyle = '#069'; x.fillText('Fury 0123 \u{1F50D}', 4, 26);
+      x.fillStyle = '#069'; x.fillText('XiumBrowser 0123 \u{1F50D}', 4, 26);
       var s = c.toDataURL(), h = 0x811c9dc5;
       for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
       return (h >>> 0).toString(16).padStart(8, '0');

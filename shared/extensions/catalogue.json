@@ -9,7 +9,7 @@
     "category": "blocking",
     "homepage": "https://github.com/uBlockOrigin/uBOL-home",
     "licence": "GPL-3.0",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   },
   {
@@ -22,7 +22,7 @@
     "category": "cookies",
     "homepage": "https://cookie-editor.com",
     "licence": "GPL-3.0",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   },
   {
@@ -35,7 +35,7 @@
     "category": "auth",
     "homepage": "https://authenticator.cc",
     "licence": "MIT",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   },
   {
@@ -48,7 +48,7 @@
     "category": "auth",
     "homepage": "https://bitwarden.com",
     "licence": "GPL-3.0",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   },
   {
@@ -61,7 +61,7 @@
     "category": "appearance",
     "homepage": "https://darkreader.org",
     "licence": "MIT",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   },
   {
@@ -74,7 +74,7 @@
     "category": "tools",
     "homepage": "https://translate.google.com",
     "licence": "proprietary",
-    "added_by": "fury",
+    "added_by": "xiumbrowser",
     "added_on": "2026-09-12"
   }
 ]

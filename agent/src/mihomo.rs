@@ -40,7 +40,7 @@
 //! Downloaded on first use from the project's GitHub release, a pinned
 //! version, and checked against the SHA-256 GitHub publishes for that file
 //! before it is unpacked. Fetched directly, not through a proxy, like the geo
-//! database (`geodb`): it is a public file. `FURY_MIHOMO` names a binary to use
+//! database (`geodb`): it is a public file. `XIUMBROWSER_MIHOMO` names a binary to use
 //! instead (development, or a machine that cannot reach GitHub).
 //!
 //! Mihomo is MIT licensed (github.com/MetaCubeX/mihomo).
@@ -105,8 +105,8 @@ fn binary_path() -> PathBuf {
 
 /// The Mihomo binary, downloaded and checked if this is the first time.
 pub async fn binary() -> Result<PathBuf> {
-    if let Some(p) = std::env::var_os("FURY_MIHOMO").map(PathBuf::from) {
-        anyhow::ensure!(p.is_file(), "FURY_MIHOMO names {}, which is not a file", p.display());
+    if let Some(p) = std::env::var_os("XIUMBROWSER_MIHOMO").map(PathBuf::from) {
+        anyhow::ensure!(p.is_file(), "XIUMBROWSER_MIHOMO names {}, which is not a file", p.display());
         return Ok(p);
     }
     let target = binary_path();
@@ -122,7 +122,7 @@ pub async fn binary() -> Result<PathBuf> {
     }
     let asset = asset().with_context(|| {
         format!(
-            "Mihomo has no build for {} {} that Fury knows of",
+            "Mihomo has no build for {} {} that XiumBrowser knows of",
             std::env::consts::OS,
             std::env::consts::ARCH
         )
@@ -132,7 +132,7 @@ pub async fn binary() -> Result<PathBuf> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(300))
-        .user_agent(concat!("fury-agent/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
         .build()?;
     let mut response = client
         .get(&url)
@@ -217,7 +217,7 @@ impl Node {
         let Value::Object(mut map) = v else { bail!("a Mihomo node is a map of settings") };
         let kind = map.get("type").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
         if !TYPES.contains(&kind.as_str()) {
-            bail!("Mihomo node type {kind:?} is not one Fury can use as a proxy");
+            bail!("Mihomo node type {kind:?} is not one XiumBrowser can use as a proxy");
         }
         map.insert("type".into(), Value::String(kind));
         let server = map.get("server").and_then(Value::as_str).unwrap_or("").to_string();
@@ -370,7 +370,7 @@ impl std::fmt::Debug for Shared {
 /// The name the node takes inside the config, whatever it was called: a
 /// subscription's names carry emoji, quotes and flags, and the rule below has
 /// to name it.
-const NODE: &str = "fury-node";
+const NODE: &str = "xiumbrowser-node";
 
 /// The whole config for one node. JSON, which Mihomo reads as YAML.
 pub fn config(node: &Node, port: u16, username: &str, password: &str) -> Value {
@@ -580,8 +580,8 @@ mod tests {
         assert_eq!(c["allow-lan"], false);
         assert_eq!(c["authentication"][0], "u:p");
         assert_eq!(c["skip-auth-prefixes"], serde_json::json!([]));
-        assert_eq!(c["rules"], serde_json::json!(["MATCH,fury-node"]));
-        assert_eq!(c["proxies"][0]["name"], "fury-node");
+        assert_eq!(c["rules"], serde_json::json!(["MATCH,xiumbrowser-node"]));
+        assert_eq!(c["proxies"][0]["name"], "xiumbrowser-node");
         assert_eq!(c["proxies"].as_array().unwrap().len(), 1);
         assert!(c.get("external-controller").is_none());
         assert!(c.get("dns").is_none() && c.get("tun").is_none());
@@ -598,16 +598,16 @@ mod tests {
     /// a second Mihomo as a Shadowsocks, VMess, VLESS, Trojan, Hysteria2 and
     /// TUIC server on loopback (all but the first two over TLS with a
     /// throwaway certificate; the last two over UDP),
-    /// and a request through Fury's relay, the node's Mihomo and that server to
+    /// and a request through XiumBrowser's relay, the node's Mihomo and that server to
     /// a local HTTP server. Also: the loopback listener wants its login, and a
     /// node that stops answering is a failed request, not a direct one.
     ///
-    /// `FURY_HOME=<dir> cargo test -p fury-agent mihomo_live -- --ignored`
+    /// `XIUMBROWSER_HOME=<dir> cargo test -p xiumbrowser-agent mihomo_live -- --ignored`
     #[tokio::test]
     #[ignore = "downloads Mihomo from GitHub and runs it"]
     async fn mihomo_live() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        assert!(std::env::var_os("FURY_HOME").is_some(), "set FURY_HOME to a scratch directory");
+        assert!(std::env::var_os("XIUMBROWSER_HOME").is_some(), "set XIUMBROWSER_HOME to a scratch directory");
         let bin = binary().await.expect("download and install Mihomo");
         assert!(bin.is_file());
 
@@ -621,7 +621,7 @@ mod tests {
                     let mut buf = [0u8; 2048];
                     let _ = c.read(&mut buf).await;
                     let _ = c
-                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nfury-mihomo-ok")
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nxiumbrowser-mihomo-ok")
                         .await;
                 });
             }
@@ -633,7 +633,7 @@ mod tests {
         let free_udp = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let (hy2_port, tuic_port) = (free_udp(), free_udp());
         let uuid = "b831381d-6324-4d53-ad4f-8cda48b30811";
-        let server_dir = std::env::temp_dir().join(format!("fury-mihomo-server-{}", uuid::Uuid::now_v7()));
+        let server_dir = std::env::temp_dir().join(format!("xiumbrowser-mihomo-server-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&server_dir).unwrap();
         // Mihomo serves VLESS and Trojan only over TLS.
         let made = std::process::Command::new("openssl")
@@ -659,7 +659,7 @@ mod tests {
             // A name only the "provider" knows. If anything on this machine
             // resolved it (the relay, the node's Mihomo), the request below
             // would fail: it must reach the node as a name.
-            "hosts": {"fury-dns-probe.test": "127.0.0.1"},
+            "hosts": {"xiumbrowser-dns-probe.test": "127.0.0.1"},
             "dns": {"enable": true, "listen": "", "use-hosts": true, "nameserver": ["system"]},
         });
         std::fs::write(server_dir.join("config.yaml"), server_conf.to_string()).unwrap();
@@ -703,8 +703,8 @@ mod tests {
             let shared = shared.clone();
             let via = crate::relay::via(upstream, std::time::Duration::from_secs(20)).await.unwrap();
             let body = via.client().get(&target).send().await.unwrap_or_else(|e| panic!("{kind}: {e}")).text().await.unwrap();
-            assert_eq!(body, "fury-mihomo-ok", "{kind}");
-            let by_name = format!("http://fury-dns-probe.test:{site_port}/");
+            assert_eq!(body, "xiumbrowser-mihomo-ok", "{kind}");
+            let by_name = format!("http://xiumbrowser-dns-probe.test:{site_port}/");
             let res = via.client().get(&by_name).send().await.unwrap_or_else(|e| panic!("{kind}: {e}"));
             assert_eq!(res.status().as_u16(), 200, "{kind}: the name was resolved on this machine, not at the node");
 
@@ -751,7 +751,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_the_published_one_is_never_installed() {
-        let dir = std::env::temp_dir().join(format!("fury-mihomo-test-{}", uuid::Uuid::now_v7()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-mihomo-test-{}", uuid::Uuid::now_v7()));
         let target = dir.join("mihomo");
         let asset = Asset { name: "mihomo-test.gz", sha256: "00" };
         assert!(install(b"not mihomo", &asset, &target).is_err());

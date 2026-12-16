@@ -12,11 +12,11 @@
 //!   than no spoofing: a site that reads a value twice sees one identity on
 //!   changing hardware.
 //!
-//! * **Spoof mode** — real Chrome baseline vs Fury. Plenty *should* differ —
+//! * **Spoof mode** — real Chrome baseline vs XiumBrowser. Plenty *should* differ —
 //!   that is the whole point. But only *values* may differ. Any difference in
 //!   **behaviour** (an API that exists in one and not the other, a getter that
 //!   stopped being native, a codec that stopped being supported, a stability
-//!   flag that flipped) means Fury is distinguishable from Chrome, which is the
+//!   flag that flipped) means XiumBrowser is distinguishable from Chrome, which is the
 //!   thing we are trying to avoid.
 //!
 //! So: value differences are expected in spoof mode and forbidden in identity

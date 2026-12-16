@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-//! Fury agent — the local daemon.
+//! XiumBrowser agent — the local daemon.
 //!
 //! Runs on the operator's machine and is the only component that ever holds
 //! decrypted secrets. Owns the proxy relays, launches the core, keeps profile
@@ -59,7 +59,7 @@ mod wireguard;
 
 use std::time::Duration;
 
-use fury_shared::fingerprint::samples;
+use xiumbrowser_shared::fingerprint::samples;
 use relay::{Credentials, Relay, Upstream};
 
 #[tokio::main]
@@ -74,9 +74,9 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => {
-            // Before anything opens a socket. See fury_platform::fdlimit: 256
+            // Before anything opens a socket. See xiumbrowser_platform::fdlimit: 256
             // from the Finder was the agent's ceiling, and it hit it.
-            if let Some((before, after)) = fury_platform::raise_fd_limit() {
+            if let Some((before, after)) = xiumbrowser_platform::raise_fd_limit() {
                 tracing::info!(before, after, "open-file limit");
             }
             // Before any startup work. Agent::new restricts the data directory,
@@ -86,8 +86,8 @@ async fn main() -> anyhow::Result<()> {
             // gave up, while the shell kept starting more. serve() still asks
             // again before binding, for the agent that starts in the meantime.
             let endpoint = paths::ipc_endpoint();
-            if fury_platform::Stream::connect(&endpoint).await.is_ok() {
-                anyhow::bail!("another fury-agent is already running on this machine ({endpoint})");
+            if xiumbrowser_platform::Stream::connect(&endpoint).await.is_ok() {
+                anyhow::bail!("another xiumbrowser-agent is already running on this machine ({endpoint})");
             }
             let agent = ipc::Agent::new().await?;
             // Farming plans run whether or not a window is open. See farm.rs.
@@ -97,7 +97,7 @@ async fn main() -> anyhow::Result<()> {
             // alone, as it always did. See geodb.rs.
             geodb::spawn_refresher();
 
-            // Only when asked for: FURY_API_PORT, or the switch in Settings.
+            // Only when asked for: XIUMBROWSER_API_PORT, or the switch in Settings.
             // See http.rs: a loopback port is reachable from a page the browser
             // itself opens, and the defences are worth nothing on a machine
             // whose owner never wanted the port.
@@ -121,20 +121,20 @@ async fn main() -> anyhow::Result<()> {
         },
         _ => {
             eprintln!(
-                "fury-agent {}\n\
+                "xiumbrowser-agent {}\n\
                  \n\
                  USAGE:\n  \
-                   fury-agent serve\n      \
+                   xiumbrowser-agent serve\n      \
                      Run the local daemon: profiles, proxies, launching.\n      \
                      This is what the desktop app talks to.\n  \
-                   fury-agent mcp\n      \
+                   xiumbrowser-agent mcp\n      \
                      MCP server on stdin/stdout for Claude Desktop, Cursor, Claude Code.\n      \
-                     Fury's AI assistants settings connect it with one button.\n  \
-                   fury-agent relay <upstream-url> [--port N]\n      \
+                     XiumBrowser's AI assistants settings connect it with one button.\n  \
+                   xiumbrowser-agent relay <upstream-url> [--port N]\n      \
                      Start a profile relay. Upstream may be:\n        \
                        http://user:pass@host:port\n        \
                        socks5://user:pass@host:port\n  \
-                   fury-agent launch <persona.json> [options]\n      \
+                   xiumbrowser-agent launch <persona.json> [options]\n      \
                      Derive a profile from a persona and run the core on it.\n        \
                        --seed N            profile seed (default 1)\n        \
                        --proxy URL         upstream proxy; everything goes through it\n        \
@@ -144,16 +144,16 @@ async fn main() -> anyhow::Result<()> {
                        --lang a,b          BCP-47 list, most preferred first\n        \
                        --geo lat,lng       position the profile reports\n        \
                        --profile-dir DIR   user-data-dir (default a temp dir)\n        \
-                       --core PATH         core binary (or set FURY_CORE)\n        \
+                       --core PATH         core binary (or set XIUMBROWSER_CORE)\n        \
                        --url URL           page to open\n        \
                        --debug-port N      expose CDP on 127.0.0.1:N\n        \
                        --extension DIR     load an unpacked extension (repeatable)\n        \
                        --profile-name NAME name the window as the app does (title, taskbar)\n        \
                        --real-canvas       the machine's own canvas instead of noise\n  \
-                   fury-agent check-fingerprint <config.json>\n      \
+                   xiumbrowser-agent check-fingerprint <config.json>\n      \
                      Validate a fingerprint config for internal consistency.\n      \
                      Pass '-' to check the built-in sample.\n  \
-                   fury-agent install-core [file]\n      \
+                   xiumbrowser-agent install-core [file]\n      \
                      Install a downloaded core, or report the installed one.\n      \
                      Takes a .tar.xz, .tar.gz, .app or directory — not a URL.\n",
                 env!("CARGO_PKG_VERSION")
@@ -212,8 +212,8 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     };
 
     // A file, or the id of a persona the app knows (the catalogue's or
-    // FURY_PERSONAS'), so a checker run can use the same persona a profile does.
-    let mut persona: fury_shared::persona::Persona = if std::path::Path::new(persona_path).exists() {
+    // XIUMBROWSER_PERSONAS'), so a checker run can use the same persona a profile does.
+    let mut persona: xiumbrowser_shared::persona::Persona = if std::path::Path::new(persona_path).exists() {
         serde_json::from_str(&std::fs::read_to_string(persona_path)?)?
     } else {
         crate::personas::load(persona_path)?
@@ -257,8 +257,8 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // table. `--lang` still overrides, for testing a combination on purpose.
     let country_locale = opt("--country")
         .as_deref()
-        .and_then(fury_shared::locale::for_country);
-    let locale = country_locale.unwrap_or(fury_shared::locale::FALLBACK);
+        .and_then(xiumbrowser_shared::locale::for_country);
+    let locale = country_locale.unwrap_or(xiumbrowser_shared::locale::FALLBACK);
 
     let languages: Vec<String> = match opt("--lang") {
         Some(l) => l.split(',').map(str::trim).map(str::to_string).collect(),
@@ -269,10 +269,10 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // claim to speak.
     let ui_locale = match (&country_locale, opt("--lang")) {
         (Some(l), None) => l.ui.to_string(),
-        _ => fury_shared::locale::ui_locale_for(languages.first().map(|s| s.as_str())),
+        _ => xiumbrowser_shared::locale::ui_locale_for(languages.first().map(|s| s.as_str())),
     };
 
-    let ctx = fury_shared::persona::ProfileContext {
+    let ctx = xiumbrowser_shared::persona::ProfileContext {
         // TODO: resolve from the relay's effective exit IP, per docs/05. Until
         // that lands the operator has to say, and a mismatch is on them. The
         // launch path in ipc.rs does resolve it; this is the bare CLI.
@@ -299,11 +299,11 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // What a profile with nothing pinned launches with (the monitor's own
     // screen), plus the canvas mode a profile picks in its Advanced tab, for
     // measuring the two side by side from a terminal.
-    fury_shared::overrides::MachineOverrides {
+    xiumbrowser_shared::overrides::MachineOverrides {
         canvas: args
             .iter()
             .any(|a| a == "--real-canvas")
-            .then_some(fury_shared::overrides::CanvasMode::Real),
+            .then_some(xiumbrowser_shared::overrides::CanvasMode::Real),
         ..Default::default()
     }
     .apply_config(&mut config);
@@ -319,32 +319,32 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // over the derived config (RFC 7386; null removes a key, and the launch
     // check then refuses any key the core needs). Only this CLI reads it, so
     // no profile of the app's can be launched through it.
-    if let Ok(patch) = std::env::var("FURY_TMP_CONFIG_PATCH") {
+    if let Ok(patch) = std::env::var("XIUMBROWSER_TMP_CONFIG_PATCH") {
         let patch: serde_json::Value =
-            serde_json::from_str(&patch).map_err(|e| anyhow::anyhow!("FURY_TMP_CONFIG_PATCH is not JSON: {e}"))?;
+            serde_json::from_str(&patch).map_err(|e| anyhow::anyhow!("XIUMBROWSER_TMP_CONFIG_PATCH is not JSON: {e}"))?;
         merge_patch(&mut config, &patch);
-        eprintln!("FURY_TMP_CONFIG_PATCH applied: {patch}");
+        eprintln!("XIUMBROWSER_TMP_CONFIG_PATCH applied: {patch}");
     }
 
     // The installed core is the last resort and it was missing entirely: this
-    // took --core or FURY_CORE and nothing else, so on a machine where
-    // `install-core` had just succeeded, `fury-agent launch` still answered
-    // "no core binary: pass --core or set FURY_CORE". The shell never hit it --
+    // took --core or XIUMBROWSER_CORE and nothing else, so on a machine where
+    // `install-core` had just succeeded, `xiumbrowser-agent launch` still answered
+    // "no core binary: pass --core or set XIUMBROWSER_CORE". The shell never hit it --
     // ipc.rs asks core_binary() -- so the gap was only in the CLI, which is
     // exactly what a developer reaches for first and what verify-windows.ps1
     // drives. Found 16.08.2026 on the first Windows verification run.
     //
     // Order is unchanged where it matters: an explicit --core still wins over
-    // FURY_CORE, and FURY_CORE still wins over whatever is installed, so
+    // XIUMBROWSER_CORE, and XIUMBROWSER_CORE still wins over whatever is installed, so
     // pointing the CLI at a build directory keeps working.
     let core = opt("--core")
-        .or_else(|| std::env::var("FURY_CORE").ok())
+        .or_else(|| std::env::var("XIUMBROWSER_CORE").ok())
         .map(std::path::PathBuf::from)
         .or_else(core_binary)
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "no core binary: install one with `fury-agent install-core <file>`, \
-                 or pass --core, or set FURY_CORE"
+                "no core binary: install one with `xiumbrowser-agent install-core <file>`, \
+                 or pass --core, or set XIUMBROWSER_CORE"
             )
         })?;
     // The CDM beside the core, as the agent stages it at startup (ipc.rs):
@@ -363,7 +363,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // The directory is named after a digest of the persona and seed, not after
     // the persona itself, and that is not tidiness.
     //
-    // It used to be `fury-profile-{persona.id}-{seed}`, and persona ids describe
+    // It used to be `xiumbrowser-profile-{persona.id}-{seed}`, and persona ids describe
     // the machine they imitate: windows-11-rtx4060-1920x1080. The directory ends
     // up in --user-data-dir, Chromium passes that switch to EVERY child process,
     // and a command line is readable by any process this user runs. So the whole
@@ -386,7 +386,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
         h.update(seed.to_le_bytes());
         let tag = h.finalize();
         std::env::temp_dir().join(format!(
-            "fury-profile-{:02x}{:02x}{:02x}{:02x}",
+            "xiumbrowser-profile-{:02x}{:02x}{:02x}{:02x}",
             tag[0], tag[1], tag[2], tag[3]
         ))
     });
@@ -427,8 +427,8 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
         extensions: &extensions,
         // A CLI launch is the operator working on their own machine, so nothing
         // is withheld. The server decides this when a profile comes from a team.
-        restrictions: fury_shared::rbac::LaunchRestrictions::for_perms(
-            fury_shared::rbac::PermSet::full_profile_work(),
+        restrictions: xiumbrowser_shared::rbac::LaunchRestrictions::for_perms(
+            xiumbrowser_shared::rbac::PermSet::full_profile_work(),
         ),
         start_urls: &urls,
         // The bare CLI has no organisation key and no profile key, so there is
@@ -444,9 +444,9 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
         background: args.iter().any(|a| a == "--background"),
         // --headless=new with the whole persona, by hand: for measuring what a
         // headless profile shows checkers next to a windowed one (checkers/
-        // box-launch.sh, kind fury-headless) before any profile is offered it.
+        // box-launch.sh, kind xiumbrowser-headless) before any profile is offered it.
         headless: args.iter().any(|a| a == "--headless"),
-        monitor: fury_platform::display::primary(),
+        monitor: xiumbrowser_platform::display::primary(),
     };
 
     let mut child = launcher::spawn(&spec)?;
@@ -469,7 +469,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
 /// Where the core binary is, if it can be found.
 ///
 /// Looked up rather than configured, because the common case is that the app
-/// bundle ships one next to the agent. FURY_CORE overrides for a development
+/// bundle ships one next to the agent. XIUMBROWSER_CORE overrides for a development
 /// tree, where the build output is somewhere only the developer knows.
 /// The Chrome version of a core, read without starting it: the PE version
 /// resource on Windows, Info.plist on macOS. None when it cannot be read, and
@@ -478,11 +478,11 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
 pub fn core_version(exe: &std::path::Path) -> Option<String> {
     #[cfg(windows)]
     {
-        return fury_platform::version::file_version(exe).ok();
+        return xiumbrowser_platform::version::file_version(exe).ok();
     }
     #[cfg(target_os = "macos")]
     {
-        // .../Fury.app/Contents/MacOS/Fury -> .../Fury.app/Contents/Info.plist
+        // .../XiumBrowser.app/Contents/MacOS/XiumBrowser -> .../XiumBrowser.app/Contents/Info.plist
         let plist = exe.parent()?.parent()?.join("Info.plist");
         let text = std::fs::read_to_string(plist).ok()?;
         let rest = &text[text.find("<key>CFBundleShortVersionString</key>")?..];
@@ -506,10 +506,10 @@ pub fn core_version(exe: &std::path::Path) -> Option<String> {
 /// reported as not there: the shell then shows its download button, and the
 /// download replaces it.
 ///
-/// A core named explicitly by FURY_CORE is exempt. That is a developer running
+/// A core named explicitly by XIUMBROWSER_CORE is exempt. That is a developer running
 /// a build of their choosing, and it has to keep working mid-rebase.
 pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
-    if std::env::var("FURY_CORE").is_ok_and(|v| std::path::Path::new(&v) == exe) {
+    if std::env::var("XIUMBROWSER_CORE").is_ok_and(|v| std::path::Path::new(&v) == exe) {
         return None;
     }
     let version = core_version(exe)?;
@@ -522,7 +522,7 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// seventh file a core rebuild touches, beside CHROME_MAJOR for a new Chrome.
 ///
 /// core_outdated only compares Chrome majors, and from 0.2.4 to 0.2.10 the
-/// Windows core was rebuilt three times on Chrome 155: Fury's icon (0.2.4),
+/// Windows core was rebuilt three times on Chrome 155: XiumBrowser's icon (0.2.4),
 /// canvas noise pixelscan stopped seeing (0.2.9), edge noise that keeps the
 /// colour (0.2.10). Nothing told an installed copy. A tester ran the 0.2.3 core
 /// until 02.10.2026 and noticed only the icon -- Chromium's blue ball on his
@@ -566,7 +566,7 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// 0063 and 0064). Before it, any page could read one identifier shared by
 /// every profile on the machine, and iphey called the browser "whale".
 ///
-/// 0.6.1 rebuilds macOS only: the CDM runs in "Fury Helper (Plugin)", signed
+/// 0.6.1 rebuilds macOS only: the CDM runs in "XiumBrowser Helper (Plugin)", signed
 /// without library validation (0065), because no other helper may load a
 /// Google-signed library and DRM never played on a Mac. Windows keeps 0.6.0.
 ///
@@ -579,7 +579,7 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 ///
 /// 0.7.0 moves both to Chrome 158.0.8127.89. Half-transparent canvas pixels are
 /// one colour in getImageData and in the PNG, and the background beside a drawn
-/// shape is left alone (0030, #46). The macOS core wears Fury's icon again.
+/// shape is left alone (0030, #46). The macOS core wears XiumBrowser's icon again.
 ///
 /// 0.7.11 rebuilds both: Translate is no longer switched off for want of a
 /// Google API key (0906).
@@ -614,11 +614,11 @@ pub fn parse_release(s: &str) -> Option<(u32, u32, u32)> {
 /// it. Unlike core_outdated this does not stop a launch: the old build is the
 /// same Chrome, and profiles keep working while the shell offers the new one.
 ///
-/// Only the core this agent installed is judged. FURY_CORE, a core found
+/// Only the core this agent installed is judged. XIUMBROWSER_CORE, a core found
 /// elsewhere, and a core installed by hand from something that did not name
 /// its release ("manual") are somebody's deliberate choice.
 pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
-    if std::env::var("FURY_CORE").is_ok_and(|v| std::path::Path::new(&v) == exe) {
+    if std::env::var("XIUMBROWSER_CORE").is_ok_and(|v| std::path::Path::new(&v) == exe) {
         return None;
     }
     if !exe.starts_with(paths::core_dir()) || core_outdated(exe).is_some() {
@@ -644,7 +644,7 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 
 /// The library that carries the engine in a CORE_BUILD core, by platform:
 /// (path from the core's executable, SHA-256). The rest of the archive is
-/// resources, and every Fury patch lands in this one file.
+/// resources, and every XiumBrowser patch lands in this one file.
 ///
 /// Why this exists: a core installed before 0.2.16 has no record of its build,
 /// so every such install was told "possibly an older build" -- including the
@@ -653,7 +653,7 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 /// file settles it without a 150 MB download. Update these with CORE_BUILD.
 #[cfg(target_os = "macos")]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
-    "../Frameworks/Fury Framework.framework/Versions/Current/Fury Framework",
+    "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
     "3d5ace02543a13d3eb1c6aae046d9e591cb9d9d75980e9f035ca6fe22bf76ef4",
 ));
 #[cfg(windows)]
@@ -696,13 +696,13 @@ fn engine_matches(path: &std::path::Path, want: &str) -> bool {
 fn core_version_problem(exe: &std::path::Path) -> Option<String> {
     let have = core_outdated(exe)?;
     Some(format!(
-        "The installed browser is Chrome {have}, and this version of Fury needs Chrome \
+        "The installed browser is Chrome {have}, and this version of XiumBrowser needs Chrome \
          {CHROME_MAJOR}. Download the new one; it replaces the old."
     ))
 }
 
 pub fn core_binary() -> Option<std::path::PathBuf> {
-    if let Ok(explicit) = std::env::var("FURY_CORE") {
+    if let Ok(explicit) = std::env::var("XIUMBROWSER_CORE") {
         let path = std::path::PathBuf::from(explicit);
         if path.exists() {
             return Some(path);
@@ -717,7 +717,7 @@ pub fn core_binary() -> Option<std::path::PathBuf> {
         // browser it could have meant, and the choice is between a working
         // application and a dead one.
         //
-        // What it cost, measured rather than imagined. A FURY_CORE left in
+        // What it cost, measured rather than imagined. A XIUMBROWSER_CORE left in
         // launchd from before the branding patch renamed Chromium.app made the
         // application unusable; the first fix could not work, because a GUI
         // process takes its environment from launchd and not from any shell;
@@ -730,7 +730,7 @@ pub fn core_binary() -> Option<std::path::PathBuf> {
         // the log for anybody driving the CLI. Not silent, and not stuck.
         tracing::warn!(
             wanted = %path.display(),
-            "FURY_CORE names a path that does not exist; looking for a core elsewhere"
+            "XIUMBROWSER_CORE names a path that does not exist; looking for a core elsewhere"
         );
     }
 
@@ -748,7 +748,7 @@ pub fn core_binary() -> Option<std::path::PathBuf> {
     // application, the core is 134 MB and arrives separately.
     //
     // The directory was renamed so that Spotlight stops offering the browser
-    // as a second application called Fury (paths::core_dir); anything
+    // as a second application called XiumBrowser (paths::core_dir); anything
     // installed before that has to be brought along, or it silently stops
     // being found.
     crate::install_core::migrate_legacy_dir();
@@ -759,10 +759,10 @@ pub fn core_binary() -> Option<std::path::PathBuf> {
 /// Something wrong with how the core is being found, in a sentence.
 ///
 /// No longer a reason there is no core — [`core_binary`] carries on looking —
-/// but still worth saying, because a FURY_CORE naming a deleted build is
+/// but still worth saying, because a XIUMBROWSER_CORE naming a deleted build is
 /// somebody's leftover and will confuse them again next week.
 pub fn core_lookup_problem() -> Option<String> {
-    let Ok(explicit) = std::env::var("FURY_CORE") else {
+    let Ok(explicit) = std::env::var("XIUMBROWSER_CORE") else {
         return core_binary().and_then(|exe| core_version_problem(&exe));
     };
     if std::path::Path::new(&explicit).exists() {
@@ -770,7 +770,7 @@ pub fn core_lookup_problem() -> Option<String> {
     }
     let found = core_binary().is_some();
     Some(format!(
-        "FURY_CORE is set to {explicit}, which does not exist. {} {}.",
+        "XIUMBROWSER_CORE is set to {explicit}, which does not exist. {} {}.",
         if found {
             "It is being ignored and the installed browser used instead."
         } else {
@@ -784,16 +784,16 @@ pub fn core_lookup_problem() -> Option<String> {
 ///
 /// "unset it" is true of a shell and useless to somebody running the desktop
 /// application: a GUI process on macOS inherits its environment from launchd,
-/// not from any shell, so `unset FURY_CORE` in Terminal changes nothing and the
+/// not from any shell, so `unset XIUMBROWSER_CORE` in Terminal changes nothing and the
 /// application keeps failing in exactly the same way. `launchctl setenv` is how
 /// the value gets there — a debugging command typed once and forgotten — and
 /// `launchctl unsetenv` is the only thing that removes it.
 ///
-/// Found the hard way: a FURY_CORE left over from before the branding patch
-/// renamed Chromium.app to Fury.app, living in launchd and in no dotfile, so it
+/// Found the hard way: a XIUMBROWSER_CORE left over from before the branding patch
+/// renamed Chromium.app to XiumBrowser.app, living in launchd and in no dotfile, so it
 /// was invisible to every obvious place to look.
 ///
-/// And then found the hard way a second time. "Restart Fury" was the next
+/// And then found the hard way a second time. "Restart XiumBrowser" was the next
 /// sentence, and it was also wrong: the agent is a separate process that
 /// deliberately outlives the window (docs/01 — it holds locks and serves the
 /// automation API with the UI closed), so quitting and reopening the
@@ -802,14 +802,14 @@ pub fn core_lookup_problem() -> Option<String> {
 fn how_to_unset(current: &str) -> String {
     // Whatever the source, the agent has to be restarted for the change to
     // reach it, and that is the part everybody gets wrong.
-    const THEN_RESTART: &str = "Then quit Fury and stop the agent — \
-                                `pkill -f fury-agent` — because it is a separate \
+    const THEN_RESTART: &str = "Then quit XiumBrowser and stop the agent — \
+                                `pkill -f xiumbrowser-agent` — because it is a separate \
                                 process that an application restart does not touch";
 
     #[cfg(target_os = "macos")]
     {
         let from_launchd = std::process::Command::new("launchctl")
-            .args(["getenv", "FURY_CORE"])
+            .args(["getenv", "XIUMBROWSER_CORE"])
             .output()
             .ok()
             .filter(|o| o.status.success())
@@ -818,8 +818,8 @@ fn how_to_unset(current: &str) -> String {
 
         if from_launchd {
             return format!(
-                "It comes from launchd, so `unset FURY_CORE` in a terminal will not \
-                 reach this application — run `launchctl unsetenv FURY_CORE`. {THEN_RESTART}"
+                "It comes from launchd, so `unset XIUMBROWSER_CORE` in a terminal will not \
+                 reach this application — run `launchctl unsetenv XIUMBROWSER_CORE`. {THEN_RESTART}"
             );
         }
     }
@@ -831,8 +831,8 @@ fn how_to_unset(current: &str) -> String {
 ///
 /// macOS wraps the browser in an application bundle; Windows is a directory
 /// with the executable at the top. The `.exe` is not optional — `Path::exists`
-/// is how the core is found, and a file named `fury` with no extension does not
-/// exist under the name `fury.exe` that everything else would then look for.
+/// is how the core is found, and a file named `xiumbrowser` with no extension does not
+/// exist under the name `xiumbrowser.exe` that everything else would then look for.
 fn core_leaf() -> &'static str {
     core_leaves()[0]
 }
@@ -845,8 +845,8 @@ fn core_leaf() -> &'static str {
 ///
 /// Found 16.08.2026 by installing a published release onto a Windows machine:
 ///
-///     Error: no core found in fury-core-0.1.0-pre2-windows-x64.tar.xz
-///     -- expected fury.exe somewhere inside it
+///     Error: no core found in xiumbrowser-core-0.1.0-pre2-windows-x64.tar.xz
+///     -- expected xiumbrowser.exe somewhere inside it
 ///
 /// The first diagnosis of that, written here and committed, said patch 0900 did
 /// not exist and that the macOS core was branded only by uncommitted edits in
@@ -868,37 +868,42 @@ fn core_leaf() -> &'static str {
 fn core_leaves() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
+        // XiumBrowser：0900 品牌补丁改名后内核是 XiumBrowser.app；
+        // XiumBrowser.app 保留为兼容项，改名前装好的内核仍能用。
         &[
-            "Fury.app/Contents/MacOS/Fury",
+            "XiumBrowser.app/Contents/MacOS/XiumBrowser",
+            "XiumBrowser.app/Contents/MacOS/XiumBrowser",
             "Chromium.app/Contents/MacOS/Chromium",
         ]
     }
     #[cfg(windows)]
     {
         // The subdirectory is not decoration and not a mistake: the Windows
-        // archive carries a top-level `Fury\` exactly as the macOS one carries
-        // `Fury.app`, so the leaf is relative to core_dir and includes it.
+        // archive carries a top-level `XiumBrowser\` exactly as the macOS one carries
+        // `XiumBrowser.app`, so the leaf is relative to core_dir and includes it.
         //
         // Without the first two entries `install-core` unpacks a perfectly good
         // core, reports "installed 150.0.7871.187", and every launch afterwards
-        // says "no core binary: pass --core or set FURY_CORE" -- an installation
+        // says "no core binary: pass --core or set XIUMBROWSER_CORE" -- an installation
         // that succeeded and a browser that cannot be found, which is the worst
         // combination to debug. Measured 16.08.2026 by verify-windows.ps1, the
         // first run in which a Windows core existed to install.
         //
         // The bare names stay last, for a build directory handed over with
-        // FURY_CORE and for anything installed before the archive gained its
+        // XIUMBROWSER_CORE and for anything installed before the archive gained its
         // top-level directory.
         &[
-            "Fury/chrome.exe",
-            "Fury/fury.exe",
-            "fury.exe",
+            "XiumBrowser/chrome.exe",
+            "XiumBrowser/xiumbrowser.exe",
+            "XiumBrowser/chrome.exe",
+            "XiumBrowser/xiumbrowser.exe",
+            "xiumbrowser.exe",
             "chrome.exe",
         ]
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        &["fury-core", "chrome"]
+        &["xiumbrowser-core", "chrome"]
     }
 }
 
@@ -1002,7 +1007,7 @@ pub fn parse_upstream(url: &str) -> anyhow::Result<Upstream> {
 #[allow(dead_code)]
 const LOCK_HEARTBEAT: Duration = Duration::from_secs(30);
 
-/// Held by every test in this crate that writes FURY_CORE or FURY_HOME.
+/// Held by every test in this crate that writes XIUMBROWSER_CORE or XIUMBROWSER_HOME.
 ///
 /// The variables belong to the process and the test harness runs threads, so
 /// two of these at once is one test deciding another's answer. It is not
@@ -1017,7 +1022,7 @@ pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod tests {
     use super::ENV;
 
-    /// Held by every test that writes FURY_CORE or FURY_HOME.
+    /// Held by every test that writes XIUMBROWSER_CORE or XIUMBROWSER_HOME.
     ///
     /// A core installed while the agent is running is found without a restart.
     ///
@@ -1029,15 +1034,15 @@ mod tests {
     #[test]
     fn a_core_that_appears_after_the_first_look_is_found() {
         let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join("fury-core-appears-test");
+        let home = std::env::temp_dir().join("xiumbrowser-core-appears-test");
         std::fs::remove_dir_all(&home).ok();
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: single-threaded test; both variables are read back at once.
-        // FURY_CORE is cleared because a developer's own export would decide
+        // XIUMBROWSER_CORE is cleared because a developer's own export would decide
         // the answer before the directory is ever looked at.
         unsafe {
-            std::env::set_var("FURY_HOME", &home);
-            std::env::remove_var("FURY_CORE");
+            std::env::set_var("XIUMBROWSER_HOME", &home);
+            std::env::remove_var("XIUMBROWSER_CORE");
         }
 
         assert_eq!(super::core_binary(), None, "nothing is installed yet");
@@ -1049,26 +1054,26 @@ mod tests {
 
         assert_eq!(super::core_binary(), Some(leaf));
 
-        unsafe { std::env::remove_var("FURY_HOME") };
+        unsafe { std::env::remove_var("XIUMBROWSER_HOME") };
         std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
     fn a_core_path_that_exists_is_not_a_problem() {
         let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        // The guard that keeps this off the ordinary path: a FURY_CORE pointing
+        // The guard that keeps this off the ordinary path: a XIUMBROWSER_CORE pointing
         // at a real binary is a normal development setup, not a fault.
         let real = std::env::current_exe().unwrap();
         // SAFETY: single-threaded test, and the variable is read back at once.
-        unsafe { std::env::set_var("FURY_CORE", &real) };
+        unsafe { std::env::set_var("XIUMBROWSER_CORE", &real) };
         assert_eq!(super::core_lookup_problem(), None);
-        unsafe { std::env::remove_var("FURY_CORE") };
+        unsafe { std::env::remove_var("XIUMBROWSER_CORE") };
     }
 
     #[test]
     fn a_core_path_that_does_not_exist_names_itself_and_a_way_out() {
         let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe { std::env::set_var("FURY_CORE", "/nowhere/Chromium.app/Contents/MacOS/Chromium") };
+        unsafe { std::env::set_var("XIUMBROWSER_CORE", "/nowhere/Chromium.app/Contents/MacOS/Chromium") };
         let said = super::core_lookup_problem().expect("a missing path is a problem");
         // The path, because "no core found" sends people to look in the wrong
         // place — which is exactly what happened before this existed.
@@ -1076,10 +1081,10 @@ mod tests {
         // Something to do about it.
         assert!(said.contains("unsetenv") || said.contains("Unset it"), "{said}");
         // And the part that took two failed attempts to get right: the agent
-        // outlives the window, so "restart Fury" is not enough and the advice
+        // outlives the window, so "restart XiumBrowser" is not enough and the advice
         // must say what is.
-        assert!(said.contains("pkill -f fury-agent"), "{said}");
-        unsafe { std::env::remove_var("FURY_CORE") };
+        assert!(said.contains("pkill -f xiumbrowser-agent"), "{said}");
+        unsafe { std::env::remove_var("XIUMBROWSER_CORE") };
     }
 
     #[test]
@@ -1090,19 +1095,19 @@ mod tests {
         // is that the variable itself is no longer the thing standing in the
         // way — the lookup proceeds past it rather than returning at it.
         //
-        // Under ENV like every other test that writes FURY_CORE. Without it,
+        // Under ENV like every other test that writes XIUMBROWSER_CORE. Without it,
         // this one landed in the middle of
         // ipc::double_launch_tests::a_launch_in_flight_refuses_a_second_one,
-        // removed the FURY_CORE that test had set, and its third launch found
+        // removed the XIUMBROWSER_CORE that test had set, and its third launch found
         // no core: about one full `cargo test` in three failed (03.12.2026).
         let _guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe { std::env::set_var("FURY_CORE", "/nowhere/at/all") };
+        unsafe { std::env::set_var("XIUMBROWSER_CORE", "/nowhere/at/all") };
         let with_bad_var = super::core_binary();
-        unsafe { std::env::remove_var("FURY_CORE") };
+        unsafe { std::env::remove_var("XIUMBROWSER_CORE") };
         let without = super::core_binary();
         assert_eq!(
             with_bad_var, without,
-            "a FURY_CORE pointing nowhere changed the outcome; it should be ignored"
+            "a XIUMBROWSER_CORE pointing nowhere changed the outcome; it should be ignored"
         );
     }
 
@@ -1184,10 +1189,10 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_core_of_another_chrome_is_outdated_and_this_one_is_not() {
-        let root = std::env::temp_dir().join("fury-core-version-test");
+        let root = std::env::temp_dir().join("xiumbrowser-core-version-test");
         std::fs::remove_dir_all(&root).ok();
         let exe_for = |version: &str| {
-            let app = root.join(version).join("Fury.app/Contents");
+            let app = root.join(version).join("XiumBrowser.app/Contents");
             std::fs::create_dir_all(app.join("MacOS")).unwrap();
             std::fs::write(
                 app.join("Info.plist"),
@@ -1196,7 +1201,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let exe = app.join("MacOS/Fury");
+            let exe = app.join("MacOS/XiumBrowser");
             std::fs::write(&exe, b"").unwrap();
             exe
         };
@@ -1206,7 +1211,7 @@ mod tests {
         assert_eq!(super::core_outdated(&old).as_deref(), Some("153.0.8010.37"));
         assert_eq!(super::core_outdated(&current), None);
         // A core whose version cannot be read is not called outdated.
-        assert_eq!(super::core_outdated(&root.join("nowhere/Fury.app/Contents/MacOS/Fury")), None);
+        assert_eq!(super::core_outdated(&root.join("nowhere/XiumBrowser.app/Contents/MacOS/XiumBrowser")), None);
         std::fs::remove_dir_all(&root).ok();
     }
 }
@@ -1227,7 +1232,7 @@ mod core_build_tests {
 
     #[test]
     fn an_engine_is_recognised_by_its_hash_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("fury-engine-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-engine-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("engine");
         std::fs::write(&f, b"abc").unwrap();
@@ -1241,7 +1246,7 @@ mod core_build_tests {
     }
 }
 
-/// RFC 7386 JSON merge patch, for FURY_TMP_CONFIG_PATCH.
+/// RFC 7386 JSON merge patch, for XIUMBROWSER_TMP_CONFIG_PATCH.
 fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
     let Some(fields) = patch.as_object() else {
         *target = patch.clone();

@@ -3,9 +3,9 @@
 
 fn main() {
     let text = std::fs::read_to_string(std::env::args().nth(1).unwrap()).unwrap();
-    let p: fury_shared::Persona = serde_json::from_str(&text).unwrap();
+    let p: xiumbrowser_shared::Persona = serde_json::from_str(&text).unwrap();
     p.validate().expect("persona is inconsistent");
-    let ctx = fury_shared::ProfileContext {
+    let ctx = xiumbrowser_shared::ProfileContext {
         timezone: "America/New_York".into(),
         languages: vec!["en-US".into(), "en".into()],
         ui_locale: "en-US".into(),

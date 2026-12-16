@@ -1459,145 +1459,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fury-agent"
-version = "0.9.5"
-dependencies = [
- "anyhow",
- "argon2",
- "base64 0.22.1",
- "boringtun",
- "chacha20poly1305",
- "chrono",
- "chrono-tz",
- "flate2",
- "fury-platform",
- "fury-shared",
- "futures-util",
- "keyring",
- "lzma-rs",
- "maxminddb",
- "rand 0.8.7",
- "reqwest 0.12.28",
- "rsa",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "smoltcp",
- "sqlx",
- "tar",
- "thiserror 2.0.19",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "tracing-subscriber",
- "tzf-rs",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "fury-desktop"
-version = "0.9.5"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "flate2",
- "fury-platform",
- "fury-shared",
- "keyring",
- "rand 0.8.7",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tempfile",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "uuid",
- "walkdir",
- "whoami",
- "zip",
-]
-
-[[package]]
-name = "fury-detect"
-version = "0.9.5"
-dependencies = [
- "anyhow",
- "fury-shared",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "fury-platform"
-version = "0.9.5"
-dependencies = [
- "libc",
- "sha2",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fury-server"
-version = "0.9.5"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "base64 0.22.1",
- "fury-shared",
- "futures-util",
- "http-body-util",
- "lettre",
- "rand 0.8.7",
- "serde",
- "serde_json",
- "sha2",
- "sqlx",
- "thiserror 2.0.19",
- "time",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "fury-shared"
-version = "0.9.5"
-dependencies = [
- "argon2",
- "chacha20poly1305",
- "digest",
- "hkdf",
- "hmac",
- "rand 0.8.7",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "thiserror 2.0.19",
- "uuid",
- "x25519-dalek",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6951,6 +6812,146 @@ checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
 dependencies = [
  "libc",
  "rustix",
+]
+
+[[package]]
+name = "xiumbrowser-agent"
+version = "0.9.5"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "base64 0.22.1",
+ "boringtun",
+ "chacha20poly1305",
+ "chrono",
+ "chrono-tz",
+ "flate2",
+ "futures-util",
+ "keyring",
+ "lzma-rs",
+ "maxminddb",
+ "minisign-verify",
+ "rand 0.8.7",
+ "reqwest 0.12.28",
+ "rsa",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "smoltcp",
+ "sqlx",
+ "tar",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "tzf-rs",
+ "uuid",
+ "xiumbrowser-platform",
+ "xiumbrowser-shared",
+ "zip",
+]
+
+[[package]]
+name = "xiumbrowser-desktop"
+version = "0.9.5"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "keyring",
+ "rand 0.8.7",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "uuid",
+ "walkdir",
+ "whoami",
+ "xiumbrowser-platform",
+ "xiumbrowser-shared",
+ "zip",
+]
+
+[[package]]
+name = "xiumbrowser-detect"
+version = "0.9.5"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2",
+ "xiumbrowser-shared",
+]
+
+[[package]]
+name = "xiumbrowser-platform"
+version = "0.9.5"
+dependencies = [
+ "libc",
+ "sha2",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "xiumbrowser-server"
+version = "0.9.5"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "futures-util",
+ "http-body-util",
+ "lettre",
+ "rand 0.8.7",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "xiumbrowser-shared",
+]
+
+[[package]]
+name = "xiumbrowser-shared"
+version = "0.9.5"
+dependencies = [
+ "argon2",
+ "chacha20poly1305",
+ "digest",
+ "hkdf",
+ "hmac",
+ "rand 0.8.7",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "thiserror 2.0.19",
+ "uuid",
+ "x25519-dalek",
 ]
 
 [[package]]

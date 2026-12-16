@@ -1,5 +1,5 @@
 /*
- * Fury detect-suite — fingerprint probe.
+ * XiumBrowser detect-suite — fingerprint probe.
  *
  * Dumps every value an anti-bot system can read, as a flat comparable object,
  * and — crucially — reads the same values again from a Worker and from several
@@ -8,15 +8,15 @@
  * Cross-context disagreement is the point. A product that spoofs the main frame
  * and forgets `new Worker(...)` looks perfect on a naive checker and is trivially
  * caught by CreepJS. `crossContext.disagreements` is therefore the single most
- * important number this probe produces: for real Chrome it is 0, and for Fury it
+ * important number this probe produces: for real Chrome it is 0, and for XiumBrowser it
  * must also be 0.
  *
  * No dependencies, no build step, no network. Runs three ways:
  *   1. probe.html   — open in any browser (AdsPower, real Chrome, anything)
- *   2. DevTools     — paste this file, then `await furyProbe()`
+ *   2. DevTools     — paste this file, then `await xiumbrowserProbe()`
  *   3. CDP          — Runtime.evaluate with awaitPromise (see src/main.rs)
  *
- * Usage:  const dump = await furyProbe();
+ * Usage:  const dump = await xiumbrowserProbe();
  */
 
 (function () {
@@ -265,9 +265,9 @@
     ctx.fillStyle = '#069';
     // Emoji and diacritics stress the font stack, which is where platform
     // differences actually show up.
-    ctx.fillText('Fury <canvas> 1.0 éèê 😃', 2, 15);
+    ctx.fillText('XiumBrowser <canvas> 1.0 éèê 😃', 2, 15);
     ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
-    ctx.fillText('Fury <canvas> 1.0 éèê 😃', 4, 45);
+    ctx.fillText('XiumBrowser <canvas> 1.0 éèê 😃', 4, 45);
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = 'rgb(255,0,255)';
     ctx.beginPath();
@@ -305,7 +305,7 @@
         isPointInPath: ctx.isPointInPath(50, 50),
         // Text metrics are a separate, finer-grained font probe.
         textMetrics: (() => {
-          const m = ctx.measureText('Fury Browser mmmmmmmmmmlli');
+          const m = ctx.measureText('XiumBrowser mmmmmmmmmmlli');
           return [
             m.width,
             m.actualBoundingBoxAscent,
@@ -332,7 +332,7 @@
       el.style.cssText =
         'position:absolute;left:-9999px;width:11.7331px;height:5.2439px;' +
         'transform:rotate(11.7deg) skewX(3.1deg);font:11.3px Arial';
-      el.textContent = 'Fury';
+      el.textContent = 'XiumBrowser';
       document.body.appendChild(el);
       const r = el.getBoundingClientRect();
       const out = [r.width, r.height, r.top, r.left, r.right, r.bottom, r.x, r.y].join('|');
@@ -800,7 +800,7 @@
               }
               candidates.push(e.candidate.candidate);
             };
-            pc.createDataChannel('fury');
+            pc.createDataChannel('xiumbrowser');
             pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(reject);
           })
       ),
@@ -1046,7 +1046,7 @@
         // true in real Chrome and in our build, the field matched, and nobody
         // looked further. Measured 02.08.2026 on this machine: BOTH browsers
         // report charging=false, level=0.62, dischargingTime≈38000, because both
-        // are reading the same MacBook. Which means every Fury profile on one
+        // are reading the same MacBook. Which means every XiumBrowser profile on one
         // host reports the same battery, and dischargingTime is a raw seconds
         // count that moves predictably — two profiles opened minutes apart
         // report values differing by exactly the elapsed time. That is a
@@ -1246,7 +1246,7 @@
         ctx.fillStyle = '#f60';
         ctx.fillRect(125, 1, 62, 20);
         ctx.fillStyle = '#069';
-        ctx.fillText('Fury <canvas> 1.0 \\u00e9\\u00e8\\u00ea \\ud83d\\ude03', 2, 15);
+        ctx.fillText('XiumBrowser <canvas> 1.0 \\u00e9\\u00e8\\u00ea \\ud83d\\ude03', 2, 15);
         const d = ctx.getImageData(0, 0, 280, 60).data;
         return hash(Array.from(d).join(','));
       });
@@ -1317,7 +1317,7 @@
         ctx.fillStyle = '#f60';
         ctx.fillRect(125, 1, 62, 20);
         ctx.fillStyle = '#069';
-    ctx.fillText('Fury <canvas> 1.0 éèê 😃', 2, 15);
+    ctx.fillText('XiumBrowser <canvas> 1.0 éèê 😃', 2, 15);
         return hash(Array.from(ctx.getImageData(0, 0, 280, 60).data).join(','));
       }),
       webglUnmasked: safeIn(() => {
@@ -1467,7 +1467,7 @@
         ctx = new AudioContext();
         try {
           const src = `
-            registerProcessor('fury-probe', class extends AudioWorkletProcessor {
+            registerProcessor('xiumbrowser-probe', class extends AudioWorkletProcessor {
               constructor() {
                 super();
                 // An AudioWorklet has no navigator.userAgent and no Date, but it
@@ -1489,7 +1489,7 @@
           const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
           await ctx.audioWorklet.addModule(url);
           URL.revokeObjectURL(url);
-          const node = new AudioWorkletNode(ctx, 'fury-probe');
+          const node = new AudioWorkletNode(ctx, 'xiumbrowser-probe');
           const answer = await new Promise((resolve) => {
             node.port.onmessage = (e) => resolve(e.data);
             setTimeout(() => resolve({ __timeout: 'audioWorklet' }), 5000);
@@ -1512,7 +1512,7 @@
           new Promise((resolve) => {
             const f = document.createElement('iframe');
             f.style.cssText = 'position:absolute;left:-9999px;width:100px;height:100px';
-            if (kind === 'srcdoc') f.srcdoc = '<!doctype html><title>fury</title>';
+            if (kind === 'srcdoc') f.srcdoc = '<!doctype html><title>xiumbrowser</title>';
             else if (kind === 'blank') f.src = 'about:blank';
             const done = () => {
               let data;
@@ -1558,7 +1558,7 @@
    * cross-origin contentWindow cannot be read, so the child has to do the
    * reading. A nonce in the URL ties the answer to this request, and the
    * answer is accepted only from the origin it was asked of. */
-  const FRAME_PARAM = 'fury-frame';
+  const FRAME_PARAM = 'xiumbrowser-frame';
 
   function crossOriginTwin() {
     const h = location.hostname;
@@ -1583,7 +1583,7 @@
             f.style.cssText = 'position:absolute;left:-9999px;width:100px;height:100px';
             onMessage = (e) => {
               if (e.origin !== origin) return;
-              if (!e.data || e.data.__furyFrame !== nonce) return;
+              if (!e.data || e.data.__xiumbrowserFrame !== nonce) return;
               window.removeEventListener('message', onMessage);
               f.remove();
               resolve(e.data.data);
@@ -1610,7 +1610,7 @@
     );
   }
 
-  /* The child's half: loaded with ?fury-frame=<nonce> inside somebody's
+  /* The child's half: loaded with ?xiumbrowser-frame=<nonce> inside somebody's
    * frame, read and answer, nothing else. The page's own UI still renders in
    * the hidden frame; it is 100px off-screen and nobody presses its button. */
   function answerAsFrame() {
@@ -1622,7 +1622,7 @@
       return false;
     }
     if (!nonce) return false;
-    window.parent.postMessage({ __furyFrame: nonce, data: readFromWindow(window) }, '*');
+    window.parent.postMessage({ __xiumbrowserFrame: nonce, data: readFromWindow(window) }, '*');
     return true;
   }
 
@@ -1697,7 +1697,7 @@
       // the baseline rather than eyeballing it — a NEW absence means a patch
       // removed an API it should have spoofed.
       absences,
-      // For real Chrome this is true. If it is false for Fury, a patch is not
+      // For real Chrome this is true. If it is false for XiumBrowser, a patch is not
       // reaching every execution context — see docs/02 layer 3.
       consistent: disagreements.length === 0,
     };
@@ -1707,7 +1707,7 @@
   // entry point
   // ---------------------------------------------------------------------------
 
-  async function furyProbe() {
+  async function xiumbrowserProbe() {
     const started = Date.now();
     const report = {};
 
@@ -1801,10 +1801,10 @@
   }
 
   if (typeof window !== 'undefined') {
-    window.furyProbe = furyProbe;
+    window.xiumbrowserProbe = xiumbrowserProbe;
     answerAsFrame();
   }
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { furyProbe, withTimeout, vector, collectSpeech };
+    module.exports = { xiumbrowserProbe, withTimeout, vector, collectSpeech };
   }
 })();

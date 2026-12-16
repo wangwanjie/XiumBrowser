@@ -291,7 +291,7 @@ pub fn copy_with_state(src_profile: &Path, dst_profile: &Path, ext_id: &str) -> 
 /// it left as it was. For a new persona that should not share the source's
 /// wallet or account, which a copied login would tie the two together by.
 pub fn copy(src_profile: &Path, dst_profile: &Path, ext_id: &str, with_state: bool) -> Result<Installed> {
-    if !fury_shared::extensions::is_id(ext_id) {
+    if !xiumbrowser_shared::extensions::is_id(ext_id) {
         bail!("{ext_id:?} is not an extension id");
     }
     let src_root = src_profile.join(crate::paths::EXTENSIONS_DIR);
@@ -311,7 +311,7 @@ pub fn copy(src_profile: &Path, dst_profile: &Path, ext_id: &str, with_state: bo
     if dst_dir.exists() {
         std::fs::remove_dir_all(&dst_dir).with_context(|| format!("clearing {}", dst_dir.display()))?;
     }
-    fury_platform::tree::copy_tree_portable(Path::new(&source.path), &dst_dir)
+    xiumbrowser_platform::tree::copy_tree_portable(Path::new(&source.path), &dst_dir)
         .with_context(|| format!("copying {}", source.path))?;
 
     for rel in state_dirs(ext_id).into_iter().filter(|_| with_state) {
@@ -320,7 +320,7 @@ pub fn copy(src_profile: &Path, dst_profile: &Path, ext_id: &str, with_state: bo
             std::fs::remove_dir_all(&to).with_context(|| format!("clearing {}", to.display()))?;
         }
         if from.is_dir() {
-            fury_platform::tree::copy_tree_portable(&from, &to)
+            xiumbrowser_platform::tree::copy_tree_portable(&from, &to)
                 .with_context(|| format!("copying {}", from.display()))?;
         }
     }
@@ -394,7 +394,7 @@ impl Source {
     /// or stages `files`, a folder. Staging goes into a fresh directory under
     /// the system's temporary folder, removed with the value.
     pub fn new(bytes: Option<Vec<u8>>, files: Option<Vec<(String, Vec<u8>)>>, keys_file: &Path) -> Result<Self> {
-        let staging = std::env::temp_dir().join(format!("fury-ext-stage-{}", uuid::Uuid::now_v7()));
+        let staging = std::env::temp_dir().join(format!("xiumbrowser-ext-stage-{}", uuid::Uuid::now_v7()));
         let staged = match (bytes, files) {
             (Some(bytes), _) if is_crx(&bytes) => {
                 let id = parse(&bytes)?.id;
@@ -540,7 +540,7 @@ pub fn install_staged(staged: &Staged, dir: &Path) -> Result<Installed> {
     if dir.exists() {
         std::fs::remove_dir_all(dir).with_context(|| format!("clearing {}", dir.display()))?;
     }
-    fury_platform::tree::copy_tree_portable(&staged.root, dir)
+    xiumbrowser_platform::tree::copy_tree_portable(&staged.root, dir)
         .with_context(|| format!("copying into {}", dir.display()))?;
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json"))?)?;
     Ok(Installed {
@@ -890,7 +890,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("fury-ext-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("xiumbrowser-ext-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

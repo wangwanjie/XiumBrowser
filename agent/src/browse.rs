@@ -293,7 +293,7 @@ impl Chord {
 /// what a person keeps as their own documents: files under the home folder,
 /// never a hidden file or one inside a hidden folder (.ssh, .aws, .netrc,
 /// ...), never under ~/Library on macOS or AppData on Windows (other
-/// applications' data, browsers' cookies among it), and never Fury's own
+/// applications' data, browsers' cookies among it), and never XiumBrowser's own
 /// directory. The path is
 /// resolved first, so a link cannot point out of those bounds.
 fn upload_paths(params: &Value) -> anyhow::Result<Vec<std::path::PathBuf>> {
@@ -309,9 +309,9 @@ fn upload_paths(params: &Value) -> anyhow::Result<Vec<std::path::PathBuf>> {
     }
     let home = home_dir().ok_or_else(|| anyhow::anyhow!("cannot tell where the home folder is"))?;
     let home = home.canonicalize().unwrap_or(home);
-    let fury = crate::paths::data_dir();
-    let fury = fury.canonicalize().unwrap_or(fury);
-    raw.iter().map(|p| allowed_upload(p, &home, &fury)).collect()
+    let xiumbrowser = crate::paths::data_dir();
+    let xiumbrowser = xiumbrowser.canonicalize().unwrap_or(xiumbrowser);
+    raw.iter().map(|p| allowed_upload(p, &home, &xiumbrowser)).collect()
 }
 
 fn home_dir() -> Option<std::path::PathBuf> {
@@ -322,7 +322,7 @@ fn home_dir() -> Option<std::path::PathBuf> {
 fn allowed_upload(
     path: &str,
     home: &std::path::Path,
-    fury: &std::path::Path,
+    xiumbrowser: &std::path::Path,
 ) -> anyhow::Result<std::path::PathBuf> {
     let given = std::path::Path::new(path.trim());
     if !given.is_absolute() {
@@ -337,8 +337,8 @@ fn allowed_upload(
     let Ok(rest) = real.strip_prefix(home) else {
         anyhow::bail!("{path:?}: only files in the home folder can be uploaded");
     };
-    if real.starts_with(fury) {
-        anyhow::bail!("{path:?}: Fury's own files cannot be uploaded");
+    if real.starts_with(xiumbrowser) {
+        anyhow::bail!("{path:?}: XiumBrowser's own files cannot be uploaded");
     }
     let first = rest.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
     let refused_root = if cfg!(target_os = "macos") {
@@ -457,7 +457,7 @@ impl Page {
         let world = self
             .call(
                 "Page.createIsolatedWorld",
-                json!({ "frameId": frame, "worldName": "fury", "grantUniveralAccess": false }),
+                json!({ "frameId": frame, "worldName": "xiumbrowser", "grantUniveralAccess": false }),
             )
             .await?;
         world
@@ -1111,21 +1111,21 @@ mod tests {
     /// The bounds of an upload, on a scratch tree laid out like a home folder.
     #[test]
     fn uploads_reach_documents_and_nothing_else() {
-        let root = std::env::temp_dir().join(format!("fury-upload-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("xiumbrowser-upload-{}", std::process::id()));
         let home = root.join("home");
-        let fury = home.join("FuryData");
-        for d in ["Movies", ".ssh", "Projects/.git", "Library/Cookies", "AppData/Local", "FuryData"] {
+        let xiumbrowser = home.join("XiumBrowserData");
+        for d in ["Movies", ".ssh", "Projects/.git", "Library/Cookies", "AppData/Local", "XiumBrowserData"] {
             std::fs::create_dir_all(home.join(d)).unwrap();
         }
         for f in ["Movies/ep1.mp4", ".ssh/id_ed25519", "Projects/.git/config", "Library/Cookies/c.db",
-                  "AppData/Local/x.db", "FuryData/fury.db", ".hidden-file.mp4", ".netrc",
+                  "AppData/Local/x.db", "XiumBrowserData/xiumbrowser.db", ".hidden-file.mp4", ".netrc",
                   "Movies/.git-credentials"] {
             std::fs::write(home.join(f), b"x").unwrap();
         }
         std::fs::write(root.join("outside.txt"), b"x").unwrap();
         let home = home.canonicalize().unwrap();
-        let fury = fury.canonicalize().unwrap();
-        let ok = |p: &str| allowed_upload(&home.join(p).to_string_lossy(), &home, &fury);
+        let xiumbrowser = xiumbrowser.canonicalize().unwrap();
+        let ok = |p: &str| allowed_upload(&home.join(p).to_string_lossy(), &home, &xiumbrowser);
 
         assert!(ok("Movies/ep1.mp4").is_ok());
         // A dot file is refused like a hidden folder: ~/.netrc and
@@ -1135,13 +1135,13 @@ mod tests {
         assert!(ok("Movies/.git-credentials").is_err());
         assert!(ok(".ssh/id_ed25519").is_err());
         assert!(ok("Projects/.git/config").is_err());
-        assert!(ok("FuryData/fury.db").is_err());
+        assert!(ok("XiumBrowserData/xiumbrowser.db").is_err());
         assert_eq!(ok("Library/Cookies/c.db").is_err(), cfg!(target_os = "macos"));
         assert_eq!(ok("AppData/Local/x.db").is_err(), cfg!(windows));
         assert!(ok("Movies").is_err(), "a folder is not a file");
         assert!(ok("Movies/missing.mp4").is_err());
-        assert!(allowed_upload(&root.join("outside.txt").to_string_lossy(), &home, &fury).is_err());
-        assert!(allowed_upload("Movies/ep1.mp4", &home, &fury).is_err(), "relative");
+        assert!(allowed_upload(&root.join("outside.txt").to_string_lossy(), &home, &xiumbrowser).is_err());
+        assert!(allowed_upload("Movies/ep1.mp4", &home, &xiumbrowser).is_err(), "relative");
         // Through ".." and through a link: resolved before it is judged.
         assert!(ok("Movies/../.ssh/id_ed25519").is_err());
         #[cfg(unix)]
@@ -1156,20 +1156,20 @@ mod tests {
     /// settings: radio buttons and a file input inside shadow roots, a panel
     /// with its own scroll bar, a field that already holds text.
     ///
-    ///     FURY_TEST_CORE=".../Fury.app/Contents/MacOS/Fury" \
-    ///         cargo test -p fury-agent page_tools_drive_a_real_page -- --ignored
+    ///     XIUMBROWSER_TEST_CORE=".../XiumBrowser.app/Contents/MacOS/XiumBrowser" \
+    ///         cargo test -p xiumbrowser-agent page_tools_drive_a_real_page -- --ignored
     ///
     /// It starts the browser at device scale 2, as on a Retina display, so the
     /// screenshot's size and the clicks at its points are measured where they
     /// used to disagree. It writes one file under the home folder for the
     /// upload (uploads reach nothing else) and removes it.
     #[tokio::test]
-    #[ignore = "needs a browser: FURY_TEST_CORE"]
+    #[ignore = "needs a browser: XIUMBROWSER_TEST_CORE"]
     async fn page_tools_drive_a_real_page() {
         use super::dispatch;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let core = std::env::var("FURY_TEST_CORE").expect("FURY_TEST_CORE: path to a Chromium binary");
+        let core = std::env::var("XIUMBROWSER_TEST_CORE").expect("XIUMBROWSER_TEST_CORE: path to a Chromium binary");
         const PAGE: &str = r##"<!doctype html><meta charset=utf-8><title>settings</title>
 <style>body{margin:0;font:16px sans-serif} #panel{height:120px;overflow:auto;overscroll-behavior:contain;border:1px solid} #spacer{height:600px}</style>
 <input id=name aria-label="Nome" value="Ray Charlie">
@@ -1215,12 +1215,12 @@ document.addEventListener('keydown', e => { document.body.dataset.keys = (docume
             }
         });
 
-        let dir = std::env::temp_dir().join(format!("fury-page-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("xiumbrowser-page-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut child = std::process::Command::new(&core)
             .arg(format!("--user-data-dir={}", dir.display()))
             // --use-mock-keychain: a scratch profile on macOS otherwise asks
-            // the login keychain for "Fury Safe Storage", and every run of
+            // the login keychain for "XiumBrowser Safe Storage", and every run of
             // this test puts a password prompt in front of whoever ran it.
             .args(["--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
                    "--use-mock-keychain", "--password-store=basic",
@@ -1243,7 +1243,7 @@ document.addEventListener('keydown', e => { document.body.dataset.keys = (docume
         }
         let ws = ws.expect("the browser wrote no DevToolsActivePort");
         let home = super::home_dir().unwrap();
-        let upload_dir = home.join(format!("fury-upload-test-{}", std::process::id()));
+        let upload_dir = home.join(format!("xiumbrowser-upload-test-{}", std::process::id()));
         std::fs::create_dir_all(&upload_dir).unwrap();
         let clip = upload_dir.join("clip.mp4");
         std::fs::write(&clip, vec![0u8; 20_000_000]).unwrap();

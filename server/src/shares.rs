@@ -46,7 +46,7 @@ use crate::api::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::auth;
 use crate::rbac_guard;
-use fury_shared::rbac::{Perm, PermSet};
+use xiumbrowser_shared::rbac::{Perm, PermSet};
 
 /// Somebody to share with, found by their whole address.
 #[derive(Deserialize)]

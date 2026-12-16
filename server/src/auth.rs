@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use fury_shared::rbac::{OrgRole, PermSet};
+use xiumbrowser_shared::rbac::{OrgRole, PermSet};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -126,7 +126,7 @@ impl Caller {
     /// everyone else starts from nothing.
     #[allow(dead_code)] // consumed by the org-wide listing endpoints
     pub fn implicit_permissions(&self) -> PermSet {
-        if fury_shared::rbac::has_implicit_project_access(self.role) {
+        if xiumbrowser_shared::rbac::has_implicit_project_access(self.role) {
             PermSet::all()
         } else {
             PermSet::NONE

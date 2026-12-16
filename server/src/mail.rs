@@ -10,14 +10,14 @@
 //! (the owner, 14.10.2026). With mail configured, redeeming a code also takes
 //! six digits sent to that address (api.rs, enroll_email_*).
 //!
-//! Off unless `FURY_SMTP_URL` is set. A self-hosted server with no mail keeps
+//! Off unless `XIUMBROWSER_SMTP_URL` is set. A self-hosted server with no mail keeps
 //! working exactly as before, and the invitation screen says the code is then
 //! the only thing standing between the address and a stranger.
 //!
 //! ```text
-//! FURY_SMTP_URL=smtps://user:password@smtp.example.com:465
-//! FURY_SMTP_URL=smtp://user:password@smtp.example.com:587?tls=required
-//! FURY_MAIL_FROM=Fury <noreply@example.com>
+//! XIUMBROWSER_SMTP_URL=smtps://user:password@smtp.example.com:465
+//! XIUMBROWSER_SMTP_URL=smtp://user:password@smtp.example.com:587?tls=required
+//! XIUMBROWSER_MAIL_FROM=XiumBrowser <noreply@example.com>
 //! ```
 
 use lettre::message::{header::ContentType, Mailbox};
@@ -34,16 +34,16 @@ impl Mailer {
     /// who set up mail should not find out it never worked from a newcomer
     /// who got no letter.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
-        let Some(url) = std::env::var("FURY_SMTP_URL").ok().filter(|v| !v.trim().is_empty()) else {
+        let Some(url) = std::env::var("XIUMBROWSER_SMTP_URL").ok().filter(|v| !v.trim().is_empty()) else {
             return Ok(None);
         };
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(url.trim())
-            .map_err(|e| anyhow::anyhow!("FURY_SMTP_URL: {e}"))?
+            .map_err(|e| anyhow::anyhow!("XIUMBROWSER_SMTP_URL: {e}"))?
             .build();
-        let from = std::env::var("FURY_MAIL_FROM")
-            .map_err(|_| anyhow::anyhow!("FURY_SMTP_URL is set but FURY_MAIL_FROM is not: letters need a sender"))?
+        let from = std::env::var("XIUMBROWSER_MAIL_FROM")
+            .map_err(|_| anyhow::anyhow!("XIUMBROWSER_SMTP_URL is set but XIUMBROWSER_MAIL_FROM is not: letters need a sender"))?
             .parse::<Mailbox>()
-            .map_err(|e| anyhow::anyhow!("FURY_MAIL_FROM: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("XIUMBROWSER_MAIL_FROM: {e}"))?;
         Ok(Some(Self { transport, from }))
     }
 
@@ -77,21 +77,21 @@ impl Mailer {
 pub fn recovery_code_letter(lang: &str, code: &str, minutes: i64) -> (String, String) {
     if lang.starts_with("ru") {
         (
-            format!("Восстановление доступа к Fury: {code}"),
+            format!("Восстановление доступа к XiumBrowser: {code}"),
             format!(
-                "Кто-то ввёл ключ восстановления вашего аккаунта Fury. Код, чтобы продолжить: {code}\n\n\
+                "Кто-то ввёл ключ восстановления вашего аккаунта XiumBrowser. Код, чтобы продолжить: {code}\n\n\
                  Он действует {minutes} минут.\n\n\
-                 Если это не вы, ваш ключ восстановления больше не тайна: войдите в Fury и создайте \
+                 Если это не вы, ваш ключ восстановления больше не тайна: войдите в XiumBrowser и создайте \
                  новый в настройках, старый перестанет действовать. Без этого кода никто не сменит пароль.\n"
             ),
         )
     } else {
         (
-            format!("Fury account recovery: {code}"),
+            format!("XiumBrowser account recovery: {code}"),
             format!(
-                "Somebody entered the recovery key of your Fury account. The code to continue: {code}\n\n\
+                "Somebody entered the recovery key of your XiumBrowser account. The code to continue: {code}\n\n\
                  It is valid for {minutes} minutes.\n\n\
-                 If it was not you, your recovery key is no longer a secret: sign in to Fury and make a \
+                 If it was not you, your recovery key is no longer a secret: sign in to XiumBrowser and make a \
                  new one in Settings, which ends the old one. Without this code nobody can change your password.\n"
             ),
         )
@@ -101,21 +101,21 @@ pub fn recovery_code_letter(lang: &str, code: &str, minutes: i64) -> (String, St
 pub fn email_code_letter(lang: &str, org: &str, code: &str, minutes: i64) -> (String, String) {
     if lang.starts_with("ru") {
         (
-            format!("Код подтверждения Fury: {code}"),
+            format!("Код подтверждения XiumBrowser: {code}"),
             format!(
-                "Код для регистрации в команде «{org}» в Fury: {code}\n\n\
+                "Код для регистрации в команде «{org}» в XiumBrowser: {code}\n\n\
                  Введите его в окне регистрации. Код действует {minutes} минут.\n\n\
-                 Если вы не регистрировались в Fury, просто удалите это письмо: \
+                 Если вы не регистрировались в XiumBrowser, просто удалите это письмо: \
                  без этого кода аккаунт на ваш адрес никто не создаст.\n"
             ),
         )
     } else {
         (
-            format!("Fury confirmation code: {code}"),
+            format!("XiumBrowser confirmation code: {code}"),
             format!(
-                "Your code for joining the team \"{org}\" in Fury: {code}\n\n\
+                "Your code for joining the team \"{org}\" in XiumBrowser: {code}\n\n\
                  Type it into the sign-up window. It is valid for {minutes} minutes.\n\n\
-                 If you did not sign up for Fury, delete this letter: without the \
+                 If you did not sign up for XiumBrowser, delete this letter: without the \
                  code nobody can make an account under your address.\n"
             ),
         )

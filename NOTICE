@@ -1,3 +1,7 @@
+XiumBrowser
+基于 Fury Browser 二次开发（下列 Fury 版权与许可声明按 AGPL-3.0 / BSD-3-Clause 要求原样保留）。
+This product is a modified version of Fury Browser.
+
 Fury Browser
 Copyright 2026 Bogdan Shapovalov and the Fury authors
 
@@ -29,7 +33,7 @@ there and they carry the same terms for different reasons.
 The context lines in every patch are Google's code, quoted so the patch can be
 applied, and they remain under Chromium's BSD-3-Clause licence.
 
-The lines Fury adds — including the files under components/fury/ that the series
+The lines Fury adds — including the files under components/xiumbrowser/ that the series
 creates outright — are licensed BSD-3-Clause by choice, not by obligation.
 BSD-3-Clause imposes nothing on the licence of surrounding work, so these could
 have been AGPL. They are not, so that a Chromium built from this series carries
@@ -61,7 +65,7 @@ any rights to that code.
 
 agent/vendor/smoltcp is smoltcp 0.12.0 (https://github.com/smoltcp-rs/smoltcp),
 copied in under its own 0BSD licence (agent/vendor/smoltcp/LICENSE-0BSD.txt) with
-one change, described in agent/vendor/smoltcp/FURY.md. Its files keep their
+one change, described in agent/vendor/smoltcp/XIUMBROWSER.md. Its files keep their
 licence; the AGPL notice above does not apply to them.
 
 
@@ -108,7 +112,7 @@ publishing one should understand they are publishing a description of their own
 computer.
 
 Raw captures are not committed. See tools/detect-suite/baselines/.gitignore, and
-`cargo run -p fury-detect -- redact --check` before committing one.
+`cargo run -p xiumbrowser-detect -- redact --check` before committing one.
 
 
 7. COUNTRY FLAGS

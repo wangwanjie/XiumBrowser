@@ -156,7 +156,7 @@ pub fn effective(role: OrgRole, grant: Option<PermSet>) -> PermSet {
 pub struct LaunchRestrictions {
     /// Refuse to hand out the CDP WebSocket endpoint over the local API.
     pub deny_cdp: bool,
-    /// Pass `--fury-lock-devtools` to the core.
+    /// Pass `--xiumbrowser-lock-devtools` to the core.
     pub lock_devtools: bool,
     /// Block chrome://settings/passwords, bookmark export, profile export.
     pub lock_data_export: bool,

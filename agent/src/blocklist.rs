@@ -4,6 +4,6 @@
 //! The domain-list matcher, which lives in shared-rs since 12.09.2026 so the
 //! server can read the organisation's lists with the same code. Everything
 //! about what it matches and why it sits in the relay rather than in DNS is in
-//! `fury_shared::domains`.
+//! `xiumbrowser_shared::domains`.
 
-pub use fury_shared::domains::Blocklist;
+pub use xiumbrowser_shared::domains::Blocklist;

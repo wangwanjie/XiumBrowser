@@ -24,7 +24,7 @@ use serde_json::{json, Map, Value};
 #[derive(Debug, Default)]
 pub struct Parsed {
     pub nodes: Vec<Node>,
-    /// "line 3: hysteria (not a share link Fury reads)" and the like.
+    /// "line 3: hysteria (not a share link XiumBrowser reads)" and the like.
     pub skipped: Vec<String>,
 }
 
@@ -99,7 +99,7 @@ pub fn link(line: &str) -> anyhow::Result<Value> {
         "http" | "https" | "socks5" | "socks" => {
             anyhow::bail!("an ordinary proxy: add it as one, not as a Mihomo node")
         }
-        _ => anyhow::bail!("not a share link Fury reads"),
+        _ => anyhow::bail!("not a share link XiumBrowser reads"),
     }
 }
 
@@ -158,7 +158,7 @@ fn ss(line: &str) -> anyhow::Result<Value> {
                     "path": opts.get("path").cloned().unwrap_or(json!("/")),
                 }));
             }
-            other => anyhow::bail!("Shadowsocks plugin {other:?} is not one Fury reads from a link"),
+            other => anyhow::bail!("Shadowsocks plugin {other:?} is not one XiumBrowser reads from a link"),
         }
     }
     Ok(Value::Object(m))

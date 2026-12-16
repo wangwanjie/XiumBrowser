@@ -300,7 +300,7 @@ fn checker_endpoint(checker_url: Option<&str>) -> String {
     checker_url
         .map(str::to_string)
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| std::env::var("FURY_IP_CHECK").ok())
+        .or_else(|| std::env::var("XIUMBROWSER_IP_CHECK").ok())
         .unwrap_or_else(|| "https://ipinfo.io/json".to_string())
 }
 

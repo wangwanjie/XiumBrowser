@@ -82,7 +82,7 @@ core/
     ├── apply.sh          # наложить серию; падает, если патч из series нет на диске
     ├── refresh.sh        # снять изменения из дерева обратно в патч
     ├── rebase.sh         # переехать на новый upstream-тег
-    ├── link-icons.sh     # положить иконки Fury в дерево — обязательный шаг, см. ниже
+    ├── link-icons.sh     # положить иконки XiumBrowser в дерево — обязательный шаг, см. ниже
     ├── link-icons-windows.ps1  # то же для Windows (.ico, плитки, логотипы); build.sh зовёт сам
     ├── link-widevine.sh  # положить CDM из установленного Chrome рядом со сборкой
     └── build.sh          # gn gen + autoninja
@@ -112,17 +112,17 @@ core/
 Патч `0001` — фундамент, от него зависят все остальные.
 
 1. Агент создаёт безымянный файл (0600, unlink сразу), пишет туда JSON и отдаёт его
-   ядру дескриптором 3, передавая флаг `--fury-fp-fd=3` — номер, не конфиг: аргументы
+   ядру дескриптором 3, передавая флаг `--xiumbrowser-fp-fd=3` — номер, не конфиг: аргументы
    процесса видны из системы (`agent/src/launcher.rs:96`, `config_carrier`).
    Не pipe: ядро читает до EOF, и pipe заставил бы агента держать пишущий конец всю
    жизнь браузера, за которым он иначе просто присматривает.
 2. Browser process читает дескриптор один раз при старте
-   (`fury::FuryConfig::InitializeInBrowser`, `components/fury/fury_config.cc`) и хранит
+   (`xiumbrowser::XiumBrowserConfig::InitializeInBrowser`, `components/xiumbrowser/xiumbrowser_config.cc`) и хранит
    разобранный JSON как `base::Value`, а не как заранее описанную структуру.
 3. Тот же JSON копируется в **read-only shared memory**, а детям уезжает только опаковый
    хендл — через `base::shared_memory::SharedMemorySwitch`, тем же механизмом, которым
    Chromium раздаёт field trials (`content/browser/child_process_launcher_helper.cc`,
-   `PassFuryConfigSharedMemoryHandle`). Ни mojo, ни командной строки рендерера: конфиг в
+   `PassXiumBrowserConfigSharedMemoryHandle`). Ни mojo, ни командной строки рендерера: конфиг в
    argv раскрыл бы персону всему, что умеет запускать `ps`.
 4. Ребёнок восстанавливает регион из хендла (`InitializeInChild`) и кладёт его в
    синглтон процесса, из которого читают и Blink, и V8-изоляты воркеров.
@@ -131,7 +131,7 @@ core/
 исполнения первой строки скрипта страницы. Точка входа одна и общая для всех типов
 процессов — `ContentMainRunnerImpl::Initialize`
 (`content/app/content_main_runner_impl.cc`, патч 0001): browser-процесс идёт по ветке
-`--fury-fp-fd`, любой дочерний — по ветке хендла, и оба до того, как что-либо успевает
+`--xiumbrowser-fp-fd`, любой дочерний — по ветке хендла, и оба до того, как что-либо успевает
 прочитать подменяемое значение. Отдельных врезок в `WorkerThread` и `RenderThreadImpl`
 нет и не требуется: конфиг лежит в синглтоне процесса, а не раздаётся по потокам.
 Обе ветки при неудаче делают `LOG(FATAL)` — браузер, который считает себя настроенным,
@@ -197,7 +197,7 @@ use_siso = false
 не собиралась — единственный каталог в `core/src/out` это `macos-arm64-lowmem`.
 
 Universal-бандл собирается **не** через `lipo`. `lipo -create` на
-`Contents/MacOS/Fury` склеит лаунчер на 76 КБ и оставит однослойными фреймворк на
+`Contents/MacOS/XiumBrowser` склеит лаунчер на 76 КБ и оставит однослойными фреймворк на
 540 МБ, пять хелпер-приложений и все dylib: получится бандл, который выглядит
 универсальным, запускается на своей архитектуре и на чужой не может загрузить
 собственный фреймворк. Правильный инструмент — `chrome/installer/mac/universalizer.py`
@@ -323,7 +323,7 @@ Chromium линкует своим lld, закреплённым на milestone,
 `/Library/Developer/CommandLineTools/SDKs`; `build.sh` умеет закрепить его:
 
 ```bash
-FURY_MAC_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk core/build/build.sh macos-arm64-16gb
+XIUMBROWSER_MAC_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk core/build/build.sh macos-arm64-16gb
 ```
 
 Путь не пишется в `core/args/`, потому что он про одну машину. Смена SDK
@@ -396,25 +396,25 @@ git ls-remote --tags https://chromium.googlesource.com/chromium/src.git | grep -
 #    поздний патч уезжает файл целиком, с «new file mode». Такой diff не пустой и
 #    выглядит правдоподобно, а серия перестаёт накладываться на чистом дереве — и
 #    выясняется это только на следующем ребейзе. Так уже было дважды: 0031 унёс
-#    BUILD.gn и DEPS из 0001, 0302 дважды унёс fury_switches.{h,cc}.
+#    BUILD.gn и DEPS из 0001, 0302 дважды унёс xiumbrowser_switches.{h,cc}.
 
 # 5. Положить иконки — между apply.sh и build.sh, не после
 ./core/build/link-icons.sh
 #    Иконки — это PNG и .icns, а серия патчей в стиле quilt с бинарями внутри
 #    нечитаема и неребейзима, поэтому они кладутся скриптом, а не патчем 0900.
-#    Пропустить — получить браузер по имени Fury в иконках Chromium, что хуже
+#    Пропустить — получить браузер по имени XiumBrowser в иконках Chromium, что хуже
 #    любого из двух. Требует Pillow: python3 -m pip install --user Pillow
 
 # 6. Собрать и снять отпечаток
 ./core/build/build.sh macos-arm64
-#    Бинарь: core/src/out/<target>/Fury.app — переименование делает 0900.
+#    Бинарь: core/src/out/<target>/XiumBrowser.app — переименование делает 0900.
 #    Детект-сюит сравнивает ДАМПЫ, а не бинари, поэтому сначала снять:
-tools/detect-suite/capture-chrome.sh fury-151 \
-  core/src/out/macos-arm64.noindex/Fury.app/Contents/MacOS/Fury
-cargo run -p fury-detect -- gate tools/detect-suite/baselines/fury-151.json
-cargo run -p fury-detect -- diff --mode spoof \
+tools/detect-suite/capture-chrome.sh xiumbrowser-151 \
+  core/src/out/macos-arm64.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser
+cargo run -p xiumbrowser-detect -- gate tools/detect-suite/baselines/xiumbrowser-151.json
+cargo run -p xiumbrowser-detect -- diff --mode spoof \
   tools/detect-suite/baselines/chrome-151-macos-arm64.json \
-  tools/detect-suite/baselines/fury-151.json
+  tools/detect-suite/baselines/xiumbrowser-151.json
 #    capture-chrome.sh запускает ядро БЕЗ конфига отпечатка. Полный прогон гейта — на
 #    настроенном профиле: поднять collector.py и открыть его auto-URL внутри профиля.
 ```
@@ -427,8 +427,8 @@ Google переименовал метод, и ваш вызов теперь в
 Chromium — BSD-3, форкать можно. Но **нельзя** использовать название Chrome, Chromium,
 логотип Google и связанные знаки в вашем продукте. Патч `0900-branding.patch`
 это и делает: он написан, активен в серии и меняет ровно один файл —
-`chrome/app/theme/chromium/BRANDING`. Сборка называется Fury и ставит bundle id
-`dev.fury.Fury`.
+`chrome/app/theme/chromium/BRANDING`. Сборка называется XiumBrowser и ставит bundle id
+`dev.xiumbrowser.XiumBrowser`.
 
 Менять надо данные, а не исходники: `chrome/app/theme/chromium/BRANDING`
 читается `build/util/branding.gni` в `chrome_product_full_name` и mac bundle id, а от них

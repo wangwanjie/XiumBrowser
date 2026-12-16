@@ -10,7 +10,7 @@
 //! named pipe with an explicit DACL on Windows are not.
 //!
 //! Which of the two, and everything that differs between them, is
-//! `fury_platform::ipc` — the transport is deliberately not visible from here,
+//! `xiumbrowser_platform::ipc` — the transport is deliberately not visible from here,
 //! so that this file is about the protocol and nothing else.
 //!
 //! The protocol is newline-delimited JSON, one request per line, one response
@@ -623,14 +623,14 @@ impl Agent {
         // pipe name is machine-wide, and `Stream::connect` refuses a pipe this
         // user does not own, so a squatted name is reported here as a refusal
         // rather than surfacing later as a shell that cannot talk to anything.
-        if fury_platform::Stream::connect(&endpoint).await.is_ok() {
-            anyhow::bail!("another fury-agent is already running on this machine ({endpoint})");
+        if xiumbrowser_platform::Stream::connect(&endpoint).await.is_ok() {
+            anyhow::bail!("another xiumbrowser-agent is already running on this machine ({endpoint})");
         }
 
         // The address is the whole authorisation story: anyone who can open it
         // can launch profiles and read proxy credentials. `bind` is what makes
         // it private — 0600 on the socket, an owner-only DACL on the pipe.
-        let mut listener = fury_platform::Listener::bind(&endpoint)?;
+        let mut listener = xiumbrowser_platform::Listener::bind(&endpoint)?;
 
         tracing::info!(agent = %endpoint, "agent listening");
 
@@ -640,7 +640,7 @@ impl Agent {
             // tester's agent restarted 39 times in a day this way, 18.10.2026.
             let stream = match listener.accept().await {
                 Ok(s) => s,
-                Err(e) if fury_platform::is_out_of_descriptors(&e) => {
+                Err(e) if xiumbrowser_platform::is_out_of_descriptors(&e) => {
                     tracing::warn!(error = %e, "agent socket: out of file descriptors, waiting");
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                     continue;
@@ -658,7 +658,7 @@ impl Agent {
 
     async fn handle_connection(
         self: Arc<Self>,
-        stream: fury_platform::Stream,
+        stream: xiumbrowser_platform::Stream,
     ) -> anyhow::Result<()> {
         let (read, mut write) = stream.into_split();
         let mut lines = BufReader::new(read).lines();
@@ -707,7 +707,7 @@ impl Agent {
 
     /// Whether this machine's own store holds the profile. The local HTTP API
     /// asks before a start or stop: an id it does not hold may be a team
-    /// profile, which only the Fury window can open (http.rs, `call`).
+    /// profile, which only the XiumBrowser window can open (http.rs, `call`).
     pub async fn has_local_profile(&self, id: &str) -> anyhow::Result<bool> {
         Ok(self.store.profile(id).await?.is_some())
     }
@@ -757,7 +757,7 @@ impl Agent {
             // Absent: the derivation a team launch makes without one,
             // right until the organisation's first key rotation.
             let cookie_key = key_param(&params, "cookie_key")?
-                .unwrap_or_else(|| fury_shared::keys::os_crypt_key(&profile_key, &remote_id));
+                .unwrap_or_else(|| xiumbrowser_shared::keys::os_crypt_key(&profile_key, &remote_id));
             let server: crate::sync::Server = serde_json::from_value(
                 params.get("server").cloned().ok_or_else(|| anyhow::anyhow!("server is required"))?,
             )?;
@@ -849,7 +849,7 @@ impl Agent {
             // Refused while a profile is open. The agent holds its lock and
             // relays, and the shell asks the person to close them first; this
             // is the same rule, kept here too so no caller can skip it.
-            // `when_idle`: the shell is quitting (macOS kept showing Fury as
+            // `when_idle`: the shell is quitting (macOS kept showing XiumBrowser as
             // "running in background" for as long as the agent it started was
             // alive, 10.10.2026). Nothing open: exit now. Profiles open: they
             // keep their agent, which exits once the last of them has closed
@@ -891,7 +891,7 @@ impl Agent {
                     // The OS new profiles' machines come from unless a caller
                     // names another (catalogue::pick_weighted_on). A machine
                     // of another OS is caught by checkers.
-                    "host_os": fury_shared::catalogue::host_os(),
+                    "host_os": xiumbrowser_shared::catalogue::host_os(),
                     "core": self.core().map(|p| p.display().to_string()),
                     // Installed but the wrong Chrome: what it is and what is
                     // needed, for the shell to say so in its own language.
@@ -906,7 +906,7 @@ impl Agent {
                         .map(|have| json!({ "have": have, "need": crate::CORE_BUILD })),
                     // Why there is no core, when the reason is not "you have
                     // not installed one". The shell shows this verbatim: a
-                    // stale FURY_CORE and a missing download need opposite
+                    // stale XIUMBROWSER_CORE and a missing download need opposite
                     // actions, and "no browser found" describes both.
                     "core_problem": crate::core_lookup_problem(),
                     // Present always, not only while downloading: the shell
@@ -1299,8 +1299,8 @@ impl Agent {
             }
 
             // What the Extensions section offers by one click. The list is
-            // shared/extensions/catalogue.json, baked into fury-shared.
-            "extensions.catalogue" => Ok(serde_json::to_value(fury_shared::extensions::all())?),
+            // shared/extensions/catalogue.json, baked into xiumbrowser-shared.
+            "extensions.catalogue" => Ok(serde_json::to_value(xiumbrowser_shared::extensions::all())?),
 
             // Install by Web Store id into many profiles. The package is
             // fetched once per distinct proxy — through that proxy — and the
@@ -1309,7 +1309,7 @@ impl Agent {
             // in `install_many`.
             "extensions.install_from_store" => {
                 let ext_id = str_param(&params, "ext_id")?;
-                if !fury_shared::extensions::is_id(&ext_id) {
+                if !xiumbrowser_shared::extensions::is_id(&ext_id) {
                     anyhow::bail!("{ext_id:?} is not an extension id");
                 }
                 let ids: Vec<String> = params
@@ -1543,7 +1543,7 @@ impl Agent {
 
                 let mut saved = Vec::new();
                 let mut rejected = Vec::new();
-                for (line_no, parsed) in fury_shared::proxy_list::parse_block(&text) {
+                for (line_no, parsed) in xiumbrowser_shared::proxy_list::parse_block(&text) {
                     match parsed {
                         Ok(p) => {
                             // The name has to be unique enough to pick out of a
@@ -1648,7 +1648,7 @@ impl Agent {
             // definition something only the far end can report. The service is
             // configurable for exactly that reason — an operator who does not
             // want to tell ipinfo.io that this proxy exists can point
-            // FURY_IP_CHECK at their own.
+            // XIUMBROWSER_IP_CHECK at their own.
             "proxies.check" => {
                 let mut url = str_param(&params, "url")?;
                 let stored = if url.is_empty() {
@@ -2037,7 +2037,7 @@ impl Agent {
                 // `os` ("windows", "macos") spreads them over that OS's instead.
                 let pick_persona = template.persona_id.trim().is_empty();
                 let os: Option<&'static str> = match params.get("os").and_then(|v| v.as_str()).map(str::trim) {
-                    None | Some("") => fury_shared::catalogue::host_os(),
+                    None | Some("") => xiumbrowser_shared::catalogue::host_os(),
                     Some(o) if o.to_lowercase().contains("win") => Some("Windows"),
                     Some(o) if o.to_lowercase().contains("mac") => Some("macOS"),
                     Some(o) if o.to_lowercase().contains("android") => Some("Android"),
@@ -2053,7 +2053,7 @@ impl Agent {
                     p.fp_seed = 0;
                     p.name = pattern.replace("{n}", &i.to_string());
                     if pick_persona {
-                        p.persona_id = fury_shared::catalogue::pick_weighted_on(rand::random(), os).id;
+                        p.persona_id = xiumbrowser_shared::catalogue::pick_weighted_on(rand::random(), os).id;
                     }
                     let persona_os = crate::personas::load(&p.persona_id).ok().map(|persona| {
                         p.overrides.settle_for_new_profile(&persona);
@@ -2403,7 +2403,7 @@ impl Agent {
                 // "As the machine has it" names what this Mac will report.
                 crate::personas::fit_to_host(&mut base, false);
                 let catalogue = crate::personas::all();
-                let mut overrides: fury_shared::overrides::MachineOverrides = params
+                let mut overrides: xiumbrowser_shared::overrides::MachineOverrides = params
                     .get("overrides")
                     .filter(|v| !v.is_null())
                     .map(|v| serde_json::from_value(v.clone()))
@@ -2417,7 +2417,7 @@ impl Agent {
                 }
                 // What the pickers may offer for this machine, answered with the
                 // preview so the dialog never lists a value for the wrong OS.
-                let options = fury_shared::overrides::options_for(&base, &catalogue);
+                let options = xiumbrowser_shared::overrides::options_for(&base, &catalogue);
                 // An override that makes an impossible machine is shown, not
                 // hidden: the preview falls back to the persona as it is and
                 // lists the problems, and Save stays disabled on them.
@@ -2436,7 +2436,7 @@ impl Agent {
                             .collect()
                     })
                     .unwrap_or_else(|| vec!["en-US".into(), "en".into()]);
-                let mut ctx = fury_shared::persona::ProfileContext {
+                let mut ctx = xiumbrowser_shared::persona::ProfileContext {
                     timezone: params
                         .get("timezone")
                         .and_then(|v| v.as_str())
@@ -2446,7 +2446,7 @@ impl Agent {
                     // the UI locale exactly as the launch does. A preview that
                     // showed a different locale from the launch would be worse
                     // than no preview: it is read as a check that passed.
-                    ui_locale: fury_shared::locale::ui_locale_for(
+                    ui_locale: xiumbrowser_shared::locale::ui_locale_for(
                         languages.first().map(|s| s.as_str()),
                     ),
                     // The preview has no proxy to ask, so it cannot know where
@@ -2485,7 +2485,7 @@ impl Agent {
                     let platform = get("clientHints.platform").as_str().unwrap_or("").to_string();
                     let version = get("clientHints.platformVersion").as_str().unwrap_or("").to_string();
                     let release = if platform == "Windows" {
-                        fury_shared::persona::windows_release_name(&version)
+                        xiumbrowser_shared::persona::windows_release_name(&version)
                             .map(|r| format!(" ({r})"))
                             .unwrap_or_default()
                     } else {
@@ -2842,7 +2842,7 @@ impl Agent {
                             &dir,
                             &core,
                             own_key,
-                            fury_shared::keys::os_crypt_key(&key, &remote_id),
+                            xiumbrowser_shared::keys::os_crypt_key(&key, &remote_id),
                         ))
                         .await
                         .map_err(|e| {
@@ -3003,7 +3003,7 @@ impl Agent {
                         None => {
                             return Err(Coded {
                                 code: "err.pageNotOpen",
-                                message: "this profile is not open. Start it with fury_start_profile first".into(),
+                                message: "this profile is not open. Start it with xiumbrowser_start_profile first".into(),
                             }
                             .into())
                         }
@@ -3014,9 +3014,9 @@ impl Agent {
                 let Some(ws) = ws else {
                     return Err(Coded {
                         code: "err.pageNoCdp",
-                        message: "this profile was opened without the automation port (from the Fury window, \
-                                  for instance), so its page cannot be driven. Close it with fury_stop_profile \
-                                  and start it again with fury_start_profile"
+                        message: "this profile was opened without the automation port (from the XiumBrowser window, \
+                                  for instance), so its page cannot be driven. Close it with xiumbrowser_stop_profile \
+                                  and start it again with xiumbrowser_start_profile"
                             .into(),
                     }
                     .into());
@@ -3058,7 +3058,7 @@ impl Agent {
                     .as_deref()
                     .filter(|v| !v.is_empty())
                     .ok_or_else(|| anyhow::anyhow!("this login has no two-factor seed"))?;
-                let totp = fury_shared::totp::Totp::parse(raw)?;
+                let totp = xiumbrowser_shared::totp::Totp::parse(raw)?;
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -3256,13 +3256,13 @@ impl Agent {
 
         let core = self.core().ok_or_else(|| {
             // The reason matters more than the fact. "No core" with a stale
-            // FURY_CORE set reads as "you never installed one", and the person
+            // XIUMBROWSER_CORE set reads as "you never installed one", and the person
             // goes and installs a second copy that is also not used.
             match crate::core_lookup_problem() {
                 Some(why) => anyhow::anyhow!("no core binary: {why}"),
                 None => anyhow::anyhow!(
-                    "no core binary found. Install one with `fury-agent install-core <file>`, \
-                     build it, or point FURY_CORE at one"
+                    "no core binary found. Install one with `xiumbrowser-agent install-core <file>`, \
+                     build it, or point XIUMBROWSER_CORE at one"
                 ),
             }
         })?;
@@ -3333,7 +3333,7 @@ impl Agent {
         let start_page = relay.start_url();
         let (relay_port, relay_task) = relay.serve(0).await?;
         // The detect-suite probe, on the relay's own loopback address rather
-        // than on `fury.invalid`, and the difference is not cosmetic: loopback
+        // than on `xiumbrowser.invalid`, and the difference is not cosmetic: loopback
         // is a potentially trustworthy origin, so the page is a secure context
         // and `navigator.deviceMemory`, `navigator.gpu`, `enumerateDevices()`
         // and service workers all exist in it — every one is absent on plain
@@ -3442,14 +3442,14 @@ impl Agent {
         });
 
         // What a Chrome installed in that country would say. Not our opinion of
-        // it: `fury_shared::locale` is generated from Chromium's own shipped
+        // it: `xiumbrowser_shared::locale` is generated from Chromium's own shipped
         // locales and its own IDS_ACCEPT_LANGUAGES values, so a German exit
         // gets `de-DE,de,en-US,en` because that is the string Chrome ships for
         // a German install — including the English tail, which is why this does
         // not make the profile look like a monolingual German.
         let exit_locale = exit_country
             .as_deref()
-            .and_then(fury_shared::locale::for_country);
+            .and_then(xiumbrowser_shared::locale::for_country);
         if want_languages && exit_locale.is_none() {
             tracing::warn!(
                 profile = %profile.name,
@@ -3458,7 +3458,7 @@ impl Agent {
                  is unknown or has no locale row"
             );
         }
-        let locale = exit_locale.unwrap_or(fury_shared::locale::FALLBACK);
+        let locale = exit_locale.unwrap_or(xiumbrowser_shared::locale::FALLBACK);
 
         let languages = profile.languages.clone().unwrap_or_else(|| {
             locale.languages.iter().map(|s| (*s).to_string()).collect()
@@ -3469,11 +3469,11 @@ impl Agent {
         // UI locale from the first of them, so the two never disagree; see
         // `ui_locale_for`.
         let ui_locale = match &profile.languages {
-            Some(langs) => fury_shared::locale::ui_locale_for(langs.first().map(|s| s.as_str())),
+            Some(langs) => xiumbrowser_shared::locale::ui_locale_for(langs.first().map(|s| s.as_str())),
             None => locale.ui.to_string(),
         };
 
-        let mut ctx = fury_shared::persona::ProfileContext {
+        let mut ctx = xiumbrowser_shared::persona::ProfileContext {
             timezone,
             languages,
             ui_locale,
@@ -3500,8 +3500,8 @@ impl Agent {
         // Local mode has no roles to enforce: whoever can reach this socket
         // owns the machine and the data. Restrictions are a team-server concept
         // and are computed there.
-        let restrictions = fury_shared::rbac::LaunchRestrictions::for_perms(
-            fury_shared::rbac::PermSet::full_profile_work(),
+        let restrictions = xiumbrowser_shared::rbac::LaunchRestrictions::for_perms(
+            xiumbrowser_shared::rbac::PermSet::full_profile_work(),
         );
         // Asked for, and allowed. A profile whose restrictions deny CDP passes
         // no flag, so waiting for a file the browser will never write would
@@ -3541,7 +3541,7 @@ impl Agent {
         let os_crypt_key = match team.as_ref() {
             Some(t) => Some(
                 t.cookie_key
-                    .unwrap_or_else(|| fury_shared::keys::os_crypt_key(&t.profile_key, &profile.id)),
+                    .unwrap_or_else(|| xiumbrowser_shared::keys::os_crypt_key(&t.profile_key, &profile.id)),
             ),
             // A local profile with a key of its own: one that came in from a
             // project export, its cookies moved off the other machine's key on
@@ -3550,9 +3550,9 @@ impl Agent {
             // gives.
             None => self.store.local_cookie_key(&profile.id).await?,
         };
-        let key_marker = dir.join("Fury Key Id");
+        let key_marker = dir.join("XiumBrowser Key Id");
         if let Some(key) = os_crypt_key.as_ref() {
-            let want = fury_shared::keys::key_fingerprint(key);
+            let want = xiumbrowser_shared::keys::key_fingerprint(key);
             if let Ok(found) = std::fs::read_to_string(&key_marker) {
                 let found = found.trim();
                 if !found.is_empty() && found != want {
@@ -3564,9 +3564,9 @@ impl Agent {
                         // (migration 0020) and a retired organisation key is
                         // caught by the shell before it gets here, so what is
                         // left is a profile last opened before a rotation made
-                        // by an older Fury, which did not.
+                        // by an older XiumBrowser, which did not.
                         message: "this profile's cookies were saved under a key that no longer \
-                                  exists: the organisation key was replaced by a version of Fury \
+                                  exists: the organisation key was replaced by a version of XiumBrowser \
                                   that did not carry the cookie key over. Opening the profile \
                                   would make the browser delete those cookies, so it was not opened"
                             .into(),
@@ -3709,7 +3709,7 @@ impl Agent {
             headless,
             // The screen a window on this machine would get, so the page
             // cannot tell headless from a window by it (launcher.rs).
-            monitor: if headless { fury_platform::display::primary() } else { None },
+            monitor: if headless { xiumbrowser_platform::display::primary() } else { None },
         })?;
 
         let pid = child.id();
@@ -3763,7 +3763,7 @@ impl Agent {
         // not matching when the key has been replaced since. The second case is
         // the one worth catching, and this is what catches it.
         if let Some(key) = os_crypt_key.as_ref() {
-            let id = fury_shared::keys::key_fingerprint(key);
+            let id = xiumbrowser_shared::keys::key_fingerprint(key);
             if let Err(e) = std::fs::write(&key_marker, &id) {
                 tracing::warn!(error = %e, "could not record the cookie key id");
             }
@@ -3811,9 +3811,9 @@ impl Agent {
         // profiles were quietly dropping the tail of every session.
         //
         // `ask_to_close` is a SIGHUP on macOS and a WM_CLOSE on Windows; see
-        // fury_platform::process for why it is a function both platforms have
+        // xiumbrowser_platform::process for why it is a function both platforms have
         // to implement rather than a `#[cfg(unix)]` one of them can skip.
-        let asked = fury_platform::ask_to_close(&entry.child);
+        let asked = xiumbrowser_platform::ask_to_close(&entry.child);
         let close_started = std::time::Instant::now();
         // A WM_CLOSE needs a window to go to. Started from Session 0 or over
         // SSH there is none this process can see, `asked` comes back false,
@@ -3858,7 +3858,7 @@ impl Agent {
         let _ = entry.child.wait();
 
         // Its copy of the core goes too, so Finder's Open With does not list a
-        // Fury per profile (dock.rs). Not awaited: closing does not wait on it.
+        // XiumBrowser per profile (dock.rs). Not awaited: closing does not wait on it.
         // A few seconds late because the browser's helpers run from the same
         // copy and can outlive it briefly; tidy leaves a copy anything still
         // runs from, and the next close or start picks it up.
@@ -3985,7 +3985,7 @@ fn quiet_config(profile: &Profile) -> anyhow::Result<(serde_json::Value, String)
             )
         })?;
     crate::personas::fit_to_host(&mut persona, profile.overrides.cores.is_some());
-    let mut ctx = fury_shared::persona::ProfileContext {
+    let mut ctx = xiumbrowser_shared::persona::ProfileContext {
         timezone: "UTC".into(),
         languages: vec!["en-US".into(), "en".into()],
         ui_locale: "en-US".into(),
@@ -4165,7 +4165,7 @@ fn extension_source(params: &serde_json::Value) -> anyhow::Result<crate::ext::So
     let folder = match (params.get("stash").and_then(|v| v.as_str()), params.get("path").and_then(|v| v.as_str())) {
         (Some(id), _) => {
             // Joined into a path, so it has to look like an id.
-            if !fury_shared::extensions::is_id(id) {
+            if !xiumbrowser_shared::extensions::is_id(id) {
                 anyhow::bail!("{id:?} is not an extension id");
             }
             let dir = paths::extension_stash_dir().join(id);
@@ -4359,27 +4359,27 @@ mod tests {
 
     #[test]
     fn start_urls_open_on_every_launch_and_the_start_page_once() {
-        let tmp = std::env::temp_dir().join(format!("fury-su-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("xiumbrowser-su-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 
         // First launch: what the profile asks for.
         assert_eq!(
-            start_urls_for(&tmp, &["https://shop.example/".to_string()], "http://fury.invalid/t/"),
+            start_urls_for(&tmp, &["https://shop.example/".to_string()], "http://xiumbrowser.invalid/t/"),
             vec!["https://shop.example/".to_string()]
         );
         // First launch with nothing configured: the page that proves the
         // disguise and the exit are working.
-        assert_eq!(start_urls_for(&tmp, &[], "http://fury.invalid/t/"), vec!["http://fury.invalid/t/".to_string()]);
+        assert_eq!(start_urls_for(&tmp, &[], "http://xiumbrowser.invalid/t/"), vec!["http://xiumbrowser.invalid/t/".to_string()]);
 
         // Once the browser has been here: the pages the profile is set to open
         // still open, the start page does not.
         std::fs::create_dir_all(tmp.join("Default").join("Sessions")).unwrap();
         assert_eq!(
-            start_urls_for(&tmp, &["https://shop.example/".to_string()], "http://fury.invalid/t/"),
+            start_urls_for(&tmp, &["https://shop.example/".to_string()], "http://xiumbrowser.invalid/t/"),
             vec!["https://shop.example/".to_string()]
         );
-        assert!(start_urls_for(&tmp, &[], "http://fury.invalid/t/").is_empty());
+        assert!(start_urls_for(&tmp, &[], "http://xiumbrowser.invalid/t/").is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -4494,10 +4494,10 @@ mod exit_check_tests {
     #[allow(clippy::await_holding_lock)]
     async fn quitting_the_shell_waits_for_open_profiles() {
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-quit-test-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-quit-test-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         // SAFETY: the mutex above is what makes this single-threaded.
-        unsafe { std::env::set_var("FURY_HOME", &home) };
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
         let agent = super::Agent::new().await.expect("an agent in a scratch home");
         let child = std::process::Command::new("sleep").arg("1").spawn().unwrap();
         agent.running.lock().await.insert(
@@ -4539,10 +4539,10 @@ mod exit_check_tests {
     #[allow(clippy::await_holding_lock)]
     async fn only_a_new_windows_profile_starts_on_8_gb() {
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-memory-test-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-memory-test-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         // SAFETY: the mutex above is what makes this single-threaded.
-        unsafe { std::env::set_var("FURY_HOME", &home) };
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
         let agent = super::Agent::new().await.expect("an agent in a scratch home");
         let of = |os: &str| -> &'static str {
             let found = crate::personas::all().into_iter().find(|p| p.os.name == os && p.memory_gb == 16);
@@ -4652,13 +4652,13 @@ mod double_launch_tests {
     #[allow(clippy::await_holding_lock)]
     async fn a_launch_in_flight_refuses_a_second_one() {
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-double-launch-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-double-launch-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         // SAFETY: the mutex above is what makes this single-threaded.
         unsafe {
-            std::env::set_var("FURY_HOME", &home);
+            std::env::set_var("XIUMBROWSER_HOME", &home);
             // Exists and is never run: the launch is stopped long before.
-            std::env::set_var("FURY_CORE", "/usr/bin/true");
+            std::env::set_var("XIUMBROWSER_CORE", "/usr/bin/true");
         }
         let agent = super::Agent::new().await.expect("an agent in a scratch home");
 
@@ -4710,7 +4710,7 @@ mod double_launch_tests {
 
         hold.abort();
         // SAFETY: as above.
-        unsafe { std::env::remove_var("FURY_CORE") };
+        unsafe { std::env::remove_var("XIUMBROWSER_CORE") };
         std::fs::remove_dir_all(&home).ok();
     }
 }

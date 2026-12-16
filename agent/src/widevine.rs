@@ -15,12 +15,12 @@
 //! (third_party/widevine/cdm/mac/*/LICENSE) says it may not be used, modified,
 //! sold or distributed without a separate agreement with Google, and Chromium's
 //! own annotation records it as approved for Chrome and not for Chromium. So
-//! Fury cannot ship it: not in the repository, not in a release, not in an
+//! XiumBrowser cannot ship it: not in the repository, not in a release, not in an
 //! installer.
 //!
-//! What Fury CAN do is notice that the user already has one. Anybody running
+//! What XiumBrowser CAN do is notice that the user already has one. Anybody running
 //! Chrome on this machine has a licensed copy sitting in the Chrome bundle. This
-//! copies it into Fury's own directory so the browser can load it. Nothing
+//! copies it into XiumBrowser's own directory so the browser can load it. Nothing
 //! leaves the machine and nothing is redistributed — the same argument
 //! core/build/link-widevine.sh makes for a developer's build, applied at the
 //! other end, for a user's install.
@@ -39,7 +39,7 @@
 //! On macOS the CDM used to go INTO the signed, notarised core bundle, beside
 //! where `bundle_widevine_cdm` would have put it. That breaks the bundle's seal,
 //! and measured 10.10.2026 on macOS 27: a core whose seal was broken before its
-//! first launch is "damaged" to Gatekeeper ("Приложение «Fury» повреждено...
+//! first launch is "damaged" to Gatekeeper ("Приложение «XiumBrowser» повреждено...
 //! Переместите в Корзину"), while the same core launched once intact and
 //! staged afterwards keeps running. The agent staged at its own startup, so a
 //! user who downloaded a core and restarted the app before opening a profile
@@ -58,7 +58,7 @@
 //! CDM is Google-signed, and until core 0.6.1 every helper of a Developer-ID
 //! core validated libraries, so createMediaKeys failed ("CreateCdmFunc not
 //! available", dlopen: "different Team IDs") and no DRM ever played on a Mac.
-//! Core patch 0065 runs the CDM in "Fury Helper (Plugin)", signed without
+//! Core patch 0065 runs the CDM in "XiumBrowser Helper (Plugin)", signed without
 //! library validation; measured 18.11.2026, a license with usable keys.
 
 use std::path::{Path, PathBuf};
@@ -168,7 +168,7 @@ fn find_cdm(chrome: &Path) -> Option<PathBuf> {
 /// Copy the CDM out of the user's Chrome into `dest`, unless it is already
 /// there and the same size.
 ///
-/// `dest` is the WidevineCdm directory beside the Fury core — the same layout
+/// `dest` is the WidevineCdm directory beside the XiumBrowser core — the same layout
 /// Chromium's bundled CDM uses, so no switch or preference is needed to find it.
 pub fn stage(dest_root: &Path) -> Result<Staged, StageError> {
     let (chrome, from) = chrome_cdm()?;
@@ -278,8 +278,8 @@ pub fn destination_for(core: &Path) -> Option<PathBuf> {
 /// and an install that staged one look identical to the browser.
 fn bundle_destination_for(core: &Path) -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        // …/Fury.app/Contents/MacOS/Fury -> …/Fury.app/Contents/Frameworks/
-        //   Fury Framework.framework/Versions/<v>/Libraries/WidevineCdm
+        // …/XiumBrowser.app/Contents/MacOS/XiumBrowser -> …/XiumBrowser.app/Contents/Frameworks/
+        //   XiumBrowser Framework.framework/Versions/<v>/Libraries/WidevineCdm
         let contents = core.parent()?.parent()?;
         let frameworks = contents.join("Frameworks");
         let fw = std::fs::read_dir(&frameworks)
@@ -340,7 +340,7 @@ mod tests {
         // Skipped rather than failed where there is no Chrome — this asserts a
         // property of the copy, and a CI machine without Chrome has nothing to
         // copy.
-        let tmp = std::env::temp_dir().join(format!("fury-wv-manifest-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("xiumbrowser-wv-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         match stage(&tmp) {
             Ok(_) => {
@@ -367,7 +367,7 @@ mod tests {
         // and the library under _platform_specific: what Chrome's own component
         // directory looks like, and the only shape the component updater
         // registers. Skipped where there is no Chrome to copy from.
-        let tmp = std::env::temp_dir().join(format!("fury-wv-profile-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("xiumbrowser-wv-profile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         match stage_into_profile(&tmp) {
             Ok(s) => {
@@ -395,12 +395,12 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn nothing_is_written_into_the_core_on_macos() {
-        assert_eq!(destination_for(Path::new("/x/Fury.app/Contents/MacOS/Fury")), None);
+        assert_eq!(destination_for(Path::new("/x/XiumBrowser.app/Contents/MacOS/XiumBrowser")), None);
     }
 
     #[test]
     fn staging_into_a_directory_with_no_chrome_does_not_panic() {
-        let tmp = std::env::temp_dir().join(format!("fury-wv-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("xiumbrowser-wv-test-{}", std::process::id()));
         // Whatever this machine has, the call must return a Result rather than
         // unwrap its way through a missing directory.
         let _ = stage(&tmp);

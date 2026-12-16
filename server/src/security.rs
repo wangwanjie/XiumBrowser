@@ -38,7 +38,7 @@ use crate::api::{audit, rfc3339};
 use crate::auth::{self, Db};
 use crate::error::{ApiError, ApiResult};
 use crate::AppState;
-use fury_shared::rbac::{OrgRole, Perm};
+use xiumbrowser_shared::rbac::{OrgRole, Perm};
 
 // ---------------------------------------------------------------------------
 // policy
@@ -481,11 +481,11 @@ pub(crate) fn code_matches(secret: &[u8], code: &str) -> bool {
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    let totp = fury_shared::totp::Totp {
+    let totp = xiumbrowser_shared::totp::Totp {
         secret: secret.to_vec(),
         digits: 6,
         period: 30,
-        algorithm: fury_shared::totp::Algorithm::Sha1,
+        algorithm: xiumbrowser_shared::totp::Algorithm::Sha1,
         label: None,
         issuer: None,
     };
@@ -604,13 +604,13 @@ pub async fn totp_setup(mut db: Db) -> ApiResult<Json<serde_json::Value>> {
         .bind(caller.user_id)
         .fetch_one(db.as_mut())
         .await?;
-    let totp = fury_shared::totp::Totp {
+    let totp = xiumbrowser_shared::totp::Totp {
         secret: secret.to_vec(),
         digits: 6,
         period: 30,
-        algorithm: fury_shared::totp::Algorithm::Sha1,
+        algorithm: xiumbrowser_shared::totp::Algorithm::Sha1,
         label: Some(email.0.clone()),
-        issuer: Some("Fury".into()),
+        issuer: Some("XiumBrowser".into()),
     };
     Ok(Json(json!({ "uri": totp.to_uri(), "secret": base32(&secret) })))
 }
@@ -953,9 +953,9 @@ mod tests {
     #[test]
     fn a_code_matches_its_window_and_nothing_else() {
         let secret = [7u8; 20];
-        let totp = fury_shared::totp::Totp {
+        let totp = xiumbrowser_shared::totp::Totp {
             secret: secret.to_vec(), digits: 6, period: 30,
-            algorithm: fury_shared::totp::Algorithm::Sha1, label: None, issuer: None,
+            algorithm: xiumbrowser_shared::totp::Algorithm::Sha1, label: None, issuer: None,
         };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         assert!(code_matches(&secret, &totp.code_at(now)));

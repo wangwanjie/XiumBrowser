@@ -29,7 +29,7 @@ function Warn($msg) { Write-Host "!!  $msg" -ForegroundColor Yellow }
 # already close to Windows' limits, and starting from C:\Users\<name>\... spends
 # characters on nothing. See the long-path step below -- that raises the ceiling
 # but does not make every tool in the build honour it.
-$Root = if ($env:FURY_ROOT) { $env:FURY_ROOT } else { 'C:\fury' }
+$Root = if ($env:XIUMBROWSER_ROOT) { $env:XIUMBROWSER_ROOT } else { 'C:\xiumbrowser' }
 
 Step "target directory: $Root"
 

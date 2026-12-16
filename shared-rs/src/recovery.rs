@@ -42,7 +42,7 @@ pub enum CodeError {
     Length(usize),
     #[error("{0:?} is not a character a recovery key uses")]
     Character(char),
-    #[error("this is not a recovery key Fury made")]
+    #[error("this is not a recovery key XiumBrowser made")]
     Padding,
 }
 
@@ -138,13 +138,13 @@ pub fn derive(raw: &[u8; CODE_BYTES], salt: &[u8]) -> Result<Derived, KeyError> 
     argon
         .hash_password_into(raw, salt, &mut seed)
         .map_err(|e| KeyError::Kdf(e.to_string()))?;
-    Ok(Derived { wrap: hkdf32(&seed, b"fury recovery wrap v1"), auth: auth(raw) })
+    Ok(Derived { wrap: hkdf32(&seed, b"xiumbrowser recovery wrap v1"), auth: auth(raw) })
 }
 
 /// The half the server checks. From the code alone, so it can be sent before
 /// the server has said anything about the account (see the module comment).
 pub fn auth(raw: &[u8; CODE_BYTES]) -> [u8; KEY_LEN] {
-    hkdf32(raw, b"fury recovery auth v1")
+    hkdf32(raw, b"xiumbrowser recovery auth v1")
 }
 
 fn hkdf32(ikm: &[u8], info: &[u8]) -> [u8; KEY_LEN] {
@@ -227,7 +227,7 @@ mod tests {
     fn the_server_half_differs_from_the_wrapping_side_and_from_the_code() {
         let raw = [1u8; CODE_BYTES];
         assert_ne!(auth(&raw), raw);
-        assert_ne!(auth(&raw), hkdf32(&raw, b"fury recovery wrap v1"));
+        assert_ne!(auth(&raw), hkdf32(&raw, b"xiumbrowser recovery wrap v1"));
         assert_ne!(auth(&raw), auth(&[2u8; CODE_BYTES]));
     }
 
@@ -246,7 +246,7 @@ mod tests {
         let swapped = keys::wrap(&d.wrap, &other.secret);
         assert!(open(&d, &swapped, &pair.public).is_err());
         // And a wrong code opens nothing.
-        let wrong = Derived { wrap: hkdf32(&[9u8; 32], b"fury recovery wrap v1"), auth: auth(&[9u8; 32]) };
+        let wrong = Derived { wrap: hkdf32(&[9u8; 32], b"xiumbrowser recovery wrap v1"), auth: auth(&[9u8; 32]) };
         assert!(open(&wrong, &m.wrapped_private_key, &pair.public).is_err());
     }
 }

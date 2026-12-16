@@ -1,5 +1,5 @@
 [package]
-name = "fury-shared"
+name = "xiumbrowser-shared"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

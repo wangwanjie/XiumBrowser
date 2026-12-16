@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
-"""A twenty-line client for the Fury automation API.
+"""A twenty-line client for the XiumBrowser automation API.
 
 Deliberately not a package, not on PyPI, and not clever: the API is six
 endpoints and one bearer token, and a dependency for that would be a worse deal
@@ -25,19 +25,19 @@ DEFAULT_PORT = 35000
 
 
 def _home() -> pathlib.Path:
-    if "FURY_HOME" in os.environ:
-        return pathlib.Path(os.environ["FURY_HOME"])
+    if "XIUMBROWSER_HOME" in os.environ:
+        return pathlib.Path(os.environ["XIUMBROWSER_HOME"])
     if sys.platform == "win32":
         appdata = os.environ.get("APPDATA")
         if appdata:
-            return pathlib.Path(appdata) / "Fury"
-        return pathlib.Path.home() / "AppData" / "Roaming" / "Fury"
+            return pathlib.Path(appdata) / "XiumBrowser"
+        return pathlib.Path.home() / "AppData" / "Roaming" / "XiumBrowser"
     if sys.platform == "darwin":
-        return pathlib.Path.home() / "Library/Application Support/Fury"
-    return pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share")) / "fury"
+        return pathlib.Path.home() / "Library/Application Support/XiumBrowser"
+    return pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local/share")) / "xiumbrowser"
 
 
-class Fury:
+class XiumBrowser:
     """The agent's local API.
 
     The token is read from disk on every construction rather than passed in.
@@ -46,7 +46,7 @@ class Fury:
     """
 
     def __init__(self, port: int | None = None):
-        self.port = port or int(os.environ.get("FURY_API_PORT") or DEFAULT_PORT)
+        self.port = port or int(os.environ.get("XIUMBROWSER_API_PORT") or DEFAULT_PORT)
         token_file = _home() / "api-token"
         try:
             self.token = token_file.read_text().strip()
@@ -54,8 +54,8 @@ class Fury:
             raise SystemExit(
                 f"no {token_file}\n"
                 f"The agent writes it the first time it serves the API.\n"
-                f"Turn the API on in Fury: Settings, Data, Local API.\n"
-                f"Or run the agent yourself: FURY_API_PORT={self.port} fury-agent serve"
+                f"Turn the API on in XiumBrowser: Settings, Data, Local API.\n"
+                f"Or run the agent yourself: XIUMBROWSER_API_PORT={self.port} xiumbrowser-agent serve"
             )
 
     def _call(self, method: str, path: str, body: dict | None = None):
@@ -80,8 +80,8 @@ class Fury:
         except urllib.error.URLError as e:
             raise SystemExit(
                 f"could not reach the agent on port {self.port} ({e.reason}).\n"
-                f"Turn it on in Fury: Settings, Data, Local API (port {self.port}),\n"
-                f"or run the agent yourself: FURY_API_PORT={self.port} fury-agent serve"
+                f"Turn it on in XiumBrowser: Settings, Data, Local API (port {self.port}),\n"
+                f"or run the agent yourself: XIUMBROWSER_API_PORT={self.port} xiumbrowser-agent serve"
             ) from None
 
     def status(self):
@@ -134,7 +134,7 @@ class Fury:
 
 
 class running:
-    """`with running(fury, id) as session:` — stops the profile whatever happens.
+    """`with running(xiumbrowser, id) as session:` — stops the profile whatever happens.
 
     Worth having as a context manager rather than a start/stop pair, because the
     failure it prevents is expensive: a script that raises between them leaves
@@ -143,16 +143,16 @@ class running:
     leaked one blocks a person rather than a process.
     """
 
-    def __init__(self, fury: Fury, profile_id: str, cdp: bool = True):
-        self.fury, self.id, self.cdp = fury, profile_id, cdp
+    def __init__(self, xiumbrowser: XiumBrowser, profile_id: str, cdp: bool = True):
+        self.xiumbrowser, self.id, self.cdp = xiumbrowser, profile_id, cdp
 
     def __enter__(self):
-        self.session = self.fury.start(self.id, cdp=self.cdp)
+        self.session = self.xiumbrowser.start(self.id, cdp=self.cdp)
         return self.session
 
     def __exit__(self, *exc):
         try:
-            self.fury.stop(self.id)
+            self.xiumbrowser.stop(self.id)
         except Exception as e:
             # Never mask the original exception with a cleanup failure — the
             # first one is the one worth reading.

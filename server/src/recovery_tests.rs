@@ -9,7 +9,7 @@
 //! correctly. Same database and the same lock as rls_tests, same skip rule:
 //!
 //! ```bash
-//! DATABASE_URL=postgres://app@127.0.0.1:55432/apptest cargo test -p fury-server recovery
+//! DATABASE_URL=postgres://app@127.0.0.1:55432/apptest cargo test -p xiumbrowser-server recovery
 //! ```
 //!
 //! No Argon2 on the client side here: the server never sees the code, only the
@@ -40,7 +40,7 @@ struct World {
 
 async fn world() -> Option<World> {
     let mut c = fixture().await?;
-    let owner = fury_shared::keys::new_keypair();
+    let owner = xiumbrowser_shared::keys::new_keypair();
     let hash = crate::auth::hash_password(PASSWORD).unwrap();
     // The seeded owner of A gets a real password and a real public key; an
     // admin who holds the organisation key and a member join them.
@@ -86,7 +86,7 @@ async fn login(w: &World, email: &str, password: &str) -> Option<String> {
 }
 
 fn material() -> (Value, String) {
-    let auth = B64.encode(fury_shared::keys::new_org_key());
+    let auth = B64.encode(xiumbrowser_shared::keys::new_org_key());
     (json!({ "salt": B64.encode([3u8; 16]), "wrapped_key": B64.encode([5u8; 72]), "auth": auth.clone() }), auth)
 }
 
@@ -155,7 +155,7 @@ async fn recovery_end_to_end_with_the_wait() {
     let (s, mat) = call(&w, "/v1/auth/recover/material", None, Some(handle.clone())).await;
     assert_eq!(s, StatusCode::OK, "{mat}");
     let sealed = B64.decode(mat["challenge"].as_str().unwrap()).unwrap();
-    let nonce = fury_shared::keys::open_sealed(&w.owner_secret, &sealed).expect("sealed to the owner's key");
+    let nonce = xiumbrowser_shared::keys::open_sealed(&w.owner_secret, &sealed).expect("sealed to the owner's key");
 
     let (next, next_auth) = material();
     let finish = |answer: Vec<u8>| {
@@ -212,7 +212,7 @@ async fn with_an_authenticator_the_code_is_the_second_step() {
     sqlx::query("UPDATE users SET totp_secret = $2, totp_enabled_at = now() WHERE id = $1::uuid")
         .bind(USER_A).bind(&secret).execute(&w.pool).await.unwrap();
     let code = || {
-        let t = fury_shared::totp::Totp { secret: secret.clone(), digits: 6, period: 30, algorithm: fury_shared::totp::Algorithm::Sha1, label: None, issuer: None };
+        let t = xiumbrowser_shared::totp::Totp { secret: secret.clone(), digits: 6, period: 30, algorithm: xiumbrowser_shared::totp::Algorithm::Sha1, label: None, issuer: None };
         t.code_at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs())
     };
     // Signing in now needs the code too, so the key is made straight in SQL

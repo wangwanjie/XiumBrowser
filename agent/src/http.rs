@@ -40,7 +40,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 /// The conventional port for the automation API.
 ///
-/// Nothing binds it by default — the API is off until `FURY_API_PORT` says
+/// Nothing binds it by default — the API is off until `XIUMBROWSER_API_PORT` says
 /// otherwise ([`env_port`], or the switch in Settings). This is the number the examples and the
 /// documentation use, so that scripts agree with each other.
 ///
@@ -71,21 +71,21 @@ pub fn token() -> anyhow::Result<String> {
     std::fs::write(&path, &token)?;
     // The whole authorisation story, in one file — so it is restricted to this
     // user explicitly rather than left to inherit whatever the directory had.
-    fury_platform::perms::owner_only_file(&path)?;
+    xiumbrowser_platform::perms::owner_only_file(&path)?;
     Ok(token)
 }
 
 // ---------------------------------------------------------------------------
 // On and off
 //
-// The API used to exist only when the agent was started with FURY_API_PORT,
+// The API used to exist only when the agent was started with XIUMBROWSER_API_PORT,
 // which no one using the app can do: the desktop starts the agent. Now it is a
 // switch in Settings. Still off until somebody turns it on, for the reason at
 // the top of this file; turning it on binds here and now, without restarting
 // the agent (a restart would cut off open profiles), and the choice is kept in
 // `local-api.json` beside the token so the next agent start brings it back.
 //
-// FURY_API_PORT, when set, still wins: it is how developers and the examples
+// XIUMBROWSER_API_PORT, when set, still wins: it is how developers and the examples
 // run it, and Settings says so instead of fighting it.
 //
 // Not reachable over HTTP: the routes below are a fixed list, and this is not
@@ -106,10 +106,10 @@ fn saved_port() -> Option<u16> {
     serde_json::from_str::<Saved>(&text).ok().map(|s| s.port).filter(|p| *p > 0)
 }
 
-/// `FURY_API_PORT=35000` turns it on; `0` and anything unparseable leave it
+/// `XIUMBROWSER_API_PORT=35000` turns it on; `0` and anything unparseable leave it
 /// to Settings, so a typo fails closed.
 pub fn env_port() -> Option<u16> {
-    std::env::var("FURY_API_PORT")
+    std::env::var("XIUMBROWSER_API_PORT")
         .ok()
         .and_then(|v| v.trim().parse::<u16>().ok())
         .filter(|p| *p > 0)
@@ -134,7 +134,7 @@ fn switch() -> std::sync::MutexGuard<'static, Switch> {
     SWITCH.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// At agent start: remember the agent, and listen if FURY_API_PORT or
+/// At agent start: remember the agent, and listen if XIUMBROWSER_API_PORT or
 /// Settings says so.
 pub async fn start(agent: &Arc<crate::ipc::Agent>) {
     switch().agent = Some(Arc::downgrade(agent));
@@ -203,7 +203,7 @@ pub fn set(
 
 async fn set_inner(enabled: bool, port: Option<u16>) -> anyhow::Result<serde_json::Value> {
     if let Some(p) = env_port() {
-        anyhow::bail!("FURY_API_PORT={p} is set for the agent, which decides instead of Settings");
+        anyhow::bail!("XIUMBROWSER_API_PORT={p} is set for the agent, which decides instead of Settings");
     }
     if enabled {
         let port = port.or_else(saved_port).unwrap_or(DEFAULT_PORT);
@@ -230,7 +230,7 @@ async fn set_inner(enabled: bool, port: Option<u16>) -> anyhow::Result<serde_jso
     Ok(status())
 }
 
-/// For FURY_API_PORT callers that start the API themselves (tests).
+/// For XIUMBROWSER_API_PORT callers that start the API themselves (tests).
 #[allow(dead_code)]
 pub async fn serve(agent: Arc<crate::ipc::Agent>, port: u16) -> anyhow::Result<()> {
     let token = token()?;
@@ -386,13 +386,13 @@ async fn handle(
 }
 
 /// One route's work. Start and stop of a profile this machine does not hold go
-/// to the Fury window, because that is where team profiles open.
+/// to the XiumBrowser window, because that is where team profiles open.
 ///
 /// The agent has no team: the session and the organisation key live in the
 /// desktop, which hands the agent one profile at a time, at launch. So a
 /// script asking the agent to start a team profile got "no such profile" --
 /// which is what a tester's Interactive Warmup printed on 04.12.2026, run from
-/// the Fury window on a profile the window itself listed. The window answers
+/// the XiumBrowser window on a profile the window itself listed. The window answers
 /// through the same socket MCP uses (desktop/src-tauri/src/broker.rs), with
 /// the same code as its Open and Stop buttons: the team's lock, the bundle,
 /// the proxy opened with the organisation key, and the upload on close.
@@ -457,7 +457,7 @@ async fn call(
     }
     let r = crate::mcp::shell_call(team_method, ask).await.map_err(|e| {
         anyhow::anyhow!(
-            "{id} is not a profile on this machine, and the Fury window did not open it as a team profile: {e:#}"
+            "{id} is not a profile on this machine, and the XiumBrowser window did not open it as a team profile: {e:#}"
         )
     })?;
     if r.get("already_open").and_then(|v| v.as_bool()) == Some(true) {
@@ -465,15 +465,15 @@ async fn call(
         // or left open by an earlier run. Taking it over is not this call's
         // place: the person may be working in it.
         anyhow::bail!(
-            "team profile {id} is already open on this machine. Close it in the Fury window and run again"
+            "team profile {id} is already open on this machine. Close it in the XiumBrowser window and run again"
         );
     }
     Ok(r)
 }
 
 /// `GET /v1/profiles`: this machine's profiles, then the team's, each row
-/// with its `origin`. The team's come from the Fury window, as MCP's list does
-/// (mcp.rs, `fury_list_profiles`), and in the same shape: no notes, no proxy
+/// with its `origin`. The team's come from the XiumBrowser window, as MCP's list does
+/// (mcp.rs, `xiumbrowser_list_profiles`), and in the same shape: no notes, no proxy
 /// address, plus `can_open` and `in_use_on`. A tester, 13.12.2026: his
 /// automation tool read this list, saw none of the 19 team profiles it was
 /// meant to run, although start and stop already took their ids.
@@ -517,7 +517,7 @@ fn text_of<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 async fn local_id(agent: &Arc<crate::ipc::Agent>, params: &serde_json::Value) -> anyhow::Result<String> {
     let id = text_of(params, "id").ok_or_else(|| anyhow::anyhow!("id is required"))?.to_string();
     if !agent.has_local_profile(&id).await? {
-        anyhow::bail!("{id} is not a profile on this machine (team profiles are changed in the Fury window)");
+        anyhow::bail!("{id} is not a profile on this machine (team profiles are changed in the XiumBrowser window)");
     }
     Ok(id)
 }
@@ -580,7 +580,7 @@ async fn create(agent: &Arc<crate::ipc::Agent>, p: &serde_json::Value) -> anyhow
     // A named machine has to exist (a typo would make profiles that never
     // open), and one of another OS than this computer's is allowed but said:
     // checkers catch it (the profile dialog warns the same way).
-    let host = fury_shared::catalogue::host_os();
+    let host = xiumbrowser_shared::catalogue::host_os();
     let mut other_os: Option<String> = None;
     if let Some(want) = text_of(p, "persona") {
         let all = Box::pin(agent.dispatch_public("personas.list", json!({}))).await?;
@@ -779,7 +779,7 @@ mod tests {
                 { "id": "t1", "name": "Reddit 1", "can_open": true, "origin": "team" },
             ])
         );
-        let alone = super::with_team(here, Err(anyhow::anyhow!("the Fury window is not open")));
+        let alone = super::with_team(here, Err(anyhow::anyhow!("the XiumBrowser window is not open")));
         assert_eq!(alone, json!([{ "id": "l1", "name": "Mine", "origin": "local" }]), "still the array, local only");
     }
 
@@ -805,13 +805,13 @@ mod tests {
         assert!(ok("localhost:35000"));
         assert!(ok("127.0.0.1"));
         assert!(!ok("api.attacker.example:35000"));
-        assert!(!ok("fury.local:35000"));
+        assert!(!ok("xiumbrowser.local:35000"));
     }
 
     /// The Settings switch: on listens and is remembered, a busy port is an
     /// error and nothing is remembered, off closes the port and forgets, and
-    /// FURY_API_PORT is not overruled.
-    /// A start or stop for an id this machine does not hold goes to the Fury
+    /// XIUMBROWSER_API_PORT is not overruled.
+    /// A start or stop for an id this machine does not hold goes to the XiumBrowser
     /// window (a team profile, as a tester's Interactive Warmup asked for on
     /// 04.12.2026), and a local one never touches it. A fake window stands in
     /// for broker.rs: it records what it was asked and answers as it does.
@@ -820,13 +820,13 @@ mod tests {
     async fn a_team_profile_starts_and_stops_through_the_window() {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-api-team-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-api-team-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: the mutex above is what makes this single-threaded.
         unsafe {
-            std::env::set_var("FURY_HOME", &home);
-            std::env::set_var("FURY_SHELL_SOCKET", home.join("shell.sock"));
+            std::env::set_var("XIUMBROWSER_HOME", &home);
+            std::env::set_var("XIUMBROWSER_SHELL_SOCKET", home.join("shell.sock"));
         }
         let agent = crate::ipc::Agent::new().await.expect("an agent in a scratch home");
 
@@ -837,7 +837,7 @@ mod tests {
 
         // A window that answers, one request per connection, as shell_call makes them.
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
-        let mut listener = fury_platform::Listener::bind(&fury_platform::shell_endpoint()).unwrap();
+        let mut listener = xiumbrowser_platform::Listener::bind(&xiumbrowser_platform::shell_endpoint()).unwrap();
         let log = seen.clone();
         let window = tokio::spawn(async move {
             while let Ok(stream) = listener.accept().await {
@@ -909,8 +909,8 @@ mod tests {
 
         window.abort();
         unsafe {
-            std::env::remove_var("FURY_SHELL_SOCKET");
-            std::env::remove_var("FURY_HOME");
+            std::env::remove_var("XIUMBROWSER_SHELL_SOCKET");
+            std::env::remove_var("XIUMBROWSER_HOME");
         }
         std::fs::remove_dir_all(&home).ok();
     }
@@ -924,11 +924,11 @@ mod tests {
     async fn a_script_creates_profiles_with_extensions_changes_and_trashes_them() {
         use serde_json::json;
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-api-create-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-api-create-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: the mutex above is what makes this single-threaded.
-        unsafe { std::env::set_var("FURY_HOME", &home) };
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
         let agent = crate::ipc::Agent::new().await.expect("an agent in a scratch home");
 
         // An unpacked extension, as a developer keeps one.
@@ -948,13 +948,13 @@ mod tests {
         assert_eq!(r["machines"][0]["os"], "Windows", "the answer names each machine: {r}");
         assert_eq!(
             r.get("warning").is_some(),
-            fury_shared::catalogue::host_os().is_some_and(|h| h != "Windows"),
+            xiumbrowser_shared::catalogue::host_os().is_some_and(|h| h != "Windows"),
             "a machine of another OS is said, and only then: {r}"
         );
         let err = super::call(&agent, "api.create", json!({ "name": "x", "persona": "no-such-machine" })).await.unwrap_err();
         assert!(format!("{err:#}").contains("GET /v1/personas"), "{err:#}");
         let st = super::call(&agent, "status", json!({})).await.unwrap();
-        assert_eq!(st["host_os"], json!(fury_shared::catalogue::host_os()));
+        assert_eq!(st["host_os"], json!(xiumbrowser_shared::catalogue::host_os()));
         let installed = &r["extensions"][0];
         assert_eq!(installed["installed"].as_array().unwrap().len(), 2, "{r}");
         let ext_id = installed["extension"]["id"].as_str().unwrap().to_string();
@@ -976,7 +976,7 @@ mod tests {
         let list = agent.dispatch_public("profiles.list", json!({})).await.unwrap();
         let p = list.as_array().unwrap().iter().find(|p| p["id"] == json!(solo)).unwrap();
         assert_eq!(p["name"], "Solo");
-        if let Some(host) = fury_shared::catalogue::host_os() {
+        if let Some(host) = xiumbrowser_shared::catalogue::host_os() {
             assert_eq!(crate::personas::load(p["persona_id"].as_str().unwrap()).unwrap().os.name, host);
         }
 
@@ -1062,7 +1062,7 @@ mod tests {
         assert!(r.starts_with("HTTP/1.1 403"), "{r}");
         server.abort();
 
-        unsafe { std::env::remove_var("FURY_HOME") };
+        unsafe { std::env::remove_var("XIUMBROWSER_HOME") };
         std::fs::remove_dir_all(&home).ok();
     }
 
@@ -1070,12 +1070,12 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn the_settings_switch_listens_remembers_and_closes() {
         let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("fury-api-switch-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("xiumbrowser-api-switch-{}", std::process::id()));
         std::fs::remove_dir_all(&home).ok();
         // SAFETY: the mutex above is what makes this single-threaded.
         unsafe {
-            std::env::set_var("FURY_HOME", &home);
-            std::env::remove_var("FURY_API_PORT");
+            std::env::set_var("XIUMBROWSER_HOME", &home);
+            std::env::remove_var("XIUMBROWSER_API_PORT");
         }
         let agent = crate::ipc::Agent::new().await.expect("an agent in a scratch home");
         super::start(&agent).await;
@@ -1103,11 +1103,11 @@ mod tests {
         assert!(!super::settings_path().exists(), "forgotten");
 
         // SAFETY: still under the mutex.
-        unsafe { std::env::set_var("FURY_API_PORT", "35000") };
-        assert!(super::set(true, Some(free)).await.is_err(), "FURY_API_PORT decides");
+        unsafe { std::env::set_var("XIUMBROWSER_API_PORT", "35000") };
+        assert!(super::set(true, Some(free)).await.is_err(), "XIUMBROWSER_API_PORT decides");
         unsafe {
-            std::env::remove_var("FURY_API_PORT");
-            std::env::remove_var("FURY_HOME");
+            std::env::remove_var("XIUMBROWSER_API_PORT");
+            std::env::remove_var("XIUMBROWSER_HOME");
         }
         drop(held);
         std::fs::remove_dir_all(&home).ok();

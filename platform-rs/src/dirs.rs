@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-//! Where Fury keeps things, and the tag that follows from it.
+//! Where XiumBrowser keeps things, and the tag that follows from it.
 //!
 //! This is here rather than in the agent for one reason: two programs have to
 //! agree on it exactly. The agent listens at an address derived from the data
@@ -23,9 +23,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Root of everything this machine's Fury owns.
+/// Root of everything this machine's XiumBrowser owns.
 ///
-/// `FURY_HOME` overrides it, which is how tests and a second installation get
+/// `XIUMBROWSER_HOME` overrides it, which is how tests and a second installation get
 /// their own.
 ///
 /// Deliberately not the desktop shell's config directory: the agent runs with
@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 /// tying its data to a GUI application's identity would be wrong the first time
 /// someone runs the agent headless.
 pub fn data_dir() -> PathBuf {
-    if let Ok(explicit) = std::env::var("FURY_HOME") {
+    if let Ok(explicit) = std::env::var("XIUMBROWSER_HOME") {
         if !explicit.is_empty() {
             return PathBuf::from(explicit);
         }
@@ -42,7 +42,8 @@ pub fn data_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        PathBuf::from(home).join("Library/Application Support/Fury")
+        // XiumBrowser：独立的数据目录，不与上游 XiumBrowser 共用
+        PathBuf::from(home).join("Library/Application Support/XiumBrowser")
     }
 
     // Not a shipped target — see lib.rs — but the Unix path compiles here so
@@ -55,14 +56,14 @@ pub fn data_dir() -> PathBuf {
         std::env::var("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from(&home).join(".local/share"))
-            .join("fury")
+            .join("xiumbrowser")
     }
 
     #[cfg(windows)]
     {
         // APPDATA, not LOCALAPPDATA. The difference is roaming profiles: on a
         // domain-joined machine APPDATA follows the user between machines and
-        // LOCALAPPDATA does not. Fury's directory holds profile data that is
+        // LOCALAPPDATA does not. XiumBrowser's directory holds profile data that is
         // hundreds of megabytes, which is an argument for LOCALAPPDATA — and
         // the argument the other way wins, because the agent's local database
         // records which profiles this user has and losing it on a different
@@ -76,14 +77,14 @@ pub fn data_dir() -> PathBuf {
                 PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into()))
                     .join("AppData/Roaming")
             })
-            .join("Fury")
+            .join("XiumBrowser")
     }
 }
 
 /// Eight hex characters derived from a path.
 ///
 /// Enough to separate two installations on one machine — so a test run with
-/// `FURY_HOME` set does not connect to the agent holding the developer's real
+/// `XIUMBROWSER_HOME` set does not connect to the agent holding the developer's real
 /// profiles, and then launch browsers in them — and short enough to keep a Unix
 /// socket path inside `sun_path`.
 ///
@@ -105,7 +106,7 @@ pub fn ipc_endpoint() -> crate::Endpoint {
     crate::ipc::endpoint(&short_tag(&data_dir()))
 }
 
-/// The address the shell listens on and `fury-agent mcp` connects to, for team
+/// The address the shell listens on and `xiumbrowser-agent mcp` connects to, for team
 /// profiles. See `ipc::shell_endpoint`.
 pub fn shell_endpoint() -> crate::Endpoint {
     crate::ipc::shell_endpoint(&short_tag(&data_dir()))
@@ -118,8 +119,8 @@ mod tests {
     #[test]
     fn two_installations_do_not_share_an_address() {
         assert_ne!(
-            short_tag(Path::new("/home/a/Fury")),
-            short_tag(Path::new("/home/b/Fury"))
+            short_tag(Path::new("/home/a/XiumBrowser")),
+            short_tag(Path::new("/home/b/XiumBrowser"))
         );
     }
 
@@ -130,7 +131,7 @@ mod tests {
             .join("b".repeat(60))
             .join("c".repeat(60));
         assert_eq!(short_tag(&deep).len(), 8);
-        // The regression this was written for: FURY_HOME under a long build
+        // The regression this was written for: XIUMBROWSER_HOME under a long build
         // path made the socket path exceed sun_path, and the agent refused to
         // start with a message about SUN_LEN that mentioned neither the path
         // nor what to do about it.

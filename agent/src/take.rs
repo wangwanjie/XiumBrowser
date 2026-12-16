@@ -142,12 +142,12 @@ fn place(
     // The guard the team launch has (ipc.rs, err.cookieKeyChanged): cookies
     // saved under another key are deleted by the browser that cannot read
     // them, so a profile whose marker names another key is not taken.
-    let want = fury_shared::keys::key_fingerprint(cookie_key);
+    let want = xiumbrowser_shared::keys::key_fingerprint(cookie_key);
     let marker = dir.join(crate::rekey::KEY_MARKER);
     match std::fs::read_to_string(&marker) {
         Ok(found) if !found.trim().is_empty() && found.trim() != want => anyhow::bail!(
             "this profile's cookies were saved under a key that no longer exists (the \
-             organisation key was replaced by an older Fury), so it was not moved: the \
+             organisation key was replaced by an older XiumBrowser), so it was not moved: the \
              browser would delete them"
         ),
         _ => std::fs::write(&marker, &want)?,
@@ -201,7 +201,7 @@ mod tests {
         let src = scratch.join("packed");
         std::fs::create_dir_all(src.join("Default/Network")).unwrap();
         std::fs::write(src.join("Default/Network/Cookies"), b"jar").unwrap();
-        std::fs::write(src.join(crate::rekey::KEY_MARKER), fury_shared::keys::key_fingerprint(cookie_key)).unwrap();
+        std::fs::write(src.join(crate::rekey::KEY_MARKER), xiumbrowser_shared::keys::key_fingerprint(cookie_key)).unwrap();
         let sealed = crate::bundle::pack(&src, &crate::bundle::Sealer::Shared { key: profile_key, vault: None }).unwrap();
         Source::Bundle { bytes: sealed.bytes, wrapped: sealed.wrapped_key }
     }
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(s.proxies().await.unwrap().len(), 2);
         assert_eq!(
             std::fs::read_to_string(dir_of(&t3.id).join(crate::rekey::KEY_MARKER)).unwrap(),
-            fury_shared::keys::key_fingerprint(&ck),
+            xiumbrowser_shared::keys::key_fingerprint(&ck),
             "a profile with no data yet gets the marker its first launch checks"
         );
     }
@@ -267,7 +267,7 @@ mod tests {
         assert!(s.proxies().await.unwrap().is_empty(), "nor the proxy made for it");
 
         // With the right key it moves.
-        std::fs::write(here.join(crate::rekey::KEY_MARKER), fury_shared::keys::key_fingerprint(&ck)).unwrap();
+        std::fs::write(here.join(crate::rekey::KEY_MARKER), xiumbrowser_shared::keys::key_fingerprint(&ck)).unwrap();
         let t = into_store(&s, team_profile("secret"), None, pk, ck, Source::Here(here.clone()), dir_of).await.unwrap();
         assert!(!here.exists());
         assert_eq!(std::fs::read(dir_of(&t.id).join("Bookmarks")).unwrap(), b"unsent session");

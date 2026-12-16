@@ -5,7 +5,7 @@
 //! PostgreSQL. Same database, lock and skip rule as rls_tests:
 //!
 //! ```bash
-//! DATABASE_URL=postgres://app@127.0.0.1:55432/apptest cargo test -p fury-server sign_in
+//! DATABASE_URL=postgres://app@127.0.0.1:55432/apptest cargo test -p xiumbrowser-server sign_in
 //! ```
 //!
 //! - wrong passwords are counted and the next sign-in refused (0024);
