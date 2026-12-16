@@ -246,7 +246,12 @@ impl AppState {
             }
             // A policy refusal names its reason; the interface has a sentence
             // for it. Everything else stays a status the interface describes.
-            let code = if parsed.get("error").and_then(|v| v.as_str()) == Some("refused") {
+            let code = if parsed.get("error").and_then(|v| v.as_str()) == Some("conflict")
+                && parsed.get("message").and_then(|v| v.as_str()) == Some("proxy_refs_changed")
+            {
+                // 删除代理时引用数已变（docs/27b §2 R6）。
+                Some("err.proxyRefsChanged")
+            } else if parsed.get("error").and_then(|v| v.as_str()) == Some("refused") {
                 match parsed.get("reason").and_then(|v| v.as_str()) {
                     Some("ip_not_allowed") => Some("err.ipNotAllowed"),
                     Some("step_up_required") => Some("err.stepUpRequired"),
@@ -1493,6 +1498,10 @@ pub struct UiProfile {
     /// In team mode a colleague's browser is visible through `lock`, not here.
     pub running: bool,
     pub last_opened_at: Option<String>,
+    /// 本机环境绑定的代理已删除（`missing`）或已停用（`disabled`），界面显示「网络待修复」
+    /// （docs/27b §2 R6）。团队与共享行没有这个字段。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_problem: Option<String>,
     /// How many people hold this profile through a share. Zero for a local one.
     pub shared_with: i64,
     /// Which world this row came from: "local" for this machine's own store,
@@ -1593,6 +1602,7 @@ async fn local_profiles() -> R<Vec<UiProfile>> {
             }),
             permissions: all_permissions(),
             allow_no_proxy: p.allow_no_proxy,
+            proxy_problem: p.proxy_problem,
             blocklists: p.blocklists,
             notes: p.notes,
             status: p.status,
@@ -1647,6 +1657,7 @@ pub async fn profiles(
                 }),
                 permissions: all_permissions(),
                 allow_no_proxy: p.allow_no_proxy,
+                proxy_problem: p.proxy_problem,
             blocklists: p.blocklists,
                 notes: p.notes,
                 status: p.status,
@@ -1696,6 +1707,7 @@ pub async fn profiles(
                 }),
                 permissions: all_permissions(),
                 allow_no_proxy: p.allow_no_proxy,
+                proxy_problem: p.proxy_problem,
             blocklists: p.blocklists,
                 notes: p.notes,
                 status: p.status,
@@ -1737,6 +1749,7 @@ pub async fn profiles(
             // launch spec without a proxy, because that one opens on a
             // colleague's machine.
             allow_no_proxy: false,
+            proxy_problem: None,
             id: p.id.to_string(),
             project_id: Some(p.project_id.to_string()),
             project_name: Some(p.project_name),
@@ -2848,7 +2861,11 @@ pub async fn proxies(
                     "last_ip": serde_json::Value::Null,
                     "rotate_url": serde_json::Value::Null,
                     "checker_url": serde_json::Value::Null,
+                    // 服务端按整个组织统计（profiles 的行级策略按组织隔离，不按项目权限），
+                    // 界面标为「全组织」（docs/27b §2 R6「统计口径」）。
                     "shared_with_profiles": p.shared_with_profiles,
+                    // 最近一次检测时间；缺失时界面显示「时间未知」。
+                    "last_checked_at": p.last_checked_at,
                     // The login and password exist, on the server, sealed: the
                     // form says "saved" instead of showing two empty fields
                     // that read as lost (tester, 15.10.2026).
@@ -3258,18 +3275,36 @@ pub async fn rotate_proxy(state: State<'_, AppState>, id: String, origin: Option
     Ok(crate::agent::call("proxies.rotate", serde_json::json!({ "id": id })).await?)
 }
 
+/// 删除代理。`expect_refs` 是确认框预览时的有效引用数（docs/27b §2 R6）：
+/// 本机由 agent、团队由服务端在删除时复核，不一致则拒绝（`err.proxyRefsChanged`），什么都不删。
 #[tauri::command]
 pub async fn delete_proxy(
     state: State<'_, AppState>,
     id: String,
     origin: Option<String>,
+    expect_refs: Option<i64>,
 ) -> R<serde_json::Value> {
     if local_for(&state, origin.as_deref()) {
-        return Ok(crate::agent::call("proxies.delete", serde_json::json!({ "id": id })).await?);
+        return Ok(crate::agent::call("proxies.delete", serde_json::json!({ "id": id, "expect_refs": expect_refs })).await?);
     }
-    state
-        .call(reqwest::Method::DELETE, &format!("/v1/proxies/{id}"), Body::None, true)
-        .await
+    let path = match expect_refs {
+        Some(n) => format!("/v1/proxies/{id}?expect_refs={n}"),
+        None => format!("/v1/proxies/{id}"),
+    };
+    state.call(reqwest::Method::DELETE, &path, Body::None, true).await
+}
+
+/// 本机代理按 ID 聚合的引用（agent `proxies.references`）：覆盖本机全部环境，
+/// 回收站与运行中单独计数。团队代理的引用数随列表返回（`shared_with_profiles`）。
+#[tauri::command]
+pub async fn proxy_references() -> R<serde_json::Value> {
+    Ok(crate::agent::call("proxies.references", serde_json::json!({})).await?)
+}
+
+/// 停用 / 恢复启用一个本机代理。团队代理暂不支持（服务端没有停用字段），界面不提供。
+#[tauri::command]
+pub async fn set_proxy_disabled(id: String, disabled: bool) -> R<serde_json::Value> {
+    Ok(crate::agent::call("proxies.setDisabled", serde_json::json!({ "id": id, "disabled": disabled })).await?)
 }
 
 /// The proxy a profile form names, in either shape the form has ever sent.
@@ -3470,6 +3505,7 @@ pub async fn trash(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
         .enumerate()
         .map(|(i, p)| UiProfile {
             allow_no_proxy: p.allow_no_proxy,
+            proxy_problem: p.proxy_problem,
             proxy: p.proxy.map(|x| UiProxy {
                 display: format!("{}:{}", x.host, x.port),
                 has_rotation: x.has_rotation,
@@ -4866,6 +4902,7 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             // Somebody else's profile, held on the server. Same reason as the
             // listing above.
             allow_no_proxy: false,
+            proxy_problem: None,
             id: r.id,
             // Not in any project of this account's: it is in the OWNER's
             // project, which this account cannot see and has no business
@@ -5476,6 +5513,7 @@ mod upload_tests {
             project_id: None,
             project_name: None,
             allow_no_proxy: false,
+            proxy_problem: None,
             name: "RU".into(),
             notes: String::new(),
             status: String::new(),
