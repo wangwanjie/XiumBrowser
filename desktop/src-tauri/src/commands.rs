@@ -3189,6 +3189,220 @@ pub async fn diagnose_proxy(
     Ok(crate::agent::call("proxies.diagnose", params).await?)
 }
 
+// ---------------------------------------------------------------------------
+// R9 双跳线路（实验）：窄命令，显式来源，字段白名单
+// ---------------------------------------------------------------------------
+//
+// 线路首版只在本机：每个命令都要求前端显式传 `origin: "local"`，缺省或其他来源
+// 在发出前拒绝，不按壳的模式猜（docs/27b §1.2 的同一原则）。交给 Agent 的参数只取
+// 白名单里的字段。旧 Agent 不认识这些方法时统一映射为 `err.routesUnsupported`。
+
+/// 线路命令的来源校验。
+fn route_origin(origin: &str) -> R<()> {
+    match origin.trim() {
+        "local" => Ok(()),
+        "" => Err(ApiErr::coded("err.routeOrigin", "This route request does not say where the route lives, so nothing was sent.")),
+        _ => Err(ApiErr::coded("err.routeOrigin", "Two-hop routes are only available for data saved on this machine.")),
+    }
+}
+
+/// Agent 的错误转成界面错误；旧 Agent 的「unknown method」说成「不支持线路」。
+fn route_error(e: crate::agent::AgentError) -> ApiErr {
+    match e {
+        crate::agent::AgentError::Refused { message, code: None } if message.starts_with("unknown method") => ApiErr::coded(
+            "err.routesUnsupported",
+            "The local agent running now does not support two-hop routes. Restart XiumBrowser after closing every profile.",
+        ),
+        other => other.into(),
+    }
+}
+
+async fn route_call(method: &str, params: serde_json::Value) -> R<serde_json::Value> {
+    crate::agent::call::<serde_json::Value>(method, params).await.map_err(route_error)
+}
+
+fn non_empty(v: &serde_json::Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string)
+}
+
+/// `save_route` 的入参：只收 id（编辑时）、名称、入口、出口与可选检测服务。
+fn route_params(route: &serde_json::Value) -> R<serde_json::Value> {
+    let invalid = |why: &str| ApiErr::coded("err.routeInvalid", format!("This route is incomplete ({why}), so nothing was saved."));
+    let name = non_empty(route, "name").ok_or_else(|| invalid("no name"))?;
+    let entry = non_empty(route, "entry_id").ok_or_else(|| invalid("no entry"))?;
+    let exit = non_empty(route, "exit_id").ok_or_else(|| invalid("no exit"))?;
+    if entry == exit {
+        return Err(ApiErr::coded("err.routeSameNode", "The entry and the exit must be two different proxies."));
+    }
+    Ok(serde_json::json!({
+        "origin": "local",
+        "id": non_empty(route, "id"),
+        "name": name,
+        "entry_id": entry,
+        "exit_id": exit,
+        "checker_url": non_empty(route, "checker_url"),
+    }))
+}
+
+/// 网络绑定四态之一，字段逐一核对：多带、少带都拒绝。
+fn binding_params(binding: &serde_json::Value) -> R<serde_json::Value> {
+    let invalid = || ApiErr::coded("err.routeBindingInvalid", "The network binding is malformed, so nothing was changed.");
+    let obj = binding.as_object().ok_or_else(invalid)?;
+    let kind = obj.get("kind").and_then(|v| v.as_str()).ok_or_else(invalid)?;
+    let only = |keys: &[&str]| obj.keys().all(|k| k == "kind" || keys.contains(&k.as_str()));
+    match kind {
+        "single" if only(&["proxy_id"]) => {
+            let id = non_empty(binding, "proxy_id").ok_or_else(invalid)?;
+            Ok(serde_json::json!({ "kind": "single", "proxy_id": id }))
+        }
+        "route" if only(&["route_id"]) => {
+            let id = non_empty(binding, "route_id").ok_or_else(invalid)?;
+            Ok(serde_json::json!({ "kind": "route", "route_id": id }))
+        }
+        "direct" if only(&[]) => Ok(serde_json::json!({ "kind": "direct" })),
+        "pending" if only(&[]) => Ok(serde_json::json!({ "kind": "pending" })),
+        _ => Err(invalid()),
+    }
+}
+
+#[tauri::command]
+pub async fn route_capabilities(origin: String) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.capabilities", serde_json::json!({ "origin": "local" })).await
+}
+
+#[tauri::command]
+pub async fn list_routes(origin: String, include_deleted: Option<bool>) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call(
+        "routes.list",
+        serde_json::json!({ "origin": "local", "include_deleted": include_deleted.unwrap_or(false) }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn save_route(origin: String, route: serde_json::Value) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.save", route_params(&route)?).await
+}
+
+#[tauri::command]
+pub async fn delete_route(origin: String, id: String) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.delete", serde_json::json!({ "origin": "local", "id": id })).await
+}
+
+/// 整线检测：检测已保存线路的某个修订版（缺省为最新版本）。`checker_url` 只用于本次。
+#[tauri::command]
+pub async fn check_route(
+    origin: String,
+    id: String,
+    revision: Option<i64>,
+    checker_url: Option<String>,
+) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call(
+        "routes.check",
+        serde_json::json!({
+            "origin": "local",
+            "id": id,
+            "revision": revision,
+            "checker_url": checker_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()),
+        }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn publish_route(origin: String, id: String, revision: i64) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.publish", serde_json::json!({ "origin": "local", "id": id, "revision": revision })).await
+}
+
+#[tauri::command]
+pub async fn route_checks(origin: String, id: String, limit: Option<i64>) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.checks", serde_json::json!({ "origin": "local", "id": id, "limit": limit })).await
+}
+
+/// 改写本机环境的网络绑定（单节点 / 线路 / 本机授权直连 / 待配置）。
+#[tauri::command]
+pub async fn bind_profile_network(
+    origin: String,
+    profile_id: String,
+    binding: serde_json::Value,
+) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    let binding = binding_params(&binding)?;
+    route_call(
+        "profiles.bindNetwork",
+        serde_json::json!({ "origin": "local", "profile_id": profile_id, "binding": binding }),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod route_command_tests {
+    use super::{binding_params, route_error, route_origin, route_params};
+    use serde_json::json;
+
+    fn code<T>(r: super::R<T>) -> Option<String> {
+        r.err().and_then(|e| e.code)
+    }
+
+    #[test]
+    fn only_local_routes_are_asked_for_and_origin_is_never_guessed() {
+        assert!(route_origin("local").is_ok());
+        for bad in ["", "team", "shared", "LOCAL "] {
+            if bad.trim() == "local" {
+                continue;
+            }
+            assert_eq!(code(route_origin(bad)).as_deref(), Some("err.routeOrigin"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_route_carries_only_its_listed_fields() {
+        let p = route_params(&json!({
+            "name": " 办公网关 / 联调 ", "entry_id": "a", "exit_id": "b",
+            "password": "XB-R9-MARKER", "url": "https://u:p@x.example.test:1",
+        }))
+        .unwrap();
+        let text = p.to_string();
+        assert!(!text.contains("XB-R9-MARKER") && !text.contains("x.example.test"), "{text}");
+        assert_eq!(p["name"], "办公网关 / 联调");
+        assert_eq!(p["origin"], "local");
+        assert_eq!(code(route_params(&json!({ "name": "r", "entry_id": "a", "exit_id": "a" }))).as_deref(), Some("err.routeSameNode"));
+        assert_eq!(code(route_params(&json!({ "name": "r", "entry_id": "a" }))).as_deref(), Some("err.routeInvalid"));
+    }
+
+    #[test]
+    fn a_binding_is_one_of_four_with_exactly_its_fields() {
+        assert_eq!(binding_params(&json!({ "kind": "route", "route_id": "r1" })).unwrap(), json!({ "kind": "route", "route_id": "r1" }));
+        assert_eq!(binding_params(&json!({ "kind": "direct" })).unwrap(), json!({ "kind": "direct" }));
+        for bad in [
+            json!({ "kind": "route" }),
+            json!({ "kind": "route", "route_id": "r1", "proxy_id": "p1" }),
+            json!({ "kind": "single", "route_id": "r1" }),
+            json!({ "kind": "direct", "proxy_id": "p1" }),
+            json!({ "kind": "chain" }),
+            json!("route"),
+        ] {
+            assert_eq!(code(binding_params(&bad)).as_deref(), Some("err.routeBindingInvalid"), "{bad}");
+        }
+    }
+
+    /// 新壳配旧 Agent：线路方法不存在时给稳定错误码；其他拒绝原样保留。
+    #[test]
+    fn an_agent_without_routes_is_named_as_such() {
+        let old = crate::agent::AgentError::Refused { message: "unknown method \"routes.list\"".into(), code: None };
+        assert_eq!(route_error(old).code.as_deref(), Some("err.routesUnsupported"));
+        let coded = crate::agent::AgentError::Refused { message: "off".into(), code: Some("err.routeExperimentOff".into()) };
+        assert_eq!(route_error(coded).code.as_deref(), Some("err.routeExperimentOff"));
+    }
+}
+
 #[cfg(test)]
 mod proxy_target_tests {
     use super::{parse_proxy_target, same_target, ProxyTarget};
@@ -5022,6 +5236,13 @@ pub async fn upload_profile(
     // The same code the team-profile form raises, because it is the same rule
     // and a second wording for one rule is how two screens end up disagreeing
     // about it.
+    // R9：双跳线路只在本机有效，团队环境不支持线路；占位节点也不能当作代理带上去。
+    if me.proxy.as_ref().is_some_and(|p| p.kind == "xbroute") {
+        return Err(ApiErr::coded(
+            "err.routeTeam",
+            "This profile uses a two-hop route, which is only available on this machine. Give it a proxy first.",
+        ));
+    }
     if me.proxy.is_none() {
         return Err(ApiErr::coded(
             "err.uploadNeedsProxy",

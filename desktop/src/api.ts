@@ -1651,3 +1651,187 @@ export const api = {
   automationsExportB64: (automationId: string): Promise<string> =>
     cmd("automations_export_b64", { automationId }),
 };
+
+// ---------------------------------------------------------------------------
+// R9 双跳线路（实验，docs/27b §3、docs/27-r9-record.md）
+// ---------------------------------------------------------------------------
+// 仅类型与调用入口，供后续线路页 / R6 代理资产页使用；界面尚未接入。所有命令只接受
+// 本机来源，必须显式传 `"local"`。旧 Agent 不支持时统一返回 `err.routesUnsupported`。
+
+/** 线路只在本机。 */
+export type RouteOrigin = "local";
+
+/** 线路占位节点的协议名：`LocalProxy.kind === ROUTE_PROXY_KIND` 的行代表一条线路，
+ *  不是可单独使用的节点（节点列表、选择器应按此过滤或分组）。 */
+export const ROUTE_PROXY_KIND = "xbroute";
+
+/** 后端能力清单（`routes.capabilities`）。 */
+export interface RouteCapabilities {
+  version: number;
+  /** 实验开关（Agent 进程的 `XIUMBROWSER_EXPERIMENT_ROUTES=1`）。 */
+  experiment: boolean;
+  experiment_env: string;
+  hops: 2;
+  origins: RouteOrigin[];
+  combinations: { entry: string; exit: string }[];
+  certificate_policy: "system_roots";
+  stages: RouteStageName[];
+  fallback: "none";
+}
+
+/** 连接阶段，按发生顺序；`verify` 只在整线检测里出现。 */
+export type RouteStageName =
+  | "entry_connect"
+  | "entry_tls"
+  | "entry_tunnel"
+  | "exit_tls"
+  | "exit_tunnel"
+  | "verify";
+
+/** 阶段失败代码（界面按此翻译）；`checker*` 表示验证未完成。 */
+export type RouteFailureCode =
+  | "entryUnreachable"
+  | "entryTimeout"
+  | "entryCertificate"
+  | "entryProtocol"
+  | "entryTls"
+  | "entryAuth"
+  | "entryRefusedExit"
+  | "entryTunnel"
+  | "exitCertificate"
+  | "exitProtocol"
+  | "exitTls"
+  | "exitAuth"
+  | "exitTimeout"
+  | "exitTunnel"
+  | "checkerUnreachable"
+  | "checkerUnavailable"
+  | "checkerInvalid";
+
+/** 修订版的检测状态；`stale` 表示通过过、但节点配置后来变了，需要重新验证。 */
+export type RouteCheckState = "unverified" | "passed" | "failed" | "incomplete" | "stale";
+
+/** 节点的公开摘要（不含登录与口令）。 */
+export interface RouteNodeSummary {
+  id: string;
+  name: string;
+  kind: string;
+  host: string;
+  port: number;
+  config_rev: number;
+  deleted: boolean;
+}
+
+export interface RouteRevisionSummary {
+  revision: number;
+  entry: RouteNodeSummary | null;
+  exit: RouteNodeSummary | null;
+  checker_url_set: boolean;
+  check_state: RouteCheckState;
+  checked_at: string | null;
+  created_at: string;
+}
+
+export interface RouteSummary {
+  id: string;
+  origin: RouteOrigin;
+  name: string;
+  /** pending：还没有通过验证的版本；stale：启动版本的节点已变，需要重新验证。 */
+  state: "pending" | "active" | "stale" | "deleted";
+  active_revision: number | null;
+  head_revision: number;
+  /** 存在尚未发布的新版本。 */
+  pending_revision: boolean;
+  /** 最新版本在前；启动版本不同时也列出。 */
+  revisions: RouteRevisionSummary[];
+  profiles: { bound: number; trashed: number; running: number };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RouteList {
+  experiment: boolean;
+  routes: RouteSummary[];
+}
+
+/** 新建（不带 id）或编辑线路。编辑时节点或检测服务变化会产生新的待验证版本。 */
+export interface RouteDraft {
+  id?: string;
+  name: string;
+  entry_id: string;
+  exit_id: string;
+  checker_url?: string | null;
+}
+
+export interface RouteCheckStage {
+  stage: RouteStageName;
+  status: "ok" | "failed" | "incomplete" | "not_run";
+  code: RouteFailureCode | null;
+  duration_ms: number | null;
+}
+
+/** 整线检测结果（只含允许公开的字段）。 */
+export interface RouteCheckReport {
+  route_id: string;
+  revision: number;
+  operation_id: string;
+  outcome: "passed" | "failed" | "incomplete";
+  /** 写入该版本的状态；检测期间节点被改时为 `unverified`。 */
+  state: "passed" | "failed" | "incomplete" | "unverified";
+  failed_stage: RouteStageName | null;
+  code: RouteFailureCode | null;
+  stages: RouteCheckStage[];
+  /** 端到端耗时；各阶段耗时分段测得，在 `stages` 里。 */
+  total_ms: number;
+  exit: { ip: string | null; country: string | null; timezone: string | null; location: string | null } | null;
+  checked_at: string;
+}
+
+export interface RouteCheckRow {
+  revision: number;
+  operation_id: string;
+  stage: RouteStageName;
+  code: RouteFailureCode | null;
+  duration_ms: number | null;
+  checked_at: string;
+  outcome: RouteCheckStage["status"];
+}
+
+/** 环境的网络绑定，四态互斥（`profiles.list` 每行的 `network` 字段）。 */
+export type NetworkBinding =
+  | { kind: "single"; proxy_id: string }
+  | { kind: "route"; route_id: string }
+  | { kind: "direct" }
+  | { kind: "pending" };
+
+/** 运行中会话实际采用的线路版本（`profiles.list` 每行的 `network_run`，未经线路时为 null）。 */
+export interface RouteRunSnapshot {
+  route_id: string;
+  revision: number;
+  entry_node_id: string;
+  exit_node_id: string;
+  entry_rev: number;
+  exit_rev: number;
+}
+
+export const routesApi = {
+  capabilities: (origin: RouteOrigin): Promise<RouteCapabilities> =>
+    cmd("route_capabilities", { origin }),
+  list: (origin: RouteOrigin, includeDeleted = false): Promise<RouteList> =>
+    cmd("list_routes", { origin, includeDeleted }),
+  save: (origin: RouteOrigin, route: RouteDraft): Promise<RouteSummary> =>
+    cmd("save_route", { origin, route }),
+  remove: (origin: RouteOrigin, id: string): Promise<unknown> =>
+    cmd("delete_route", { origin, id }),
+  /** 整线检测；`revision` 缺省为最新版本，`checkerUrl` 只用于本次。 */
+  check: (origin: RouteOrigin, id: string, revision?: number, checkerUrl?: string): Promise<RouteCheckReport> =>
+    cmd("check_route", { origin, id, revision: revision ?? null, checkerUrl: checkerUrl || null }),
+  /** 把通过验证的版本设为下次启动采用的版本；运行中的会话不受影响。 */
+  publish: (origin: RouteOrigin, id: string, revision: number): Promise<unknown> =>
+    cmd("publish_route", { origin, id, revision }),
+  checks: (origin: RouteOrigin, id: string, limit?: number): Promise<RouteCheckRow[]> =>
+    cmd("route_checks", { origin, id, limit: limit ?? null }),
+  /** 改写本机环境的网络绑定；绑定到线路要求实验开关打开且线路有已验证的启动版本。 */
+  bindProfile: (origin: RouteOrigin, profileId: string, binding: NetworkBinding): Promise<{ network: NetworkBinding }> =>
+    cmd("bind_profile_network", { origin, profileId, binding }),
+};
