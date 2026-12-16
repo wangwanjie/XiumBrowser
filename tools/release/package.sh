@@ -91,7 +91,8 @@ if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?
   exit 1
 fi
 
-arch=$(uname -m)
+# XiumBrowser：XIUMBROWSER_ARCH 覆盖架构名（在 arm64 Mac 上打包 x86_64 内核时设为 x86_64）
+arch="${XIUMBROWSER_ARCH:-$(uname -m)}"
 case "$(uname -s)" in
   Darwin) platform="macos" ;;
   Linux)  platform="linux" ;;
