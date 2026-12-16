@@ -32,8 +32,20 @@ const ID_IN_TEXT = /[a-p]{32}/;
 
 export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
   const { t, say, resolved } = useI18n();
-  const [rows, setRows] = useState<ExtensionEverywhere[] | null>(null);
-  const [catalogue, setCatalogue] = useState<CatalogueEntry[]>([]);
+  // 上次加载的结果先画出来，再在后台刷新（R3 切页提速）。缓存按可见环境集合区分，
+  // 换账号或换范围时不会显示别人的数据。
+  const cacheKey = profiles.map((p) => `${p.origin}:${p.id}`).join(",");
+  const [rows, setRowsState] = useState<ExtensionEverywhere[] | null>(() => (viewCache.key === cacheKey ? viewCache.rows : null));
+  const [catalogue, setCatalogueState] = useState<CatalogueEntry[]>(() => viewCache.catalogue);
+  const setRows = (r: ExtensionEverywhere[] | null) => {
+    viewCache.key = cacheKey;
+    viewCache.rows = r;
+    setRowsState(r);
+  };
+  const setCatalogue = (c: CatalogueEntry[]) => {
+    viewCache.catalogue = c;
+    setCatalogueState(c);
+  };
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -426,3 +438,10 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
     </>
   );
 }
+
+/** 本页上次加载的结果，供下次打开时先行显示。 */
+const viewCache: { key: string; rows: ExtensionEverywhere[] | null; catalogue: CatalogueEntry[] } = {
+  key: "",
+  rows: null,
+  catalogue: [],
+};

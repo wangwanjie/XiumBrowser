@@ -2,6 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov, devrahmanbd and the Fury authors
 
 import { useEffect, useRef, useState } from "react";
+import { reuseValue } from "../workspace/rows";
 import {
   api,
   type ActiveJobInfo,
@@ -20,8 +21,24 @@ export function AutomationsView({
 }) {
   const { say, t } = useI18n();
 
-  const [automations, setAutomations] = useState<AutomationManifest[]>([]);
-  const [activeJobs, setActiveJobs] = useState<ActiveJobInfo[]>([]);
+  // 上次加载的脚本与任务先画出来，再在后台刷新（R3 切页提速）。
+  const [automations, setAutomationsState] = useState<AutomationManifest[]>(() => viewCache.automations ?? []);
+  const [activeJobs, setActiveJobsState] = useState<ActiveJobInfo[]>(() => viewCache.jobs);
+  const setAutomations = (list: AutomationManifest[] | ((prev: AutomationManifest[]) => AutomationManifest[])) => {
+    setAutomationsState((prev) => {
+      const next = typeof list === "function" ? list(prev) : list;
+      viewCache.automations = next;
+      return next;
+    });
+  };
+  // 每秒一轮的任务状态：内容不变时保留旧引用，不触发重渲染。
+  const setActiveJobs = (jobs: ActiveJobInfo[]) => {
+    setActiveJobsState((prev) => {
+      const next = reuseValue(prev, jobs);
+      viewCache.jobs = next;
+      return next;
+    });
+  };
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "builtin" | "custom">("all");
   const [runningTarget, setRunningTarget] = useState<AutomationManifest | null>(null);
@@ -31,7 +48,7 @@ export function AutomationsView({
   const [copySuccess, setCopySuccess] = useState(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => viewCache.automations === null);
   const [importing, setImporting] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +73,10 @@ export function AutomationsView({
   useEffect(() => {
     void loadData();
     const interval = setInterval(async () => {
+      // 窗口隐藏时不轮询
+      if (document.hidden) {
+        return;
+      }
       try {
         const jobs = await api.automationsStatus();
         setActiveJobs(jobs);
@@ -867,3 +888,9 @@ export function AutomationsView({
     </div>
   );
 }
+
+/** 本页上次加载的结果，供下次打开时先行显示。脚本与任务都在本机，不随账号变化。 */
+const viewCache: { automations: AutomationManifest[] | null; jobs: ActiveJobInfo[] } = {
+  automations: null,
+  jobs: [],
+};

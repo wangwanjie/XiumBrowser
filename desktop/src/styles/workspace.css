@@ -1056,3 +1056,23 @@ button.rowMore,
   align-items: center;
   gap: 6px;
 }
+
+/* ---- 常驻的环境页与按需加载的其他页 ------------------------------------- */
+
+/* 切到其他页时环境页只隐藏、不卸载；display 写在这里，所以 [hidden] 要显式覆盖。 */
+.profilesView {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.profilesView[hidden],
+.tableWrap[hidden] {
+  display: none;
+}
+
+.viewLoading {
+  flex: 1;
+  min-height: 0;
+}
