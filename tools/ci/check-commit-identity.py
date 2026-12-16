@@ -55,11 +55,12 @@ import sys
 # What the project commits as. A GitHub noreply address, deliberately: the
 # author does not want a personal email address in a public history, and once
 # published there is no taking it back.
-EXPECTED = "furyteamtop@users.noreply.github.com"
+# XiumBrowser：本仓库的提交身份
+EXPECTED = "vanjay.dev@gmail.com"
 
 # The names the project's author commits under. A commit carrying one of these
 # with an address other than EXPECTED is the slip the docstring describes.
-OWN_NAMES = {"Bogdan Shapovalov", "furyteamtop"}
+OWN_NAMES = {"VanJay", "wangwanjie"}
 
 # The shapes a machine-derived address takes. `.local` is what macOS appends to
 # a hostname; `.lan`, `.home` and `.internal` are the common router defaults;

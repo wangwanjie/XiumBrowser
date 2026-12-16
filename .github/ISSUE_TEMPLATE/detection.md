@@ -8,7 +8,7 @@ labels: detection
 Please do not paste account credentials, and please do not attach a RAW
 capture — it contains the public IP your proxy exits from. Redact it first:
 
-    cargo run -p fury-detect -- redact capture.json capture-redacted.json
+    cargo run -p xiumbrowser-detect -- redact capture.json capture-redacted.json
 -->
 
 **What caught it**
@@ -21,10 +21,10 @@ A block, a captcha, a silent shadow-ban, an account asked to re-verify?
 
 **Captures**
 
-- [ ] From the Fury profile (redacted)
+- [ ] From the XiumBrowser profile (redacted)
 - [ ] From ordinary Chrome on the same machine (redacted), if you can
 
-`fury-detect diff` between the two is usually the whole diagnosis.
+`xiumbrowser-detect diff` between the two is usually the whole diagnosis.
 
 **The profile**
 
@@ -36,7 +36,7 @@ A block, a captcha, a silent shadow-ban, an account asked to re-verify?
 **Gate**
 
 ```
-cargo run -p fury-detect -- gate <your-capture>.json
+cargo run -p xiumbrowser-detect -- gate <your-capture>.json
 ```
 
 Paste the output. If it already fails a check, that is very likely the answer.

@@ -6,7 +6,7 @@
 What self-hosted.yml runs, and what anyone can run by hand after a build.
 
 No proxy: the ServiceWorker script must be same-origin, so the page has to be
-the collector's, and a Fury profile sends loopback through the relay. The
+the collector's, and a XiumBrowser profile sends loopback through the relay. The
 network is not what is under test here — this is the fingerprint question, so
 the core runs with a config on fd 3 and no relay at all.
 
@@ -29,7 +29,7 @@ def find_core():
     if len(sys.argv) > 1:
         return sys.argv[1]
     for out in ("macos-arm64", "macos-arm64-lowmem"):
-        for name in ("Fury", "Chromium"):
+        for name in ("XiumBrowser", "Chromium"):
             p = ROOT / f"core/src/out/{out}/{name}.app/Contents/MacOS/{name}"
             if p.is_file():
                 return str(p)
@@ -40,7 +40,7 @@ def find_core():
 def derive_config(dest):
     """A real persona config, from the catalogue, via the agent's own CLI."""
     out = subprocess.run(
-        ["cargo", "run", "-q", "-p", "fury-agent", "--", "check-fingerprint", "-"],
+        ["cargo", "run", "-q", "-p", "xiumbrowser-agent", "--", "check-fingerprint", "-"],
         cwd=ROOT, capture_output=True, text=True,
     )
     # check-fingerprint validates the built-in sample and prints it; if the
@@ -57,11 +57,11 @@ CORE = find_core()
 cfg = pathlib.Path(tempfile.mkdtemp()) / "config.json"
 derive_config(cfg)
 
-d = tempfile.mkdtemp(prefix="fury-ci-")
+d = tempfile.mkdtemp(prefix="xiumbrowser-ci-")
 fd = os.open(cfg, os.O_RDONLY)
 os.set_inheritable(fd, True)
 p = subprocess.Popen(
-    [CORE, f"--user-data-dir={d}", "--fury-fp-fd=3", "--remote-debugging-port=0",
+    [CORE, f"--user-data-dir={d}", "--xiumbrowser-fp-fd=3", "--remote-debugging-port=0",
      "--no-first-run", "--no-default-browser-check", "--disable-field-trial-config",
      "--lang=en-US", "--window-position=-4000,-4000", "--window-size=900,700"],
     preexec_fn=(lambda: os.dup2(fd, 3)), close_fds=False,
@@ -93,7 +93,7 @@ time.sleep(4)
 
 probe = (ROOT / "tools/detect-suite/probe.js").read_text()
 ws.call("Runtime.evaluate", {"expression": probe, "returnByValue": True}, session=s)
-r = ws.call("Runtime.evaluate", {"expression": "furyProbe()", "awaitPromise": True,
+r = ws.call("Runtime.evaluate", {"expression": "xiumbrowserProbe()", "awaitPromise": True,
                                  "returnByValue": True, "timeout": 120000}, session=s)
 dump = r["result"].get("value")
 p.terminate()
@@ -121,6 +121,6 @@ if cc.get("disagreements"):
     print(json.dumps(cc["disagreements"], indent=1)[:1200], file=sys.stderr)
     sys.exit(1)
 
-gate = subprocess.run(["cargo", "run", "-q", "-p", "fury-detect", "--", "gate", str(out)],
+gate = subprocess.run(["cargo", "run", "-q", "-p", "xiumbrowser-detect", "--", "gate", str(out)],
                       cwd=ROOT)
 sys.exit(gate.returncode)

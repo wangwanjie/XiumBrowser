@@ -10,7 +10,7 @@ clean tree, and nothing complains: the diff is non-empty and the patch looks
 plausible in review.
 
 0031 once carried 0001's BUILD.gn and DEPS this way, and 0302 carried 0001's
-fury_switches.{h,cc} twice in one evening — the second time four minutes after
+xiumbrowser_switches.{h,cc} twice in one evening — the second time four minutes after
 the first was fixed by hand, because the tool had not been. refresh.sh refuses
 it now; this is the check that the refusal was not worked around.
 """

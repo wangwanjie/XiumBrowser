@@ -11,7 +11,7 @@
 # or a box somebody keeps for it. Nothing here fetches or builds Chromium from
 # scratch; the first build is six hours and is a human decision, not a CI one.
 #
-# Set up such a runner with the label `fury-core`, then:
+# Set up such a runner with the label `xiumbrowser-core`, then:
 #   core/build/fetch.sh          once
 #   core/build/apply.sh          per revision
 #   core/build/link-icons.sh
@@ -31,7 +31,7 @@ on:
 jobs:
   verify:
     name: patches do what they claim
-    runs-on: [self-hosted, fury-core]
+    runs-on: [self-hosted, xiumbrowser-core]
     steps:
       - uses: actions/checkout@v4
 
@@ -52,8 +52,8 @@ jobs:
       - name: verify each patch on the running browser
         run: |
           set -euo pipefail
-          CORE="core/src/out/macos-arm64.noindex/Fury.app/Contents/MacOS/Fury"
-          test -x "$CORE" || CORE="core/src/out/macos-arm64-lowmem.noindex/Fury.app/Contents/MacOS/Fury"
+          CORE="core/src/out/macos-arm64.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser"
+          test -x "$CORE" || CORE="core/src/out/macos-arm64-lowmem.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser"
           # run-all.py rather than a shell loop: `set -e` stops at the first
           # failure, and when an uprev breaks four patches, one failure and
           # twenty-six unknowns costs four builds to learn what one would say.
@@ -61,7 +61,7 @@ jobs:
 
       # The headline number: the same values from the main frame, a dedicated
       # Worker, a SharedWorker, a ServiceWorker, an AudioWorklet and three kinds
-      # of iframe. For real Chrome it is zero, and for Fury it must also be zero.
+      # of iframe. For real Chrome it is zero, and for XiumBrowser it must also be zero.
       - name: cross-context consistency and the release gate
         run: |
           set -euo pipefail
