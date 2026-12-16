@@ -1885,3 +1885,12 @@ export const proxyAssetsApi = {
   deleteProxy: (id: string, origin: "local" | "team", expectRefs: number | null): Promise<unknown> =>
     cmd("delete_proxy", { id, origin, expectRefs }),
 };
+
+// ---- R9 线路页（界面接入）----------------------------------------------------------
+// 环境列表每行的网络绑定与运行快照：agent 的 `profiles.list` 发出、壳原样转给界面
+// （UiProfile.network / network_run）。用接口合并追加字段，不改上面的 Profile 定义；
+// 旧 agent、团队与共享行没有这两个字段。
+export interface Profile {
+  network?: NetworkBinding;
+  network_run?: RouteRunSnapshot | null;
+}

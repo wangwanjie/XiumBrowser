@@ -37,6 +37,8 @@ export interface ActionContext {
   /** 显示的是旧快照（最近一次刷新失败，docs/27 R4）：锁的归属可能已变，
    *  依赖新锁的写操作（接管）暂停，等刷新成功再给。 */
   stale?: boolean;
+  /** 绑定线路的本机环境此刻能否打开（R9）：返回原因即阻断；没有线路目录时不提供。 */
+  routeGate?: (p: Profile) => ReasonKey | null;
 }
 
 /** 行的可见状态，按判定顺序排列。 */
@@ -58,6 +60,11 @@ export type ReasonKey =
   | "row.noProxy"
   | "row.proxyMissing"
   | "row.proxyDisabled"
+  | "row.routeOff"
+  | "row.routeMissing"
+  | "row.routeStale"
+  | "row.routeUnverified"
+  | "row.routesUnsupported"
   | "row.verifying"
   | "row.askThem"
   | "row.staleLock";
@@ -169,6 +176,11 @@ export function profileState(p: Profile, ctx: ActionContext): ProfileState {
   // 绑定的代理已删除或停用（R6）：即使允许无代理打开也阻断，agent 启动时同样拒绝。
   if (p.origin === "local" && p.proxy_problem) {
     return { ...base, presence: "needsFix", primary: canEdit ? "fix" : "none", reason: p.proxy_problem === "missing" ? "row.proxyMissing" : "row.proxyDisabled" };
+  }
+  // 绑定线路（R9）：实验关闭、线路缺失、节点已改或未通过验证时阻断，修复入口在线路详情。
+  const routeReason = p.origin === "local" ? ctx.routeGate?.(p) ?? null : null;
+  if (routeReason) {
+    return { ...base, presence: "needsFix", primary: canEdit ? "fix" : "none", reason: routeReason };
   }
   if (p.origin === "local" && p.proxy === null && !p.allow_no_proxy) {
     return { ...base, presence: "needsFix", primary: canEdit ? "fix" : "none", reason: "row.noProxy" };
