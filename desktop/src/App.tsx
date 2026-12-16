@@ -25,6 +25,7 @@ import { profileCommands } from "./profileCommands";
 import { filterProfiles } from "./profileFilter";
 import { useProfileSelection } from "./hooks/useProfileSelection";
 import { useProfileOps } from "./hooks/useProfileOps";
+import { useNativeMenu } from "./hooks/useNativeMenu";
 import { Proxies } from "./components/Proxies";
 import { Trash } from "./components/Trash";
 import { Users } from "./components/Users";
@@ -522,6 +523,21 @@ export function App() {
       if (e instanceof ApiError && e.code === "err.noProxy") {
         setNoProxyFor(profile);
       }
+    },
+  });
+  // 原生菜单栏、状态栏图标与 Dock 菜单（hooks/useNativeMenu.ts）。importProject 在下方定义，事件触发时才调用。
+  useNativeMenu({
+    shell, profiles, shared, scoped: active !== null, ctx: actionCtx, ops, imports: importsHere,
+    run: {
+      view: (v) => { if (v === "profiles") { setActive(null); } setView(v); },
+      newProfile: () => setEditing(null),
+      addMany: () => setBulk(null),
+      importCsv: () => setCsv(true),
+      importAntidetect: () => setGologin(true),
+      importProject: () => void importProject(),
+      settings: (tab) => { setSettingsTab(tab); setSettingsOpen(true); },
+      palette: () => setPaletteOpen((open) => !open),
+      refresh: () => void refreshProfiles(),
     },
   });
 
