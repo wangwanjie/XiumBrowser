@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- XiumBrowser 应用图标：棱镜 X + 指纹纹路 + 四个隔离单元 -->
+  <defs>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#12143A"/>
+  <!-- 指纹纹路：被 X 遮住，表达反检测 -->
+  <g clip-path="url(#tile)" fill="none" stroke="#262B66" stroke-width="20" stroke-linecap="round">
+    <path d="M 372 640 A 150 150 0 1 1 652 640"/>
+    <path d="M 318 700 A 215 215 0 1 1 706 700"/>
+    <path d="M 262 760 A 280 280 0 1 1 762 760"/>
+    <path d="M 206 820 A 345 345 0 1 1 818 820"/>
+  </g>
+  <!-- 棱镜 X：两片切面交叉 -->
+  <path d="M330 300 L420 300 L694 724 L604 724 Z" fill="#5B6CFF"/>
+  <path d="M604 300 L694 300 L420 724 L330 724 Z" fill="#2ED3B7"/>
+  <path d="M512 442 L557 512 L512 582 L467 512 Z" fill="#FFFFFF"/>
+  <!-- 四个隔离单元：互不相通的环境 -->
+  <g stroke="#8A93FF" stroke-width="10" fill="#1B1F4E">
+    <rect x="478" y="168" width="68" height="68" rx="16"/>
+    <rect x="202" y="478" width="68" height="68" rx="16"/>
+    <rect x="754" y="478" width="68" height="68" rx="16"/>
+    <rect x="478" y="788" width="68" height="68" rx="16"/>
+  </g>
+  <circle cx="512" cy="202" r="13" fill="#F2A93B"/>
+  <circle cx="236" cy="512" r="13" fill="#FF6B9A"/>
+  <circle cx="788" cy="512" r="13" fill="#2ED3B7"/>
+  <circle cx="512" cy="822" r="13" fill="#8A93FF"/>
+</svg>
