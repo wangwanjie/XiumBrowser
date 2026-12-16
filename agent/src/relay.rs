@@ -647,6 +647,8 @@ pub async fn via(upstream: Upstream, timeout: std::time::Duration) -> anyhow::Re
     let client = reqwest::Client::builder()
         .proxy(reqwest::Proxy::all(format!("http://127.0.0.1:{port}"))?)
         .timeout(timeout)
+        // 复用进程内的 TLS 配置，免得每次都重读系统根证书（见 https_client_tls）。
+        .use_preconfigured_tls(https_client_tls())
         .build()?;
     Ok(Via { client, task })
 }
@@ -1151,6 +1153,38 @@ fn proxy_tls_config() -> Arc<tokio_rustls::rustls::ClientConfig> {
             .with_no_client_auth();
             config.alpn_protocols = vec![b"http/1.1".to_vec()];
             Arc::new(config)
+        })
+        .clone()
+}
+
+/// reqwest 客户端用的 TLS 配置，整个进程只读一次系统根证书。
+///
+/// `rustls-tls-native-roots` 的 reqwest 每次 `build()` 都会重新读取系统根证书
+/// （macOS 上要走钥匙串），实测 debug 构建每次 110-150 ms；启动 profile 时的出口
+/// 查询每次都新建一个客户端，这段时间全算在「打开」上。这里按 reqwest 自己的
+/// 默认值搭一份（ring、TLS 1.2/1.3、系统根证书、SNI、ALPN h2 + http/1.1），
+/// 信任的根与原来完全相同，只是不再重复读取。
+pub fn https_client_tls() -> tokio_rustls::rustls::ClientConfig {
+    use tokio_rustls::rustls;
+    static CONFIG: std::sync::OnceLock<rustls::ClientConfig> = std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let found = rustls_native_certs::load_native_certs();
+            for e in &found.errors {
+                tracing::warn!(error = %e, "a trusted root could not be read");
+            }
+            let mut roots = rustls::RootCertStore::empty();
+            let (added, ignored) = roots.add_parsable_certificates(found.certs);
+            tracing::debug!(added, ignored, "trusted roots for the agent's own https requests");
+            let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports TLS 1.2 and 1.3")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            config
         })
         .clone()
 }

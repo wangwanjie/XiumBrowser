@@ -244,6 +244,23 @@ fn open(path: &std::path::Path) -> anyhow::Result<Mapped> {
     Ok(reader)
 }
 
+/// 把出口查询第一次才付的初始化成本挪到 agent 启动时，在后台线程里做。
+///
+/// `zone_at` 的边界数据（tzf）要解压、建索引，GeoIP 库要 mmap，TLS 要读系统根
+/// 证书。原先都落在第一次打开 profile 的出口查询里，实测合计约 0.8 s（debug 构建）。
+/// 只是预热缓存，结果与不预热时完全相同；数据库还没下载时跳过这一项。
+pub fn warm_up() {
+    let started = std::time::Instant::now();
+    let _ = zone_at(0.0, 0.0);
+    if let Some(db) = checker(None).db {
+        if let Err(e) = open(std::path::Path::new(&db)) {
+            tracing::debug!(error = %e, "GeoIP database not warmed up");
+        }
+    }
+    let _ = crate::relay::https_client_tls();
+    tracing::debug!(ms = started.elapsed().as_millis() as u64, "exit lookup warmed up");
+}
+
 /// The IANA zone at a point, from boundary data compiled into the agent.
 /// None at sea (the data answers "Etc/GMT+2" there, which no browser in a
 /// real place reports).
