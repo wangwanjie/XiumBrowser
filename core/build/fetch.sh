@@ -111,8 +111,17 @@ EOF
 fi
 
 # --- checkout the tag -------------------------------------------------------
-echo "==> Fetching tag $CHROMIUM_VERSION"
-git -C "$SRC" fetch --depth 1 origin "refs/tags/$CHROMIUM_VERSION"
+# XiumBrowser：本地 FETCH_HEAD 已经是这个 tag 时跳过重复拉取。
+# 浅拉取不会复用已有对象，再拉一次就是再下 1.4 GB，经慢代理时会卡住很久。
+want="$(git -C "$SRC" ls-remote origin "refs/tags/$CHROMIUM_VERSION" 2>/dev/null | cut -f1)"
+if [ -n "$want" ] && git -C "$SRC" cat-file -e "${want}^{commit}" 2>/dev/null; then
+  # 本地已有该提交：把 FETCH_HEAD 指向它，后面的 checkout FETCH_HEAD 照常工作
+  git -C "$SRC" update-ref --no-deref FETCH_HEAD "$want" 2>/dev/null || echo "$want" > "$SRC/.git/FETCH_HEAD"
+  echo "==> tag $CHROMIUM_VERSION already fetched ($want)"
+else
+  echo "==> Fetching tag $CHROMIUM_VERSION"
+  git -C "$SRC" fetch --depth 1 origin "refs/tags/$CHROMIUM_VERSION"
+fi
 
 # A tree with the patch series on it cannot be checked out over, and silently
 # discarding somebody's edits is not this script's call to make. The series is
