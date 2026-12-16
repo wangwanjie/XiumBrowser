@@ -3,7 +3,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { useI18n } from "./i18n";
-import { api, ApiError, type Profile } from "./api";
+import { api, type Profile } from "./api";
 import { Login } from "./components/Login";
 import { useAsk } from "./components/Ask";
 import { CommandPalette, type Command } from "./components/CommandPalette";
@@ -37,6 +37,12 @@ import { useUpdates } from "./hooks/useUpdates";
 import { useProxyActions } from "./hooks/useProxyActions";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { profileDiagnosis } from "./proxyDiagnostics";
+import { useActivity } from "./hooks/useActivity";
+import { useProjectTransfer } from "./hooks/useProjectTransfer";
+import { restrictionsText } from "./launchNotice";
+import { ActivityPanel } from "./components/workspace/ActivityPanel";
+import { useSystemActivity } from "./components/workspace/SystemActivity";
+import { batchPhase, countItems } from "./workspace/batches";
 
 // ── 按需加载的页面与对话框（R3 切页提速）──
 // 环境页常驻；其余页面与对话框拆成独立代码块，首次打开时才解析执行，
@@ -144,14 +150,14 @@ export function App() {
   const { shell, setShell, fatal, me, projects, active, setActive, profiles, shared, sharedError, personaIds, proxyList, updatedAt, latestRef, local, load, refreshProfiles, refreshCatalog, signOut } = data;
   const updates = useUpdates(t);
   const activity = useBackgroundActivity({ agentReady: !!shell?.agent_ready, profiles, say });
-  const proxy = useProxyActions({ shell, me, t, say });
+  // 活动中心（批次与行内错误）按会话隔离；系统活动按影响范围放置（docs/27 R4）。
+  const center = useActivity(data.sessionKey);
+  const sys = useSystemActivity({ shell, me, updates });
+  const proxy = useProxyActions({ shell, me, t, say, activity: center });
 
   const [editing, setEditing] = useState<Profile | null | undefined>(undefined);
   // The tab the profile dialog opens on; set only by the no-proxy refusal.
   const [editTab, setEditTab] = useState<"Proxy" | undefined>(undefined);
-  // A launch refused for having no proxy: the bar then offers the way out
-  // instead of describing where it is ("нашёл) неочевидно)))", 17.11.2026).
-  const [noProxyFor, setNoProxyFor] = useState<Profile | null>(null);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
   // The stage filter (5.5): "" is every stage, "\u0000none" is no stage.
@@ -164,10 +170,19 @@ export function App() {
   const [cookiesFor, setCookiesFor] = useState<Profile | null>(null);
   const [extFor, setExtFor] = useState<Profile | null>(null);
   const [netFor, setNetFor] = useState<Profile | null>(null);
-  // 换服务器、账号或组织时关掉打开着的网络诊断，旧账号的结果不留在新账号下（docs/27b N02）。
+  // 换服务器、账号、组织或注销：关掉网络诊断、编辑草稿、详情与对话框，旧账号的内容不留在新账号下
+  // （docs/27b N02、docs/27 A09）。选择、批次与行内错误由各自的 hook 按会话清空。
   useEffect(() => {
     setNetFor(null);
-  }, [shell?.mode, shell?.server_url, me?.org_id, me?.user_id]);
+    setEditing(undefined);
+    setBulk(undefined);
+    setCookiesFor(null);
+    setExtFor(null);
+    setWarmFor(null);
+    setSharing(null);
+    setInspectedKey(null);
+    setNotice(null);
+  }, [data.sessionKey]);
   const [warmFor, setWarmFor] = useState<Profile[] | null>(null);
   const { mirror, setMirror, setMirrorNote } = activity;
   const [view, setView] = useState<View>("profiles");
@@ -222,6 +237,15 @@ export function App() {
   }, []);
   // 检查器查看的环境（按 profileKey，数据刷新后仍指向同一环境）。
   const [inspectedKey, setInspectedKey] = useState<ProfileKey | null>(null);
+  // 右侧位置当前显示谁：检查器或活动中心（docs/27a：共用右侧位置，互相切换保留各自上下文）。
+  const [activityOpen, setActivityOpen] = useState(false);
+  // 标题行的活动入口：徽标 = 进行中与需处理的批次和系统活动。记忆化，标题行不随每次渲染重画。
+  const titleActivity = useMemo(() => ({
+    count: center.batches.filter((b) => batchPhase(b) !== "finished").length + sys.entries.filter((e) => e.phase !== "finished").length,
+    running: center.batches.some((b) => batchPhase(b) === "running"),
+    open: activityOpen,
+    onToggle: () => setActivityOpen((o) => !o),
+  }), [center.batches, sys.entries, activityOpen]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const bodySize = useElementSize(bodyRef);
@@ -278,8 +302,8 @@ export function App() {
   // 放在所有提前返回之前：hook 的调用顺序必须固定。派生值按依赖记忆，
   // 轮询内容不变时（结构共享）整条链都不重算。
   const actionCtx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds }),
-    [local, me?.user_id, shell?.machine_name, personaIds],
+    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds, stale: data.stale }),
+    [local, me?.user_id, shell?.machine_name, personaIds, data.stale],
   );
   // 筛选后的完整有序结果集：选择、表头和批量都以它为「可见」。
   const shown = useMemo(() => filterProfiles(profiles, { query, tag, stage, openOnly }, actionCtx), [profiles, query, tag, stage, openOnly, actionCtx]);
@@ -319,28 +343,11 @@ export function App() {
     ask,
     t,
     say,
-    setError,
+    activity: center,
     onLaunched: (profile, res) => {
-      setNoProxyFor(null);
-      // Restrictions are the technical half of "an operator cannot take the
-      // data home", and they are applied silently. Saying which ones landed is
-      // the difference between a browser that behaves oddly and one whose
-      // limits were explained. Named in words, not in flags: the field names
-      // off the wire read as five things having gone wrong.
-      const applied = Object.entries(res.restrictions ?? {})
-        .filter(([, on]) => on)
-        .map(([k]) => t(restrictionKey(k)))
-        .filter(Boolean);
-      if (applied.length > 0) {
-        setNotice({
-          text: t("app.launchRestricted", { list: applied.join("; ") }),
-          forProfile: profile.id,
-        });
-      }
-    },
-    onLaunchFailed: (profile, e) => {
-      if (e instanceof ApiError && e.code === "err.noProxy") {
-        setNoProxyFor(profile);
+      const text = restrictionsText(res, t);
+      if (text) {
+        setNotice({ text, forProfile: profile.id });
       }
     },
   });
@@ -359,6 +366,8 @@ export function App() {
       refresh: () => void refreshProfiles(),
     },
   });
+
+  const { exportProject, importProject } = useProjectTransfer({ active, ask, t, say, setError, reload: load, notify: (text) => setNotice({ text, forProfile: null }) });
 
   // 手动刷新：列表与目录一起（引用稳定，记忆化的工具行不因此重画）。
   const refreshAll = useCallback(() => {
@@ -468,6 +477,19 @@ export function App() {
   const batch = planBatch(chosen, { ...actionCtx, pending: ops.pending });
   // 检查器跟随最新数据；环境消失（删除、换范围）时自动关闭。
   const inspected = inspectedKey ? (shown.find((p) => profileKey(p) === inspectedKey) ?? null) : null;
+  // 活动摘要：徽标（进行中 + 需处理）、底栏的逐项进度。
+  const liveBatch = center.batches.find((b) => batchPhase(b) === "running");
+  const liveCounts = liveBatch ? countItems(liveBatch) : null;
+  const attention = center.batches.filter((b) => batchPhase(b) === "attention").length + sys.entries.filter((e) => e.phase === "attention").length;
+  const activityPanel = activityOpen ? (
+    <ActivityPanel
+      placement={view === "profiles" ? inspectorPlacement(bodySize.width, windowWidth) : inspectorPlacement(0, windowWidth)}
+      batches={center.batches} system={sys.entries} sys={sys} shell={shell} updates={updates} setError={setError}
+      onRecheck={refreshAll} onRetry={(id) => void center.retryFailed(id)} onResume={(id) => void center.resume(id)}
+      onCancel={center.cancel} onDismiss={center.dismiss} onClose={() => setActivityOpen(false)}
+      onLocate={(key) => { setView("profiles"); setInspectedKey(key); setActivityOpen(false); }}
+    />
+  ) : null;
 
   const commands: Command[] = [
     { id: "act:new", label: t("cmd.newProfile"), run: () => setEditing(null) },
@@ -475,64 +497,6 @@ export function App() {
     { id: "act:trash", label: t("cmd.trash"), run: () => setView("trash") },
   ];
 
-
-  // Lives here rather than in Settings because it needs the active project, the
-  // ask() dialog and the notice bar — all of which belong to this screen.
-  const exportProject = async () => {
-          if (!active) return;
-          // The whole path, not a bare name: a bare name used to land in the
-          // agent's working directory, where nobody would look for it. The
-          // agent still sends a bare name to Downloads if one is typed.
-          const file = `${active.name.replace(/[^\w.-]+/g, "-")}.xiumbrowser`;
-          const where = await api.exportDir().catch(() => null);
-          const path = await ask({
-            title: t("ex.exportTitle"),
-            detail: t("ex.exportDetail"),
-            placeholder: t("ex.path"),
-            initial: where?.dir ? `${where.dir}${where.sep}${file}` : file,
-            confirmLabel: t("nav.export"),
-          });
-          if (!path) return;
-          const pass = await ask({
-            title: t("ex.passphrase"),
-            detail: t("ex.exportDetail"),
-            placeholder: t("ex.passphrase"),
-            confirmLabel: t("nav.export"),
-          });
-          if (!pass) return;
-          try {
-            const r = await api.exportProject(active.id, path, pass);
-            setNotice({
-              text: t("ex.done", { kb: Math.round(r.bytes / 1024), path: r.path }),
-              forProfile: null,
-            });
-          } catch (e) {
-            setError(say(e));
-          }
-  };
-
-  const importProject = async () => {
-          const path = await ask({
-            title: t("ex.importTitle"),
-            detail: t("ex.importDetail"),
-            placeholder: t("ex.path"),
-            confirmLabel: t("nav.import"),
-          });
-          if (!path) return;
-          const pass = await ask({
-            title: t("ex.passphrase"),
-            placeholder: t("ex.passphrase"),
-            confirmLabel: t("nav.import"),
-          });
-          if (!pass) return;
-          try {
-            const r = await api.importProject(path, pass);
-            setNotice({ text: t("ex.imported", { n: r.profiles }), forProfile: null });
-            await load();
-          } catch (e) {
-            setError(say(e));
-          }
-  };
 
   const viewTitle =
     view === "trash"
@@ -702,6 +666,7 @@ export function App() {
           count={view === "profiles" ? profiles.length : view === "sharedWithMe" ? shared.length : undefined}
           commandHidden={view === "profiles" && chosen.length > 0}
           onCommand={() => setPaletteOpen(true)}
+          activity={titleActivity}
           newProfile={{ primary: view === "profiles", onNew: () => setEditing(null), more: newMore }}
           middle={
             view === "profiles" && chosen.length > 0 ? (
@@ -750,14 +715,11 @@ export function App() {
           setNotice={setNotice}
           error={error}
           setError={setError}
-          noProxyFor={noProxyFor}
-          setNoProxyFor={setNoProxyFor}
           ask={ask}
           onOpenSettings={openSettings}
-          onOpenProxySettings={(p) => {
-            setEditTab("Proxy");
-            setEditing(p);
-          }}
+          sys={sys}
+          onOpenActivity={() => setActivityOpen(true)}
+          onRecheck={refreshAll}
         />
 
         {/* 环境页保持挂载、切走时只隐藏（R3 切页提速）：回来时不重建整表，
@@ -789,7 +751,11 @@ export function App() {
               density={density}
               scopeKey={`${shell?.mode ?? ""}|${me?.user_id ?? ""}|${active?.origin ?? ""}:${active?.id ?? ""}`}
               inspectedKey={inspectedKey}
-              onInspect={(p) => setInspectedKey((k) => (k === profileKey(p) ? null : profileKey(p)))}
+              onInspect={(p) => { setActivityOpen(false); setInspectedKey((k) => (k === profileKey(p) && !activityOpen ? null : profileKey(p))); }}
+              rowErrors={center.rowErrors}
+              stale={data.stale}
+              onRowErrorFix={(p) => { center.setRowError(profileKey(p), null); setEditTab("Proxy"); setEditing(p); }}
+              onRowErrorDismiss={(p) => center.setRowError(profileKey(p), null)}
               onSelectMany={selection.selectMany}
               profiles={shown}
               showProject={active === null}
@@ -798,6 +764,7 @@ export function App() {
               onToggleAll={selection.toggleAll}
               empty={
                 <ProfilesEmpty
+                  loading={data.freshness.loading}
                   total={profiles.length}
                   shown={shown.length}
                   inProject={active !== null}
@@ -854,7 +821,8 @@ export function App() {
                 })
               }
             />
-            {inspected && view === "profiles" && (
+            {view === "profiles" && activityPanel}
+            {inspected && view === "profiles" && !activityOpen && (
               <Inspector
                 profile={inspected}
                 placement={inspectorPlacement(bodySize.width, windowWidth)}
@@ -884,6 +852,7 @@ export function App() {
               canCheck={local || me?.role === "owner" || me?.role === "admin"}
               onCheckProxy={(p) => proxy.runProxyAction("check", local ? "local" : "team", p.id)}
               onRotateProxy={(p) => proxy.runProxyAction("rotate", "local", p.id)}
+              onCheckMany={(list, onProgress) => proxy.checkMany(list.map((p) => ({ origin: local ? "local" : "team", id: p.id, label: p.name })), onProgress)}
               canRotate={local}
               proxyActionFor={(p) => proxy.visibleProxyActions.get(proxyActionKey(local ? "local" : "team", p.id))}
               onProxySaved={(id) => {
@@ -946,7 +915,8 @@ export function App() {
           <SharedProfiles
               rows={shared}
               error={sharedError}
-              onRetry={() => void refreshProfiles()}
+              onRetry={data.refreshShared}
+              rowErrors={center.rowErrors}
               me={me}
               thisMachine={shell.machine_name}
               busy={busy}
@@ -1088,40 +1058,19 @@ export function App() {
           />
         )}
         </Suspense>
+        {view !== "profiles" && activityPanel}
         <StatusFooter
           count={view === "profiles" ? shown.length : view === "sharedWithMe" ? shared.length : undefined}
           updatedAt={updatedAt}
+          failure={data.freshness.failure}
+          onRetry={refreshAll}
+          running={liveBatch && liveCounts ? { kind: liveBatch.kind, settled: liveCounts.total - liveCounts.pending - liveCounts.running, total: liveCounts.total } : null}
+          attention={attention}
+          onOpenActivity={() => setActivityOpen(true)}
           agentReady={shell.agent_ready}
           coreReady={shell.core_ready}
         />
       </main>
     </div>
   );
-}
-
-/** Search across the three things someone actually looks a profile up by. */
-/** A restriction as a sentence, from the flag the server sends.
- *
- *  Spelled out rather than composed as `restrict.${k}`: the flags arrive as
- *  free text over the wire, and a key built from one would neither typecheck
- *  nor fail visibly — it would render the key, which is the thing this exists
- *  to stop. An unknown flag falls back to `restrict.other`, so a server that
- *  learns a new one says something true rather than something raw. */
-function restrictionKey(
-  flag: string,
-): "restrict.autofillOnly" | "restrict.denyCdp" | "restrict.lockDataExport" | "restrict.lockDevtools" | "restrict.wipeOnExit" | "restrict.other" {
-  switch (flag) {
-    case "autofill_only":
-      return "restrict.autofillOnly";
-    case "deny_cdp":
-      return "restrict.denyCdp";
-    case "lock_data_export":
-      return "restrict.lockDataExport";
-    case "lock_devtools":
-      return "restrict.lockDevtools";
-    case "wipe_on_exit":
-      return "restrict.wipeOnExit";
-    default:
-      return "restrict.other";
-  }
 }

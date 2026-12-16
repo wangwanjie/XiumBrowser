@@ -19,6 +19,7 @@ function TitleRowImpl({
   middle,
   onCommand,
   commandHidden,
+  activity,
   newProfile,
 }: {
   title: string;
@@ -34,6 +35,8 @@ function TitleRowImpl({
   onCommand: () => void;
   /** 选择模式：命令入口归入「更多」，键盘 ⌘K 保留。 */
   commandHidden: boolean;
+  /** 活动入口（docs/27a §1「活动 2」）：徽标为进行中与需处理的数量；与检查器共用右侧位置。 */
+  activity?: { count: number; running: boolean; open: boolean; onToggle: () => void };
   newProfile: {
     /** 是否为本页唯一的高强调动作；其他页面降为普通按钮。 */
     primary: boolean;
@@ -81,6 +84,22 @@ function TitleRowImpl({
           <button type="button" className="ghost commandButton" onClick={onCommand} title="⌘K / Ctrl+K">
             <Icon name="command" size={14} />
             <span>{t("ws.command")}</span>
+          </button>
+        )}
+        {activity && (
+          <button
+            type="button"
+            className={`ghost activityButton${activity.open ? " active" : ""}`}
+            onClick={activity.onToggle}
+            aria-pressed={activity.open}
+            aria-label={activity.count > 0 ? `${t("act.title")} ${activity.count}` : t("act.title")}
+            data-activity-button
+          >
+            <span className={activity.running ? "activityIcon live" : "activityIcon"} aria-hidden="true">
+              <Icon name="activity" size={14} />
+            </span>
+            <span className="activityLabel">{t("act.title")}</span>
+            {activity.count > 0 && <span className="badge">{activity.count}</span>}
           </button>
         )}
         <div className="splitButton">

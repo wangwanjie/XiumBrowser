@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2026 Bogdan Shapovalov and the Fury authors
+
+import { useId, useRef, useState } from "react";
+import type { Shell } from "../../api";
+import { languageNames, useI18n, type Key } from "../../i18n";
+import { batchPhase, countItems, type Batch, type BatchPhase, type ItemStatus } from "../../workspace/batches";
+import type { SystemEntry } from "../../workspace/notices";
+import { useInitialFocus, useOverlayLayer } from "../../workspace/overlay";
+import type { InspectorPlacement } from "../../workspace/layout";
+import type { useUpdates } from "../../hooks/useUpdates";
+import { Icon } from "../Icon";
+import { SystemCard, type SystemActivity } from "./SystemActivity";
+
+const PHASES: BatchPhase[] = ["running", "attention", "finished"];
+const PHASE_LABEL: Record<BatchPhase, Key> = { running: "act.running", attention: "act.attention", finished: "act.finished" };
+const KIND_LABEL: Record<Batch["kind"], Key> = { open: "act.kindOpen", close: "act.kindClose", proxyCheck: "act.kindProxyCheck" };
+const STATUS_LABEL: Record<ItemStatus, Key> = {
+  pending: "act.stPending",
+  running: "act.stRunning",
+  done: "act.stDone",
+  failed: "act.stFailed",
+  skipped: "act.stSkipped",
+  cancelled: "act.stCancelled",
+};
+
+/** 活动中心（docs/27a §2.3「活动」，docs/27 A10、A11）。
+ *
+ *  与检查器共用右侧位置（并排或覆盖，规则相同），互相切换保留各自上下文。
+ *  按进行中、需处理、已结束分组：系统活动（Agent、内核、更新）在前，批次在后。
+ *  批次显示完成 / 失败 / 待处理（及跳过、取消）计数，合计等于目标数；
+ *  可「只重试失败项」「继续剩余」「取消剩余」。读屏用单一 `role=status` 汇总。 */
+export function ActivityPanel({
+  placement,
+  batches,
+  system,
+  sys,
+  shell,
+  updates,
+  setError,
+  onRecheck,
+  onRetry,
+  onResume,
+  onCancel,
+  onDismiss,
+  onLocate,
+  onClose,
+}: {
+  placement: InspectorPlacement;
+  batches: Batch[];
+  system: SystemEntry[];
+  sys: SystemActivity;
+  shell: Shell;
+  updates: ReturnType<typeof useUpdates>;
+  setError: (e: string | null) => void;
+  onRecheck: () => void;
+  onRetry: (id: string) => void;
+  onResume: (id: string) => void;
+  onCancel: (id: string) => void;
+  onDismiss: (id: string) => void;
+  /** 点失败项的名字：定位到那一行（打开检查器）。 */
+  onLocate?: (key: string) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const ref = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const overlay = placement.mode === "overlay";
+  useOverlayLayer(true, onClose, { modal: overlay, element: () => ref.current });
+  useInitialFocus(overlay, ref, ".inspectorClose");
+
+  const groups = PHASES.map((phase) => ({
+    phase,
+    system: system.filter((e) => e.phase === phase),
+    batches: batches.filter((b) => batchPhase(b) === phase),
+  })).filter((g) => g.system.length > 0 || g.batches.length > 0);
+
+  // 读屏汇总：进行中的批次进度一句话。
+  const live = batches.find((b) => batchPhase(b) === "running");
+  const liveText = live ? (() => {
+    const c = countItems(live);
+    return `${t(KIND_LABEL[live.kind], { n: c.total })} · ${t("act.counts", { done: c.done, failed: c.failed, pending: c.pending + c.running })}`;
+  })() : "";
+
+  const panel = (
+    <aside
+      ref={ref}
+      className={`inspector activityPanel ${placement.mode}`}
+      style={{ width: placement.width }}
+      role={overlay ? "dialog" : "complementary"}
+      aria-modal={overlay ? true : undefined}
+      aria-labelledby={titleId}
+      data-activity-panel
+    >
+      <header className="inspectorHead">
+        <h2 id={titleId} className="ellipsis">
+          {t("act.title")}
+        </h2>
+        <button type="button" className="iconBtn inspectorClose" onClick={onClose} aria-label={t("ws.closePanel")} title={t("ws.closePanel")}>
+          <Icon name="close" size={16} />
+        </button>
+      </header>
+      <div className="inspectorBody">
+        <span className="srOnly" role="status">{liveText}</span>
+        {groups.length === 0 && <p className="muted small">{t("act.empty")}</p>}
+        {groups.map((g) => (
+          <section key={g.phase} className="actGroup" data-phase={g.phase}>
+            <h3 className="actGroupTitle">{t(PHASE_LABEL[g.phase])}</h3>
+            {g.system.map((e) => (
+              <SystemCard key={e.kind} entry={e} sys={sys} shell={shell} updates={updates} setError={setError} onRecheck={onRecheck} className="actCard" />
+            ))}
+            {g.batches.map((b) => (
+              <BatchCard
+                key={b.id}
+                batch={b}
+                onRetry={() => onRetry(b.id)}
+                onResume={() => onResume(b.id)}
+                onCancel={() => onCancel(b.id)}
+                onDismiss={() => onDismiss(b.id)}
+                onLocate={b.kind === "proxyCheck" ? undefined : onLocate}
+              />
+            ))}
+          </section>
+        ))}
+      </div>
+    </aside>
+  );
+
+  if (!overlay) {
+    return panel;
+  }
+  return (
+    <div className="inspectorScrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      {panel}
+    </div>
+  );
+}
+
+/** 一个批次：标题、计数、进度条、需要关注的项（失败、跳过、进行中）与动作。 */
+function BatchCard({
+  batch: b,
+  onRetry,
+  onResume,
+  onCancel,
+  onDismiss,
+  onLocate,
+}: {
+  batch: Batch;
+  onRetry: () => void;
+  onResume: () => void;
+  onCancel: () => void;
+  onDismiss: () => void;
+  onLocate?: (key: string) => void;
+}) {
+  const { t, resolved } = useI18n();
+  const [all, setAll] = useState(false);
+  const c = countItems(b);
+  const phase = batchPhase(b);
+  const time = new Date(b.createdAt).toLocaleTimeString(languageNames[resolved].tag, { hour: "2-digit", minute: "2-digit" });
+  // 默认只列出值得看的项：失败、跳过、进行中；展开后列出全部。
+  const shown = all ? b.items : b.items.filter((it) => it.status === "failed" || it.status === "skipped" || it.status === "running");
+  const settled = c.done + c.failed + c.skipped + c.cancelled;
+  return (
+    <div className="actCard batchCard" data-batch={b.id} data-kind={b.kind} data-done={c.done} data-failed={c.failed} data-pending={c.pending + c.running} data-skipped={c.skipped} data-cancelled={c.cancelled}>
+      <div className="batchHead">
+        <strong className="ellipsis">{t(KIND_LABEL[b.kind], { n: c.total })}</strong>
+        <span className="muted small">{time}</span>
+      </div>
+      <div className="small batchCounts">
+        {t("act.counts", { done: c.done, failed: c.failed, pending: c.pending + c.running })}
+        {c.skipped > 0 && ` · ${t("act.skipped", { n: c.skipped })}`}
+        {c.cancelled > 0 && ` · ${t("act.cancelled", { n: c.cancelled })}`}
+      </div>
+      <progress className="sysProgress" value={settled} max={c.total} />
+      {b.paused && <div className="hint">{t("act.paused")}</div>}
+      {shown.length > 0 && (
+        <ul className="batchItems">
+          {shown.map((it) => (
+            <li key={it.key} data-item={it.key} data-status={it.status}>
+              {onLocate && it.status !== "cancelled" ? (
+                <button type="button" className="linky ellipsis" onClick={() => onLocate(it.key)}>
+                  <bdi>{it.label}</bdi>
+                </button>
+              ) : (
+                <bdi className="ellipsis">{it.label}</bdi>
+              )}
+              <span className={`small ${it.status === "failed" ? "error" : "muted"}`}>{t(STATUS_LABEL[it.status])}</span>
+              {it.error && <div className="small muted batchWhy" title={it.error}>{it.error}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="sysActions">
+        {!b.active && c.failed > 0 && (
+          <button type="button" data-act="retry" onClick={onRetry}>
+            {t("act.retryFailed")}
+          </button>
+        )}
+        {!b.active && c.pending > 0 && (
+          <button type="button" data-act="resume" className={c.failed > 0 ? "ghost" : undefined} onClick={onResume}>
+            {t("act.resume")}
+          </button>
+        )}
+        {c.pending > 0 && (
+          <button type="button" data-act="cancel" className="ghost" onClick={onCancel}>
+            {t("act.cancel")}
+          </button>
+        )}
+        {b.items.length > shown.length || all ? (
+          <button type="button" className="ghost" onClick={() => setAll((x) => !x)}>
+            {all ? t("act.less") : t("act.details", { n: c.total })}
+          </button>
+        ) : null}
+        {phase !== "running" && !b.active && (
+          <button type="button" className="ghost" data-act="dismiss" onClick={onDismiss}>
+            {t("act.dismiss")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -47,6 +47,7 @@ export function Proxies({
   onCheckProxy,
   onRotateProxy,
   proxyActionFor,
+  onCheckMany,
   onProxySaved,
 }: {
   profiles: Profile[];
@@ -57,6 +58,8 @@ export function Proxies({
   onCheckProxy: (proxy: LocalProxy) => Promise<boolean>;
   onRotateProxy: (proxy: LocalProxy) => Promise<boolean>;
   proxyActionFor: (proxy: LocalProxy) => ProxyAction | undefined;
+  /** 批量检测交给活动中心（docs/27 R4）；缺省时按原方式在本页逐个检测。 */
+  onCheckMany?: (list: LocalProxy[], onProgress: (done: number, total: number) => void) => Promise<void>;
   onProxySaved: (id: string) => void;
 }) {
   const { t, say } = useI18n();
@@ -81,6 +84,16 @@ export function Proxies({
       return;
     }
     setChecking({ done: 0, total: list.length });
+    if (onCheckMany) {
+      // 活动中心记录本批结果；切页后仍可在活动中心查看、只重试失败项。
+      try {
+        await onCheckMany(list, (done, total) => setChecking({ done, total }));
+      } finally {
+        setChecking(null);
+      }
+      await load();
+      return;
+    }
     let done = 0;
     // Three at a time: the checker is a third party, and forty simultaneous
     // requests from one address is how a checker starts refusing.

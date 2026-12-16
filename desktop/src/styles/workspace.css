@@ -1103,3 +1103,202 @@ button.rowMore,
 .main > .statusFooter {
   margin-top: auto;
 }
+
+/* ---- R4：活动中心、全局提示、行内错误、底栏状态 ---------------------------- */
+
+/* 标题行的「活动 n」入口：徽标只数进行中与需处理；进行中时图标轻微脉动（减少动效时静止）。 */
+.activityButton {
+  color: var(--text-muted);
+  gap: 6px;
+}
+
+.activityButton.active {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.activityButton .badge {
+  margin-left: 0;
+  min-width: 18px;
+  text-align: center;
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.activityIcon {
+  display: inline-flex;
+}
+
+.activityIcon.live {
+  color: var(--action-bg);
+  animation: activityPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes activityPulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 全局提示：一条阻断提示 + 「活动中心另有 n 项」。 */
+.noticeMore {
+  margin: calc(-1 * var(--s-2)) 0 var(--s-2);
+  text-align: end;
+  font-size: var(--fs-small);
+}
+
+.noticeMore .linky {
+  padding: 0;
+  font-size: inherit;
+}
+
+.sysCard {
+  align-items: flex-start;
+}
+
+.sysText {
+  flex: 1;
+  min-width: 0;
+}
+
+.sysText .muted {
+  margin-top: var(--s-1);
+}
+
+.sysActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  flex: none;
+}
+
+.sysProgress {
+  width: 100%;
+  margin-top: var(--s-1);
+}
+
+/* 活动面板：与检查器同一位置与外壳。 */
+.activityPanel .actGroup + .actGroup {
+  margin-top: var(--s-4);
+}
+
+.actGroupTitle {
+  margin: var(--s-2) 0;
+  color: var(--text-muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.activityPanel .actCard {
+  display: block;
+  margin: 0 0 var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+
+.activityPanel .notice.actCard {
+  border-inline-start: 3px solid var(--action-bg);
+}
+
+.activityPanel .notice.actCard.warnBar {
+  border-inline-start-color: var(--warning-text);
+}
+
+.activityPanel .sysActions {
+  margin-top: var(--s-2);
+}
+
+.batchHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+
+.batchCounts {
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.batchItems {
+  margin: var(--s-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.batchItems li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s-2);
+  padding: 2px 0;
+}
+
+.batchItems li > .linky {
+  text-align: start;
+  padding: 0;
+  font-size: inherit;
+}
+
+.batchWhy {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 行内错误：留在原行状态列第二行，点原因去修，× 关闭。 */
+.rowError {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--danger-text);
+}
+
+.rowError .linky {
+  color: inherit;
+  text-decoration: underline;
+  padding: 0;
+  min-width: 0;
+}
+
+.rowErrorClose {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* 底栏：旧快照提示与活动摘要。 */
+.footStale,
+.footActivity {
+  padding: 0;
+  font-size: inherit;
+}
+
+.footStale,
+.warnText {
+  color: var(--warning-text);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activityIcon.live {
+    animation: none;
+  }
+}

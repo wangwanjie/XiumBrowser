@@ -4,6 +4,7 @@
 import type { Me, Profile } from "../api";
 import { useI18n } from "../i18n";
 import { listEmptyState, type PendingOp, type ProfileKey } from "../profileActions";
+import type { RowError } from "../hooks/useActivity";
 import { ProfileTable } from "./ProfileTable";
 
 /** 环境列表为空时的说明（docs/27 A04）。
@@ -11,6 +12,7 @@ import { ProfileTable } from "./ProfileTable";
  *  范围内没有环境，与有环境但搜索、筛选无匹配，是两种不同的处境：
  *  后者给出清除筛选的入口，清除后回到原结果。 */
 export function ProfilesEmpty({
+  loading,
   total,
   shown,
   inProject,
@@ -21,8 +23,13 @@ export function ProfilesEmpty({
   /** 当前是否限定在某个项目内，决定「此项目」与「全部」的措辞。 */
   inProject: boolean;
   onClearFilters: () => void;
+  /** 当前范围的数据尚未返回（换项目、换账号后）：说「正在加载」，不说「没有环境」（R4）。 */
+  loading?: boolean;
 }) {
   const { t } = useI18n();
+  if (loading && total === 0) {
+    return <p className="empty pad muted" aria-busy="true">{t("ws.loading")}</p>;
+  }
   if (listEmptyState("profiles", { total, shown }) === "noMatch") {
     return (
       <div className="empty pad">
@@ -52,9 +59,12 @@ export function SharedProfiles({
   onOpen,
   onTakeOver,
   onStop,
+  rowErrors,
 }: {
   rows: Profile[];
   error: string | null;
+  /** 行内错误（打开、关闭失败）。 */
+  rowErrors?: ReadonlyMap<ProfileKey, RowError>;
   onRetry: () => void;
   me: Me | null;
   thisMachine: string;
@@ -67,7 +77,14 @@ export function SharedProfiles({
 }) {
   const { t } = useI18n();
   const state = listEmptyState("shared", { total: rows.length, shown: rows.length, failed: error !== null });
-  if (state === "sharedFailed") {
+  // 失败但手里有上一次的行（瞬时故障保留的旧快照）：照常显示，并在上方说明与单独重试。
+  const failedStrip = error !== null ? (
+    <div className="row sharedFailed" style={{ padding: "var(--s-2) var(--s-3)", gap: "var(--s-3)" }}>
+      <span className="error">{t("shared.loadFailed", { why: error })}</span>
+      <button className="ghost" onClick={onRetry}>{t("app.retry")}</button>
+    </div>
+  ) : null;
+  if (state === "sharedFailed" && rows.length === 0) {
     // 表格自带滚动容器（.tableWrap）；空态与失败态自己套一层，外观一致。
     return (
       <div className="tableWrap">
@@ -86,7 +103,10 @@ export function SharedProfiles({
     );
   }
   return (
+    <>
+    {failedStrip}
     <ProfileTable
+      rowErrors={rowErrors}
       profiles={rows}
       showProject
       me={me}
@@ -100,5 +120,6 @@ export function SharedProfiles({
       onStop={onStop}
       onRecheck={onRetry}
     />
+    </>
   );
 }
