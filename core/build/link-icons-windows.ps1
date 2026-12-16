@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 #
-# Put Fury's icons into the Chromium tree for a Windows build.
+# Put XiumBrowser's icons into the Chromium tree for a Windows build.
 #
 #     powershell -ExecutionPolicy Bypass -File core\build\link-icons-windows.ps1
 #
 # link-icons.sh does this for macOS and only for macOS: it writes app.icns and
 # Assets.car, and on Windows nothing wrote anything. Every Windows core up to
 # 0.2.3 therefore shipped Chromium's blue ball -- on the taskbar, in Alt-Tab, on
-# every browser window -- beside an application called Fury. A tester asked for
+# every browser window -- beside an application called XiumBrowser. A tester asked for
 # the branded icons on 27.09.2026.
 #
 # Generated here from assets\icon.png rather than committed, for the reason

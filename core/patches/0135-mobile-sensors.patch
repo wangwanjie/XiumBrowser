@@ -6,21 +6,21 @@ index 2e50e36420..a783e0b4e3 100644
      "font_list_async.cc",
      "generic_sensor/frame_sensor_provider_proxy.cc",
      "generic_sensor/frame_sensor_provider_proxy.h",
-+    "generic_sensor/fury_phone_motion.cc",
-+    "generic_sensor/fury_phone_motion.h",
++    "generic_sensor/xiumbrowser_phone_motion.cc",
++    "generic_sensor/xiumbrowser_phone_motion.h",
      "generic_sensor/web_contents_sensor_provider_proxy.cc",
      "generic_sensor/web_contents_sensor_provider_proxy.h",
      "geolocation/geolocation_service_impl.cc",
-diff --git a/content/browser/generic_sensor/fury_phone_motion.cc b/content/browser/generic_sensor/fury_phone_motion.cc
+diff --git a/content/browser/generic_sensor/xiumbrowser_phone_motion.cc b/content/browser/generic_sensor/xiumbrowser_phone_motion.cc
 new file mode 100644
 index 0000000000..61be2450e4
 --- /dev/null
-+++ b/content/browser/generic_sensor/fury_phone_motion.cc
++++ b/content/browser/generic_sensor/xiumbrowser_phone_motion.cc
 @@ -0,0 +1,334 @@
 +// SPDX-License-Identifier: AGPL-3.0-or-later
 +// Copyright 2026 Bogdan Shapovalov and the Fury authors
 +
-+#include "content/browser/generic_sensor/fury_phone_motion.h"
++#include "content/browser/generic_sensor/xiumbrowser_phone_motion.h"
 +
 +#include <array>
 +#include <cmath>
@@ -28,7 +28,7 @@ index 0000000000..61be2450e4
 +
 +#include "base/functional/callback_helpers.h"
 +#include "base/rand_util.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +#include "content/browser/generic_sensor/web_contents_sensor_provider_proxy.h"
 +#include "content/public/browser/visibility.h"
 +#include "content/public/browser/web_contents.h"
@@ -137,9 +137,9 @@ index 0000000000..61be2450e4
 +
 +}  // namespace
 +
-+FuryPhoneMotion::FuryPhoneMotion(WebContents* web_contents, uint64_t seed)
++XiumBrowserPhoneMotion::XiumBrowserPhoneMotion(WebContents* web_contents, uint64_t seed)
 +    : WebContentsObserver(web_contents),
-+      WebContentsUserData<FuryPhoneMotion>(*web_contents),
++      WebContentsUserData<XiumBrowserPhoneMotion>(*web_contents),
 +      start_(base::TimeTicks::Now()),
 +      rng_(base::RandUint64()) {
 +  // How this hand holds this phone. Upright in portrait and tilted back
@@ -175,7 +175,7 @@ index 0000000000..61be2450e4
 +  // rounded to 0.1 degree, so a small one already crosses a step and fires
 +  // deviceorientation: both phones sent 58-60 events in 4 s, 0.035-0.045 here
 +  // sent 140-151 (05.11.2026). Drawn last so the draws above keep their values.
-+  orientation_jitter_ = fury::FuryConfig::Get()->GetDouble(
++  orientation_jitter_ = xiumbrowser::XiumBrowserConfig::Get()->GetDouble(
 +      "mobile.orientationJitter").value_or(d.Between(0.007, 0.009));
 +
 +  auto* proxy = WebContentsSensorProviderProxy::GetOrCreate(web_contents);
@@ -192,22 +192,22 @@ index 0000000000..61be2450e4
 +    sensors_.clear();
 +  } else {
 +    timer_.Start(FROM_HERE, kPeriod,
-+                 base::BindRepeating(&FuryPhoneMotion::Tick,
++                 base::BindRepeating(&XiumBrowserPhoneMotion::Tick,
 +                                     base::Unretained(this)));
 +  }
 +}
 +
-+FuryPhoneMotion::~FuryPhoneMotion() = default;
++XiumBrowserPhoneMotion::~XiumBrowserPhoneMotion() = default;
 +
-+void FuryPhoneMotion::WebContentsDestroyed() {
++void XiumBrowserPhoneMotion::WebContentsDestroyed() {
 +  timer_.Stop();
 +  sensors_.clear();
 +}
 +
 +// static
-+void FuryPhoneMotion::UpdateForNavigation(WebContents* web_contents,
++void XiumBrowserPhoneMotion::UpdateForNavigation(WebContents* web_contents,
 +                                          const GURL& url) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return;
 +  }
@@ -222,11 +222,11 @@ index 0000000000..61be2450e4
 +    const uint64_t seed = static_cast<uint64_t>(
 +        config->GetInt("mobile.touchSeed").value_or(1));
 +    web_contents->SetUserData(
-+        UserDataKey(), base::WrapUnique(new FuryPhoneMotion(web_contents, seed)));
++        UserDataKey(), base::WrapUnique(new XiumBrowserPhoneMotion(web_contents, seed)));
 +  }
 +}
 +
-+FuryPhoneMotion::Orientation FuryPhoneMotion::OrientationAt(double t) {
++XiumBrowserPhoneMotion::Orientation XiumBrowserPhoneMotion::OrientationAt(double t) {
 +  std::array<double, 3> angle = {base_alpha_, base_beta_, base_gamma_};
 +  for (int a = 0; a < 3; ++a) {
 +    for (int k = 0; k < 3; ++k) {
@@ -243,7 +243,7 @@ index 0000000000..61be2450e4
 +  return {std::fmod(angle[0] + 360.0, 360.0), angle[1], angle[2]};
 +}
 +
-+void FuryPhoneMotion::Tick() {
++void XiumBrowserPhoneMotion::Tick() {
 +  // A hidden tab gets no motion events on a phone either.
 +  if (GetWebContents().GetVisibility() == Visibility::HIDDEN) {
 +    last_t_ = -1;
@@ -348,20 +348,20 @@ index 0000000000..61be2450e4
 +  }
 +}
 +
-+WEB_CONTENTS_USER_DATA_KEY_IMPL(FuryPhoneMotion);
++WEB_CONTENTS_USER_DATA_KEY_IMPL(XiumBrowserPhoneMotion);
 +
 +}  // namespace content
-diff --git a/content/browser/generic_sensor/fury_phone_motion.h b/content/browser/generic_sensor/fury_phone_motion.h
+diff --git a/content/browser/generic_sensor/xiumbrowser_phone_motion.h b/content/browser/generic_sensor/xiumbrowser_phone_motion.h
 new file mode 100644
 index 0000000000..c807de89a0
 --- /dev/null
-+++ b/content/browser/generic_sensor/fury_phone_motion.h
++++ b/content/browser/generic_sensor/xiumbrowser_phone_motion.h
 @@ -0,0 +1,101 @@
 +// SPDX-License-Identifier: AGPL-3.0-or-later
 +// Copyright 2026 Bogdan Shapovalov and the Fury authors
 +
-+#ifndef CONTENT_BROWSER_GENERIC_SENSOR_FURY_PHONE_MOTION_H_
-+#define CONTENT_BROWSER_GENERIC_SENSOR_FURY_PHONE_MOTION_H_
++#ifndef CONTENT_BROWSER_GENERIC_SENSOR_XIUMBROWSER_PHONE_MOTION_H_
++#define CONTENT_BROWSER_GENERIC_SENSOR_XIUMBROWSER_PHONE_MOTION_H_
 +
 +#include <array>
 +#include <memory>
@@ -380,7 +380,7 @@ index 0000000000..c807de89a0
 +class ScopedVirtualSensorForDevTools;
 +class WebContents;
 +
-+// Fury patch 0135: a phone persona's motion sensors (docs/18).
++// XiumBrowser patch 0135: a phone persona's motion sensors (docs/18).
 +//
 +// A phone in a hand reports devicemotion about every 16 ms: gravity tilted
 +// by how it is held, a hand tremor of a few hundredths of m/s^2, rotation of
@@ -397,17 +397,17 @@ index 0000000000..c807de89a0
 +// How the hand holds it (tilt, roll, sway, tremor) comes from the profile's
 +// mobile.touchSeed, so a profile handles its phone the same way on every
 +// launch and another profile its own way. The noise on top is new each time.
-+class FuryPhoneMotion : public WebContentsObserver,
-+                        public WebContentsUserData<FuryPhoneMotion> {
++class XiumBrowserPhoneMotion : public WebContentsObserver,
++                        public WebContentsUserData<XiumBrowserPhoneMotion> {
 + public:
-+  ~FuryPhoneMotion() override;
++  ~XiumBrowserPhoneMotion() override;
 +
 +  // Attach to a phone persona's tab, or detach on the browser's own pages.
 +  static void UpdateForNavigation(WebContents* web_contents, const GURL& url);
 +
 + private:
-+  friend class WebContentsUserData<FuryPhoneMotion>;
-+  FuryPhoneMotion(WebContents* web_contents, uint64_t seed);
++  friend class WebContentsUserData<XiumBrowserPhoneMotion>;
++  XiumBrowserPhoneMotion(WebContents* web_contents, uint64_t seed);
 +
 +  struct Orientation {
 +    double alpha;  // degrees
@@ -457,7 +457,7 @@ index 0000000000..c807de89a0
 +
 +}  // namespace content
 +
-+#endif  // CONTENT_BROWSER_GENERIC_SENSOR_FURY_PHONE_MOTION_H_
++#endif  // CONTENT_BROWSER_GENERIC_SENSOR_XIUMBROWSER_PHONE_MOTION_H_
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
 index 88a963d6f4..f72d3bb021 100644
 --- a/content/browser/web_contents/web_contents_impl.cc
@@ -465,17 +465,17 @@ index 88a963d6f4..f72d3bb021 100644
 @@ -109,6 +109,7 @@
  #include "content/browser/renderer_host/frame_tree_node.h"
  #include "content/browser/renderer_host/input/touch_emulator_impl.h"
- #include "components/fury/fury_config.h"
-+#include "content/browser/generic_sensor/fury_phone_motion.h"
+ #include "components/xiumbrowser/xiumbrowser_config.h"
++#include "content/browser/generic_sensor/xiumbrowser_phone_motion.h"
  #include "content/browser/renderer_host/media/media_stream_manager.h"
  #include "content/browser/renderer_host/navigation_entry_impl.h"
  #include "content/browser/renderer_host/navigation_request.h"
 @@ -8555,6 +8556,9 @@ void WebContentsImpl::DidNavigateMainFramePostCommit(
    // Patch 0132: a phone persona is driven by a finger (docs/18, step 4).
    if (is_primary_main_frame && !GetOuterWebContents()) {
-     FuryUpdateTouchFromMouse(render_frame_host->GetLastCommittedURL());
+     XiumBrowserUpdateTouchFromMouse(render_frame_host->GetLastCommittedURL());
 +    // Patch 0135: and it has the motion sensors a phone in a hand has.
-+    FuryPhoneMotion::UpdateForNavigation(
++    XiumBrowserPhoneMotion::UpdateForNavigation(
 +        this, render_frame_host->GetLastCommittedURL());
    }
  }

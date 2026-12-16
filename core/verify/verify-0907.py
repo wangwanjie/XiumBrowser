@@ -9,7 +9,7 @@ within a minute of creating a profile. Any page can fetch Docs Offline's
 page_embed_script.js; fingerprint-scan.com scores a "Chrome" without it.
 Checked here, with --disable-background-networking as the agent passes it:
 
-  * a new profile with a Fury config gets both, and a page sees Docs Offline;
+  * a new profile with a XiumBrowser config gets both, and a page sees Docs Offline;
   * they are recorded the way Chrome records them (from the Web Store,
     installed by default);
   * a phone persona gets neither (Chrome on Android has no extensions);

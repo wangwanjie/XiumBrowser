@@ -6,7 +6,7 @@ index 847ba42327..9d9043cc94 100644
    ]
  
    deps = [
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/content_settings/browser",
      "//components/content_settings/core/browser",
      "//components/content_settings/core/browser:cookie_settings",
@@ -18,7 +18,7 @@ index 3f87ec84fb..35e57fbbeb 100644
  
  #include "components/embedder_support/user_agent_utils.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <stdint.h>
  
@@ -31,7 +31,7 @@ index 3f87ec84fb..35e57fbbeb 100644
 +  // ExecutionContext::UserAgent(), which is what navigator.userAgent returns in
 +  // every context — main frame, worker, worklet. Overriding here keeps them
 +  // from ever disagreeing, which is the failure this patch exists to prevent.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> ua = config->GetString("navigator.userAgent")) {
 +      if (!ua->empty()) {
 +        return *ua;
@@ -57,8 +57,8 @@ index 3f87ec84fb..35e57fbbeb 100644
 +//
 +// Brand lists are all-or-nothing: a half-replaced list would mix a spoofed
 +// Chrome version with the real one.
-+void ApplyFuryMetadataOverrides(blink::UserAgentMetadata& metadata) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++void ApplyXiumBrowserMetadataOverrides(blink::UserAgentMetadata& metadata) {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config) {
 +    return;
 +  }
@@ -106,7 +106,7 @@ index 3f87ec84fb..35e57fbbeb 100644
 +      if (slash == std::string::npos || slash == 0 ||
 +          slash + 1 == entry.size()) {
 +        // Refuse the whole list rather than emit a partial one.
-+        LOG(ERROR) << "fury: malformed brand entry \"" << entry << "\" at "
++        LOG(ERROR) << "xiumbrowser: malformed brand entry \"" << entry << "\" at "
 +                   << path;
 +        return;
 +      }
@@ -129,7 +129,7 @@ index 3f87ec84fb..35e57fbbeb 100644
    }
  
    if (only_low_entropy_ch) {
-+    ApplyFuryMetadataOverrides(metadata);
++    ApplyXiumBrowserMetadataOverrides(metadata);
      return metadata;
    }
  
@@ -137,7 +137,7 @@ index 3f87ec84fb..35e57fbbeb 100644
    metadata.bitness = GetCpuBitness();
    metadata.wow64 = IsWoW64();
    metadata.platform_version = GetPlatformVersion();
-+  ApplyFuryMetadataOverrides(metadata);
++  ApplyXiumBrowserMetadataOverrides(metadata);
    return metadata;
  }
  

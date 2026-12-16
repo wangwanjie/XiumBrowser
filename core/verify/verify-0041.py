@@ -93,7 +93,7 @@ def main():
                      "default and localService all still the platform's own")
 
     # A filter that matches nothing.
-    with launch(CORE, {"speech": {"voices": ["Fury No Such Voice 4471"]}}) as s:
+    with launch(CORE, {"speech": {"voices": ["XiumBrowser No Such Voice 4471"]}}) as s:
         none = json.loads(s.js(READ))
         print(f"  filtered to a name nothing matches: {len(none)} voices")
         claims.check(len(none) == len(bare),

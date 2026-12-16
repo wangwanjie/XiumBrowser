@@ -26,12 +26,12 @@
 #
 # THREE switches, and the third one is not redundancy:
 #
-#   --fury-fp-fd            browser, POSIX     an inherited descriptor
-#   --fury-fp-file-handle   browser, Windows   an inherited HANDLE
-#   --fury-fp-handle        children, both     a shared memory region
+#   --xiumbrowser-fp-fd            browser, POSIX     an inherited descriptor
+#   --xiumbrowser-fp-file-handle   browser, Windows   an inherited HANDLE
+#   --xiumbrowser-fp-handle        children, both     a shared memory region
 #
 # The last two look interchangeable and are not. During the Windows launcher
-# port the carrier was about to be given the name --fury-fp-handle, which the
+# port the carrier was about to be given the name --xiumbrowser-fp-handle, which the
 # browser does not read in the browser process — its branch there reads the
 # other two — and which it then APPENDS itself, once per child, on top of a
 # switch that was already set. Every Windows profile would have launched with no
@@ -72,7 +72,7 @@
 # depends on it, while outerHeight - innerHeight is the OS tell. Phase 0
 # measured 143 px on a clean build against 87 px on real Chrome.
 #
-# The browser does the adding (RenderWidgetHostImpl::FuryWindowScreenRect): it
+# The browser does the adding (RenderWidgetHostImpl::XiumBrowserWindowScreenRect): it
 # tells every frame a window of the top-level page's viewport plus the chrome.
 # Until 24.10.2026 the renderer added the chrome to the frame's OWN innerHeight,
 # so an iframe reported its box plus the chrome (300x289 beside the page's
@@ -84,7 +84,7 @@
 # device-height, resolution and color are computed in media_values.cc straight
 # from ScreenInfo, never through Screen, so a persona's screen.width of 1920
 # sat beside matchMedia('(device-width: 1470px)') on this Mac. The "zero
-# differences" that retired 0100 below compared Fury and Chrome on ONE machine
+# differences" that retired 0100 below compared XiumBrowser and Chrome on ONE machine
 # with no persona screen — true, and not the question. Measured 27.09.2026 on
 # 0.2.2: fv.pro "screen is not real", iphey eagle + pineapple; both gone once
 # media_values.cc read the same config. verify-0020 checks the agreement.
@@ -148,7 +148,7 @@
 # opaque content; it never paints a single-colour glyph's interior another
 # colour and never moves a flat area. An unscaled drawImage of a decoded
 # <img> counts as an exact copy. Measured on the Windows box: with 2D noise
-# alone pixelscan says "No masking detected". fury_flat.h holds the rule.
+# alone pixelscan says "No masking detected". xiumbrowser_flat.h holds the rule.
 #
 # toBlob() was a hole until then: on the main thread it encodes progressively
 # from the source pixels and never reached ImageDataBuffer, so it returned the
@@ -209,7 +209,7 @@
 # The same rule for the one API that LISTS fonts: queryLocalFonts() after a
 # local-fonts grant handed out every installed family, hidden ones included,
 # while 0050/0051 made them measure absent (issue 33). The rule moves behind
-# fury_font_filter.h so both read one copy.
+# xiumbrowser_font_filter.h so both read one copy.
 0052-font-access-filter.patch
 
 # --- devices ----------------------------------------------------------------
@@ -221,7 +221,7 @@
 #
 # NOT NEEDED. Measured 02.08.2026 against real Chrome 150.0.7871.187 — the same
 # version this tree forks — with a fresh capture of both browsers:
-# baselines/chrome150-fresh.json and fury150-fresh.json. The probe covers 14
+# baselines/chrome150-fresh.json and xiumbrowser150-fresh.json. The probe covers 14
 # mime/codec pairs through BOTH canPlayType and MediaSource.isTypeSupported,
 # plus MediaRecorder's type list and a proprietary-codec flag. 28 fields. Zero
 # differences. H.264, AAC, HEVC, AV1, VP8, VP9, FLAC, Opus, Vorbis, Theora — all
@@ -255,7 +255,7 @@
 # target depends on the signature, was measured working without it).
 0064-no-widevine-signing.patch
 #
-# macOS: the CDM process runs in a helper of its own, "Fury Helper (Plugin)",
+# macOS: the CDM process runs in a helper of its own, "XiumBrowser Helper (Plugin)",
 # signed without library validation. Every other helper validates libraries,
 # so it may only load code with our Team ID, and the Widevine CDM is Google's
 # (EQHXZ8M8AV). Measured 18.11.2026 on the signed 0.5.7 and 0.6.0 cores: dlopen
@@ -369,7 +369,7 @@
 # So the patch also returns nullptr from GetGeolocationSystemPermissionManager()
 # when a position is configured, which makes that constructor take its other
 # branch and record kAllowed. Both decisions read the same predicate,
-# FuryLocationProvider::ConfiguredFix: on Apple the platform provider CHECKs the
+# XiumBrowserLocationProvider::ConfiguredFix: on Apple the platform provider CHECKs the
 # manager is present, and it is only unreachable because a custom provider
 # forces kCustomOnly. Suppress the manager without supplying a provider and the
 # browser crashes the first time a page asks where it is.
@@ -463,7 +463,7 @@
 # refuses to launch on a mismatch, which is the only answer that leaves the
 # data intact.
 #
-# --fury-oscrypt-fd on POSIX, --fury-oscrypt-file-handle on Windows, same
+# --xiumbrowser-oscrypt-fd on POSIX, --xiumbrowser-oscrypt-file-handle on Windows, same
 # reasoning as 0001 and the same naming rule. Unlike 0001 a missing key here is
 # NOT fatal: the profile falls back to this machine's own OS-crypt key, which
 # costs a cookie jar the browser discards and re-earns at the next login, where
@@ -658,7 +658,7 @@
 # --disable-quic in launcher.rs already lands on the identical field a patch
 # would set, so a patch here is redundant rather than wrong. What must NOT be
 # recorded is "we are at parity". We are not: real Chrome 150 negotiates HTTP/3
-# with any server that offers it, and Fury never does. That is a real, unfixed
+# with any server that offers it, and XiumBrowser never does. That is a real, unfixed
 # deviation, visible server-side to anyone advertising alt-svc and watching
 # whether the client ever upgrades.
 #
@@ -688,7 +688,7 @@
 # classic "Runtime.enable detection" does not reproduce.
 #
 # What DOES reproduce is timing, and it was measured again on 04.08.2026 in more
-# detail, because "about thirteen times" is a number you cannot act on. Fury 150,
+# detail, because "about thirteen times" is a number you cannot act on. XiumBrowser 150,
 # microseconds per console.debug, median of seven runs of four hundred
 # (tools/detect-suite/cdp-timing.py):
 #
@@ -711,7 +711,7 @@
 # So a patch here shrinks the tell and cannot close it, and a patch that applies
 # and still leaks is the exact failure mode this file exists to prevent. Not
 # written. Identical in real Chrome, so it detects a driven browser rather than
-# Fury — which is no comfort when the driven browser is the operator's.
+# XiumBrowser — which is no comfort when the driven browser is the operator's.
 #
 # The one substantive leak found is narrower: console serialisation of an Error
 # reads .stack, which runs the page's Error.prepareStackTrace. It cannot be
@@ -720,7 +720,7 @@
 # Blink-side valueSubtype override covers descriptionForError and NOT the
 # preview, so a patch there applies, compiles, links and still leaks. The only
 # layer covering both readers is v8/src/inspector, and //v8 is a separate
-# gclient project with no path to //components/fury: fury::FuryConfig::Get()
+# gclient project with no path to //components/xiumbrowser: xiumbrowser::XiumBrowserConfig::Get()
 # would not link, and no patch in this series touches v8/ today.
 #
 # So it needs either a v8 patch with its own config channel, or a decision that
@@ -729,7 +729,7 @@
 # file exists to prevent.
 # 0301-runtime-enable-detect.patch
 # Until this patch, LaunchRestrictions::lock_devtools was a hidden button.
-# launcher.rs pushed --fury-lock-devtools on every restricted launch; grep over
+# launcher.rs pushed --xiumbrowser-lock-devtools on every restricted launch; grep over
 # core/src returned zero occurrences of it. docs/04 insists the restriction must
 # be technical rather than a UI choice, and it was a UI choice — an operator
 # forbidden from taking a profile's data home could open DevTools and read the
@@ -796,8 +796,8 @@
 # DownloadPrefs / download-target problem and belongs to its own number.
 0303-data-export-lock.patch
 # Not a fingerprint vector and not a lock: how a launch is presented on the
-# machine. MCP's background start (fury_start_profile with background: true)
-# passes --fury-background-window, and every window of that browser then opens
+# machine. MCP's background start (xiumbrowser_start_profile with background: true)
+# passes --xiumbrowser-background-window, and every window of that browser then opens
 # without focus, at the bottom of the z-order on Windows, and refuses to raise
 # itself until the person first activates one. Here because it lives in the
 # same argv channel as 0302/0303 and touches no file a page can read.
@@ -839,13 +839,13 @@
 # chrome_product_full_name, chrome_mac_bundle_id and chrome_mac_creator_code,
 # and chrome/BUILD.gn derives the .app name, the framework name, the four helper
 # bundles and CFBundleIdentifier from those. No source file needs touching.
-# Measured after building: Fury.app, Fury Framework.framework, four Fury Helper
-# bundles, CFBundleName "Fury", CFBundleIdentifier dev.fury.core.
+# Measured after building: XiumBrowser.app, XiumBrowser Framework.framework, four XiumBrowser Helper
+# bundles, CFBundleName "XiumBrowser", CFBundleIdentifier cn.vanjay.XiumBrowser.core.
 #
 # THE ICONS ARE NOT IN THIS PATCH. They are PNGs and an .icns, and a quilt
 # series carrying binaries is one nobody can read or rebase — the same argument
 # link-widevine.sh makes for the CDM. core/build/link-icons.sh copies them out
-# of assets/ before a build, and skipping it produces a browser called Fury
+# of assets/ before a build, and skipping it produces a browser called XiumBrowser
 # wearing Chromium's icons, which is worse than either.
 #
 # NOTHING A PAGE CAN READ MOVES, and that was checked rather than assumed. The
@@ -891,7 +891,7 @@
 # the ping manager, notification telemetry and password protection all read.
 #
 # It sets a DEFAULT. A profile whose Preferences already carry
-# safebrowsing.enabled keeps its own value — Fury creates profiles fresh, so the
+# safebrowsing.enabled keeps its own value — XiumBrowser creates profiles fresh, so the
 # default is what every new one gets.
 0901-disable-google-services.patch
 #
@@ -911,17 +911,17 @@
 # AppController's own keep-alive; for a browser the agent started, that left a
 # second icon in the Dock and a profile the agent still counted as open, so a
 # team profile's session did not reach the server until something else closed
-# it. Reported 08.10.2026 by a tester with two identical Fury icons in his
+# it. Reported 08.10.2026 by a tester with two identical XiumBrowser icons in his
 # Dock, one of them a profile he had closed. The keep-alive is released once
 # the first window exists; nothing a page can observe changes. macOS only.
 0903-mac-quit-with-last-window.patch
 
 # The profile's name on the Windows taskbar: the window title ends with it
 # where Chromium puts its product name ("Inbox - kg-seo 1", seen in the
-# thumbnail and Alt+Tab), the group's display name is it, and a Fury
+# thumbnail and Alt+Tab), the group's display name is it, and a XiumBrowser
 # profile's window cannot be pinned -- a pinned window relaunches this
 # executable with no config, a profile with no persona and no proxy. Every
-# profile was "Fury" on the taskbar (tester, 12.10.2026). Windows only: the
+# profile was "XiumBrowser" on the taskbar (tester, 12.10.2026). Windows only: the
 # title code is under !IS_MAC and the rest is a _win.cc file. Reads
 # window.profileName, which the agent adds at launch; a config without it
 # changes nothing but the pinning. Since 22.11.2026 the macOS title carries
@@ -946,12 +946,12 @@
 # Google Docs Offline (preinstalled_extensions.cc, new profiles only) and
 # Chrome Web Store Payments (external_component_loader.cc, every start), both
 # from the Web Store and both behind GOOGLE_CHROME_BRANDING upstream, so a
-# Chromium-branded Fury never had them. Any page can fetch Docs Offline's
+# Chromium-branded XiumBrowser never had them. Any page can fetch Docs Offline's
 # page_embed_script.js; fingerprint-scan.com scores a "Chrome" without it
 # (+15 to its bot score, 05.12.2026, tools/detect-suite/checkers).
 # Third file: the agent's --disable-background-networking also switched off
 # the extension downloader (IsBackgroundUpdateAllowed), so neither install
-# could have arrived and Web Store extensions never updated. With a Fury
+# could have arrived and Web Store extensions never updated. With a XiumBrowser
 # config it is allowed; the requests leave through the profile's proxy like
 # everything else. Same install path, location and flags as Chrome's
 # (was_installed_by_default, from_webstore). Not for a phone persona; a
@@ -963,6 +963,6 @@
 # profile has Enhanced Safe Browsing on). As upstream reads it, that switch
 # also turns off every other extension: what the user installed from the Web
 # Store in that profile, and Docs Offline from 0907. Measured 05.12.2026 on
-# Windows: a profile with one Fury extension never got Docs Offline (145 s).
-# With a Fury config only --disable-extensions disables everything.
+# Windows: a profile with one XiumBrowser extension never got Docs Offline (145 s).
+# With a XiumBrowser config only --disable-extensions disables everything.
 0908-extensions-except-keeps-the-rest.patch

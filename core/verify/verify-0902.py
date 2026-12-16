@@ -64,7 +64,7 @@ PAGE = "https://example.com"
 
 # A cookie key on descriptor 4, the way the agent hands one over, so the
 # core never asks the keychain. Without it every launch here raised the
-# "Fury wants to use Chromium Safe Storage" prompt on the operator's screen,
+# "XiumBrowser wants to use Chromium Safe Storage" prompt on the operator's screen,
 # and "Always allow" could not stick: a freshly built core is ad-hoc signed
 # and is a new application to the keychain every time. Any 32 bytes will do;
 # nothing in this script reads a cookie.

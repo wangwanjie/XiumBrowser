@@ -29,7 +29,7 @@ index 5aab8bc930..5a1b15d385 100644
  
  #include "third_party/blink/renderer/core/inspector/locale_controller.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/i18n/icubridge/default_icu_locale.h"
  #include "base/i18n/tag_converters.h"
@@ -56,7 +56,7 @@ index 5aab8bc930..5a1b15d385 100644
 +  // holds an override, and DevTools is entitled to take one later. This is the
 +  // embedder's own starting value, so it becomes what SetLocaleOverride("")
 +  // restores to — which is why embedder_locale_ is rewritten with it.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> locale = config->GetString("locale.locale")) {
 +      if (!locale->empty()) {
 +        // A locale that does not parse would leave the process on the host's,
@@ -69,7 +69,7 @@ index 5aab8bc930..5a1b15d385 100644
 +        std::optional<base::i18n::LanguageTag> tag =
 +            base::i18n::GetLanguageTagFromString(*locale);
 +        if (!tag) {
-+          LOG(ERROR) << "fury: invalid locale " << *locale;
++          LOG(ERROR) << "xiumbrowser: invalid locale " << *locale;
 +          return;
 +        }
 +        base::AutoLock locker(instance().lock_);

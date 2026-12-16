@@ -17,8 +17,8 @@ TARGET="${1:?usage: build.sh <macos-arm64|macos-x64|windows-x64>}"
 # `.noindex` is not decoration: it is the only thing measured to work.
 #
 # ninja writes the five helper applications as standalone bundles beside
-# Fury.app, so a machine that builds ends up with "Fury Helper", "Fury Helper
-# (GPU)" and two things called "Fury" in Spotlight, none of which anybody can
+# XiumBrowser.app, so a machine that builds ends up with "XiumBrowser Helper", "XiumBrowser Helper
+# (GPU)" and two things called "XiumBrowser" in Spotlight, none of which anybody can
 # usefully open. A directory whose name ends in .noindex is excluded from the
 # index — the mechanism Xcode uses for DerivedData — and it was checked the same
 # way everything else here is: two identical bundles, one in a plain directory
@@ -70,14 +70,14 @@ case "$TARGET" in
       exit 1 ;;
     esac
 
-    # Fury's icons into the tree, every time. Nothing did this on Windows until
+    # XiumBrowser's icons into the tree, every time. Nothing did this on Windows until
     # 0.2.4: link-icons.sh is macOS-only, so every Windows core wore Chromium's
     # icon on the taskbar. Cheap and idempotent -- the files are regenerated
     # from assets/icon.png and ninja only relinks what they feed.
-    echo "==> Fury icons (link-icons-windows.ps1)"
+    echo "==> XiumBrowser icons (link-icons-windows.ps1)"
     powershell.exe -NoProfile -ExecutionPolicy Bypass \
       -File "$(cygpath -w "$CORE_DIR/build/link-icons-windows.ps1")" || {
-      echo "!! could not put Fury's icons into the tree; refusing to build a Chromium-branded core" >&2
+      echo "!! could not put XiumBrowser's icons into the tree; refusing to build a Chromium-branded core" >&2
       exit 1
     }
 
@@ -178,7 +178,7 @@ cp "$ARGS_FILE" "$SRC/$OUT/args.gn"
 # that points at it. It is not written into core/args/ because it is a path
 # on one machine; it comes from the environment:
 #
-#     FURY_MAC_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+#     XIUMBROWSER_MAC_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
 #         core/build/build.sh macos-arm64-16gb
 #
 # Through a link inside the output directory, not by its own path: gn refuses
@@ -186,20 +186,20 @@ cp "$ARGS_FILE" "$SRC/$OUT/args.gn"
 # at build/config/mac/BUILD.gn's exc.defs), which is the reason Chromium's
 # own SDK lookup leaves links under sdk/xcode_links/ in the first place. The
 # link a build leaves there says which SDK it used last.
-if [ -n "${FURY_MAC_SDK:-}" ]; then
-  [ -d "$FURY_MAC_SDK" ] || { echo "!! FURY_MAC_SDK is not a directory: $FURY_MAC_SDK" >&2; exit 1; }
-  sdk_name="$(basename "$FURY_MAC_SDK")"
+if [ -n "${XIUMBROWSER_MAC_SDK:-}" ]; then
+  [ -d "$XIUMBROWSER_MAC_SDK" ] || { echo "!! XIUMBROWSER_MAC_SDK is not a directory: $XIUMBROWSER_MAC_SDK" >&2; exit 1; }
+  sdk_name="$(basename "$XIUMBROWSER_MAC_SDK")"
   mkdir -p "$SRC/$OUT/sdk/xcode_links"
-  ln -sfn "$FURY_MAC_SDK" "$SRC/$OUT/sdk/xcode_links/$sdk_name"
-  echo "==> pinning the macOS SDK to $FURY_MAC_SDK"
+  ln -sfn "$XIUMBROWSER_MAC_SDK" "$SRC/$OUT/sdk/xcode_links/$sdk_name"
+  echo "==> pinning the macOS SDK to $XIUMBROWSER_MAC_SDK"
   printf '\nmac_sdk_path = "//%s/sdk/xcode_links/%s"\n' "$OUT" "$sdk_name" >> "$SRC/$OUT/args.gn"
 fi
 
 # Ask Spotlight to skip the build directory.
 #
 # ninja writes the five helper applications as standalone bundles beside
-# Fury.app before copying them into the framework, so a machine that builds ends
-# up with "Fury Helper", "Fury Helper (GPU)" and two things called "Fury" in
+# XiumBrowser.app before copying them into the framework, so a machine that builds ends
+# up with "XiumBrowser Helper", "XiumBrowser Helper (GPU)" and two things called "XiumBrowser" in
 # search — none of which anybody can usefully open.
 #
 # .metadata_never_index is the documented way to ask, and on macOS 26 it does
@@ -315,9 +315,9 @@ if [ "$TARGET" = "macos-arm64" ] && [ -d "$SRC/out/macos-x64.noindex" ]; then
 Both macOS slices present. Merge them with Chromium's own universalizer:
 
   python3 "$SRC/chrome/installer/mac/universalizer.py" \\
-    "$SRC/out/macos-arm64.noindex/Fury.app" \\
-    "$SRC/out/macos-x64.noindex/Fury.app" \\
-    "$SRC/out/macos-universal.noindex/Fury.app"
+    "$SRC/out/macos-arm64.noindex/XiumBrowser.app" \\
+    "$SRC/out/macos-x64.noindex/XiumBrowser.app" \\
+    "$SRC/out/macos-universal.noindex/XiumBrowser.app"
 
 NOT lipo on the main executable. That advice used to be here and it is wrong
 for this bundle: lipo would merge one 76 KB launcher and leave the 540 MB

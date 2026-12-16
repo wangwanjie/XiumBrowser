@@ -8,7 +8,7 @@ index 3921d014f2..2d201ec0ed 100644
        prefs::kSafeBrowsingEsbProtegoPingWithoutTokenLastLogTime, base::Time());
 +  // Patch 0901. Off by default, which is one line and two separate wins.
 +  //
-+  // It is the last endpoint the browser still contacts on its own with Fury's
++  // It is the last endpoint the browser still contacts on its own with XiumBrowser's
 +  // launch flags, and it contacts it on every download: the client report goes
 +  // to a hardcoded sb-ssl.google.com URL, not through anything an API key gates.
 +  // For a browser whose entire premise is that traffic leaves through the
@@ -30,7 +30,7 @@ index 3921d014f2..2d201ec0ed 100644
 +  // vector, no traffic.
 +  //
 +  // A DEFAULT, which is what this registration sets. A profile whose Preferences
-+  // file already carries safebrowsing.enabled keeps its own value; Fury creates
++  // file already carries safebrowsing.enabled keeps its own value; XiumBrowser creates
 +  // profiles fresh, so the default is what every new one gets, and that is the
 +  // case this has to be right for.
    registry->RegisterBooleanPref(

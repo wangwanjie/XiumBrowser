@@ -6,7 +6,7 @@ index f5c0db2d1b..447c898d97 100644
  #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
  
  #include "base/system/sys_info.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  
  namespace blink {
  
@@ -23,7 +23,7 @@ index f5c0db2d1b..447c898d97 100644
 +  // than Chrome's. anti.bot times it against navigator.product in a loop
 +  // (10.12.2026).
 +  static const std::optional<int> cores = [] {
-+    const fury::FuryConfig* config = fury::FuryConfig::Get();
++    const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +    return config ? config->GetInt("navigator.hardwareConcurrency")
 +                  : std::nullopt;
 +  }();

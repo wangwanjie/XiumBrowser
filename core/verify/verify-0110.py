@@ -41,11 +41,11 @@ KEY_A = bytes(range(32))
 KEY_B = bytes(range(100, 132))
 
 # Distinctive enough to grep the database for.
-COOKIE_VALUE = "fury-verify-0110-plaintext-marker"
+COOKIE_VALUE = "xiumbrowser-verify-0110-plaintext-marker"
 
 SET = """
 (async () => {
-  document.cookie = 'furyverify=%s; path=/; max-age=86400';
+  document.cookie = 'xiumbrowserverify=%s; path=/; max-age=86400';
   return document.cookie;
 })()
 """ % COOKIE_VALUE
@@ -60,7 +60,7 @@ def cookies_file(profile):
 def main():
     claims = Claims("0110 — a cookie key that travels with the profile", CORE)
 
-    profile = tempfile.mkdtemp(prefix="fury-verify-0110-")
+    profile = tempfile.mkdtemp(prefix="xiumbrowser-verify-0110-")
     try:
         with launch(CORE, None, os_crypt_key=KEY_A, user_data_dir=profile) as s:
             wrote = s.js(SET)

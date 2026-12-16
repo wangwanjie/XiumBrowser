@@ -6,8 +6,8 @@ index e2a22f203b..cb534617eb 100644
  
  #include "third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h"
  
-+#include "components/fury/fury_noise.h"
-+#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
 +
  #include "base/location.h"
  #include "base/metrics/histogram_functions.h"
@@ -16,18 +16,18 @@ index e2a22f203b..cb534617eb 100644
  
  CanvasAsyncBlobCreator::~CanvasAsyncBlobCreator() = default;
  
-+void CanvasAsyncBlobCreator::FuryApplyNoise(bool wanted,
++void CanvasAsyncBlobCreator::XiumBrowserApplyNoise(bool wanted,
 +                                            const Vector<gfx::Rect>& mask) {
 +  uint64_t seed = 0;
 +  if (!wanted || !static_bitmap_image_loaded_ ||
-+      !fury::GetCanvasNoiseSeed(&seed)) {
++      !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
 +    return;
 +  }
-+  if (!fury_flat::NoiseForEncoder(seed, src_data_, fury_noised_pixels_,
++  if (!xiumbrowser_flat::NoiseForEncoder(seed, src_data_, xiumbrowser_noised_pixels_,
 +                                  base::span(mask))) {
 +    return;
 +  }
-+  src_data_.reset(src_data_.info(), fury_noised_pixels_.data(),
++  src_data_.reset(src_data_.info(), xiumbrowser_noised_pixels_.data(),
 +                  src_data_.rowBytes());
 +}
 +
@@ -50,7 +50,7 @@ index 625c3204a0..94fbfd70fd 100644
  class CORE_EXPORT CanvasAsyncBlobCreator
      : public GarbageCollected<CanvasAsyncBlobCreator> {
   public:
-+  // Fury: perturbs the pixels about to be encoded, once, before any of the
++  // XiumBrowser: perturbs the pixels about to be encoded, once, before any of the
 +  // three encoding paths (in-thread, off-thread, progressive idle) runs. Must
 +  // be called before ScheduleAsyncBlobCreation().
 +  //
@@ -59,8 +59,8 @@ index 625c3204a0..94fbfd70fd 100644
 +  // real pixels while toDataURL() of the same canvas was noised — the real
 +  // rendering, and a contradiction to go with it.
 +  // `mask` is where the canvas was drawn platform-dependently (see
-+  // CanvasRenderingContextHost::FuryNoiseMask).
-+  void FuryApplyNoise(bool wanted, const Vector<gfx::Rect>& mask);
++  // CanvasRenderingContextHost::XiumBrowserNoiseMask).
++  void XiumBrowserApplyNoise(bool wanted, const Vector<gfx::Rect>& mask);
 +
    // This enum is used to back an UMA histogram, and should therefore be treated
    // as append-only. Idle tasks are not implemented for some image types.
@@ -69,8 +69,8 @@ index 625c3204a0..94fbfd70fd 100644
    // see comment above the implementation of ScheduleAsyncBlobCreation.
    sk_sp<SkImage> skia_image_;
    SkPixmap src_data_;  // Holds a raw pointer owned by `skia_ìmage`.
-+  // When noised, src_data_ points here instead. See FuryApplyNoise().
-+  Vector<uint8_t> fury_noised_pixels_;
++  // When noised, src_data_ points here instead. See XiumBrowserApplyNoise().
++  Vector<uint8_t> xiumbrowser_noised_pixels_;
    std::unique_ptr<ImageEncoder> encoder_;
    Vector<unsigned char> encoded_image_;
    int num_rows_completed_;
@@ -90,7 +90,7 @@ index 8863f81607..8e3a4b2462 100644
    bool IsRenderingContext2D() const;
    bool IsImageBitmapRenderingContext() const;
  
-+  // Fury: whether a readback of this canvas should carry the profile's noise.
++  // XiumBrowser: whether a readback of this canvas should carry the profile's noise.
 +  //
 +  // Noise hides what a machine renders its own way: text, curves, anything
 +  // antialiased, scaled or blurred. A solid rectangle filled with a known
@@ -101,7 +101,7 @@ index 8863f81607..8e3a4b2462 100644
 +  // both flagged us for exactly that, and neither flags a real Chrome.
 +  //
 +  // So a 2D canvas is noised only once something platform-dependent has been
-+  // drawn on it (Canvas2DRecorderContext::FuryNoteDraw decides), until the
++  // drawn on it (Canvas2DRecorderContext::XiumBrowserNoteDraw decides), until the
 +  // context is reset, and only where it was drawn: `area` is the draw's dirty
 +  // rectangle in canvas pixels. anti.bot draws a scene of exact solid, copied
 +  // and patterned cells next to cells of text, computes the exact cells in
@@ -109,40 +109,40 @@ index 8863f81607..8e3a4b2462 100644
 +  // noise over the whole canvas gave us 753 (10.12.2026). Every other context
 +  // -- WebGL, WebGPU, bitmaprenderer -- is GPU output through and through and
 +  // keeps its noise everywhere.
-+  void FuryNoteDraw(bool platform_dependent, const gfx::Rect& area) {
++  void XiumBrowserNoteDraw(bool platform_dependent, const gfx::Rect& area) {
 +    if (!platform_dependent || area.IsEmpty()) {
 +      return;
 +    }
-+    for (const gfx::Rect& r : fury_dirty_) {
++    for (const gfx::Rect& r : xiumbrowser_dirty_) {
 +      if (r.Contains(area)) {
 +        return;
 +      }
 +    }
-+    if (fury_dirty_.size() >= kFuryMaxDirtyRects) {
++    if (xiumbrowser_dirty_.size() >= kXiumBrowserMaxDirtyRects) {
 +      // Past this many, one rectangle around all of them: more noise than
 +      // needed, never less.
 +      gfx::Rect all = area;
-+      for (const gfx::Rect& r : fury_dirty_) {
++      for (const gfx::Rect& r : xiumbrowser_dirty_) {
 +        all.Union(r);
 +      }
-+      fury_dirty_.clear();
-+      fury_dirty_.push_back(all);
++      xiumbrowser_dirty_.clear();
++      xiumbrowser_dirty_.push_back(all);
 +      return;
 +    }
-+    fury_dirty_.push_back(area);
++    xiumbrowser_dirty_.push_back(area);
 +  }
-+  void FuryResetDraws() { fury_dirty_.clear(); }
-+  bool FuryWantsCanvasNoise() const {
-+    return !IsRenderingContext2D() || !fury_dirty_.empty();
++  void XiumBrowserResetDraws() { xiumbrowser_dirty_.clear(); }
++  bool XiumBrowserWantsCanvasNoise() const {
++    return !IsRenderingContext2D() || !xiumbrowser_dirty_.empty();
 +  }
 +  // Whether anything platform-dependent reached `rect` of this canvas, for a
 +  // copy of it drawn elsewhere: drawImage() or a pattern of a clean canvas is
 +  // as exact as the canvas.
-+  bool FuryDirtyIn(const gfx::Rect& rect) const {
++  bool XiumBrowserDirtyIn(const gfx::Rect& rect) const {
 +    if (!IsRenderingContext2D()) {
 +      return true;
 +    }
-+    for (const gfx::Rect& r : fury_dirty_) {
++    for (const gfx::Rect& r : xiumbrowser_dirty_) {
 +      if (r.Intersects(rect)) {
 +        return true;
 +      }
@@ -150,11 +150,11 @@ index 8863f81607..8e3a4b2462 100644
 +    return false;
 +  }
 +  // Where a readback of this canvas is noised, in canvas pixels.
-+  Vector<gfx::Rect> FuryNoiseMask() const {
++  Vector<gfx::Rect> XiumBrowserNoiseMask() const {
 +    if (!IsRenderingContext2D()) {
 +      return {gfx::Rect(Size())};
 +    }
-+    return fury_dirty_;
++    return xiumbrowser_dirty_;
 +  }
 +
    PlainTextPainter& GetPlainTextPainter();
@@ -164,8 +164,8 @@ index 8863f81607..8e3a4b2462 100644
  
   private:
  
-+  static constexpr wtf_size_t kFuryMaxDirtyRects = 64;
-+  Vector<gfx::Rect> fury_dirty_;
++  static constexpr wtf_size_t kXiumBrowserMaxDirtyRects = 64;
++  Vector<gfx::Rect> xiumbrowser_dirty_;
    bool did_record_canvas_size_to_uma_ = false;
    HostType host_type_ = HostType::kNone;
    RasterModeHint preferred_2d_raster_mode_ = RasterModeHint::kPreferCPU;
@@ -177,8 +177,8 @@ index 5d9d963d79..09e95960ad 100644
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
        return String("data:,");
-+    if (FuryWantsCanvasNoise()) {
-+      data_buffer->ApplyFuryNoise(FuryNoiseMask());
++    if (XiumBrowserWantsCanvasNoise()) {
++      data_buffer->ApplyXiumBrowserNoise(XiumBrowserNoiseMask());
 +    }
  
      String data_url = data_buffer->ToDataURL(encoding_mime_type, quality);
@@ -187,7 +187,7 @@ index 5d9d963d79..09e95960ad 100644
          image_bitmap, options,
          CanvasAsyncBlobCreator::kHTMLCanvasToBlobCallback, callback, start_time,
          GetExecutionContext());
-+    async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    async_creator->XiumBrowserApplyNoise(XiumBrowserWantsCanvasNoise(), XiumBrowserNoiseMask());
    }
  
    if (async_creator) {
@@ -199,7 +199,7 @@ index 2cbd037a2b..a1b4b3cb40 100644
      return;
  
    image_->SetOriginClean(!image->WouldTaintOrigin());
-+  fury_exact_ = input->IsBitmapImage() && !parsed_options.should_scale_input;
++  xiumbrowser_exact_ = input->IsBitmapImage() && !parsed_options.should_scale_input;
    UpdateImageBitmapMemoryUsage();
  }
  
@@ -207,8 +207,8 @@ index 2cbd037a2b..a1b4b3cb40 100644
      return;
  
    image_->SetOriginClean(canvas->OriginClean());
-+  fury_exact_ = !parsed_options.should_scale_input &&
-+                !canvas->FuryDirtyIn(parsed_options.crop_rect);
++  xiumbrowser_exact_ = !parsed_options.should_scale_input &&
++                !canvas->XiumBrowserDirtyIn(parsed_options.crop_rect);
    UpdateImageBitmapMemoryUsage();
  }
  
@@ -216,8 +216,8 @@ index 2cbd037a2b..a1b4b3cb40 100644
    if (!image_)
      return;
    image_->SetOriginClean(offscreen_canvas->OriginClean());
-+  fury_exact_ = !parsed_options.should_scale_input &&
-+                !offscreen_canvas->FuryDirtyIn(parsed_options.crop_rect);
++  xiumbrowser_exact_ = !parsed_options.should_scale_input &&
++                !offscreen_canvas->XiumBrowserDirtyIn(parsed_options.crop_rect);
    UpdateImageBitmapMemoryUsage();
  }
  
@@ -225,7 +225,7 @@ index 2cbd037a2b..a1b4b3cb40 100644
    if (!image_)
      return;
  
-+  fury_exact_ = !parsed_options.should_scale_input;
++  xiumbrowser_exact_ = !parsed_options.should_scale_input;
    UpdateImageBitmapMemoryUsage();
  }
  
@@ -233,7 +233,7 @@ index 2cbd037a2b..a1b4b3cb40 100644
      return;
  
    image_->SetOriginClean(bitmap->OriginClean());
-+  fury_exact_ = bitmap->FuryExact() && !parsed_options.should_scale_input;
++  xiumbrowser_exact_ = bitmap->XiumBrowserExact() && !parsed_options.should_scale_input;
    UpdateImageBitmapMemoryUsage();
  }
  
@@ -246,14 +246,14 @@ index 046bab1bcc..78fa7974a6 100644
    bool IsNeutered() const override { return is_neutered_; }
    bool OriginClean() const { return image_->OriginClean(); }
 +
-+  // Fury: whether these pixels are the same on every machine -- an unscaled
++  // XiumBrowser: whether these pixels are the same on every machine -- an unscaled
 +  // copy of ImageData, of a decoded raster image, of another such bitmap, or
 +  // of a canvas nothing platform-dependent was drawn on where the bitmap
 +  // reads it. A 2D canvas copies such a bitmap with drawImage as exactly as
 +  // the canvas itself, and noises it no more (see Canvas2DRecorderContext::
-+  // FuryExactSource). anti.bot checks that path pixel for pixel: a clean
++  // XiumBrowserExactSource). anti.bot checks that path pixel for pixel: a clean
 +  // canvas, createImageBitmap, drawImage, getImageData (10.12.2026).
-+  bool FuryExact() const { return fury_exact_; }
++  bool XiumBrowserExact() const { return xiumbrowser_exact_; }
    bool IsPremultiplied() const { return image_->IsPremultiplied(); }
    ImageOrientationEnum ImageOrientation() const {
      return image_->Orientation().Orientation();
@@ -261,7 +261,7 @@ index 046bab1bcc..78fa7974a6 100644
        CrossThreadOnceFunction<void(sk_sp<SkImage>, const ImageOrientationEnum)>
            callback);
    scoped_refptr<StaticBitmapImage> image_;
-+  bool fury_exact_ = false;
++  bool xiumbrowser_exact_ = false;
    bool is_neutered_ = false;
    int32_t memory_usage_ = 0;
    NO_UNIQUE_ADDRESS V8ExternalMemoryAccounterBase external_memory_accounter_;
@@ -273,7 +273,7 @@ index c312b115c9..3b4eebc645 100644
      auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
          image_bitmap, options, function_type, start_time, execution_context,
          resolver);
-+    async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    async_creator->XiumBrowserApplyNoise(XiumBrowserWantsCanvasNoise(), XiumBrowserNoiseMask());
      async_creator->ScheduleAsyncBlobCreation(options->quality());
      return resolver->Promise();
    }
@@ -285,8 +285,8 @@ index eaa71b910d..91c3f0ebbe 100644
  
  #include <inttypes.h>
  
-+#include "components/fury/fury_noise.h"
-+#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
 +
  #include <cmath>
  #include <cstdint>
@@ -312,14 +312,14 @@ index eaa71b910d..91c3f0ebbe 100644
 +    // Only once something platform-dependent has been drawn, and only where:
 +    // a canvas holding nothing but solid rects reads back the same on every
 +    // machine, and noise there is what gives us away. See
-+    // CanvasRenderingContextHost::FuryWantsCanvasNoise.
++    // CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise.
 +    uint64_t noise_seed = 0;
-+    CanvasRenderingContextHost* fury_host = GetCanvasRenderingContextHost();
-+    if (fury::GetCanvasNoiseSeed(&noise_seed) &&
-+        (!fury_host || fury_host->FuryWantsCanvasNoise())) {
++    CanvasRenderingContextHost* xiumbrowser_host = GetCanvasRenderingContextHost();
++    if (xiumbrowser::GetCanvasNoiseSeed(&noise_seed) &&
++        (!xiumbrowser_host || xiumbrowser_host->XiumBrowserWantsCanvasNoise())) {
 +      SkPixmap out = image_data->GetSkPixmap();
 +      // The region with a one-pixel margin, clipped to the canvas, read
-+      // PREMULTIPLIED from the same snapshot and noised there (fury_flat.h).
++      // PREMULTIPLIED from the same snapshot and noised there (xiumbrowser_flat.h).
 +      // Only the pixels the noise moved are written over what the browser
 +      // already read into the ImageData, converted the way toDataURL's
 +      // encoder path converts the same noised pixels, so the two agree byte
@@ -346,8 +346,8 @@ index eaa71b910d..91c3f0ebbe 100644
 +                premul, original.data(), premul_row_bytes, ox, oy)) {
 +          Vector<uint8_t> noised_premul = original;
 +          const Vector<gfx::Rect> mask =
-+              fury_host ? fury_host->FuryNoiseMask() : Vector<gfx::Rect>();
-+          fury_flat::ApplyEdgeNoise(noise_seed, base::span(original),
++              xiumbrowser_host ? xiumbrowser_host->XiumBrowserNoiseMask() : Vector<gfx::Rect>();
++          xiumbrowser_flat::ApplyEdgeNoise(noise_seed, base::span(original),
 +                                    base::span(noised_premul),
 +                                    premul_row_bytes, ox, oy, ow, oh, ix, iy,
 +                                    iw, ih, cw, ch, /*bgra=*/false,
@@ -358,7 +358,7 @@ index eaa71b910d..91c3f0ebbe 100644
 +              static_cast<uint8_t*>(out.writable_addr()) +
 +              static_cast<size_t>(iy - sy) * out.rowBytes() +
 +              static_cast<size_t>(ix - sx) * 4);
-+          fury_flat::WriteNoised(
++          xiumbrowser_flat::WriteNoised(
 +              base::span(original), base::span(noised_premul),
 +              premul_row_bytes, ix - ox, iy - oy, iw, ih, dst, out.rowBytes(),
 +              out.alphaType() != kPremul_SkAlphaType);
@@ -376,10 +376,10 @@ index 96cee8f261..fb28546552 100644
  #include "third_party/blink/renderer/platform/fonts/font_description.h"
  #include "third_party/blink/renderer/platform/geometry/skia_geometry_utils.h"
  #include "third_party/blink/renderer/platform/geometry/stroke_data.h"
-+#include "components/fury/fury_noise.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
 +#include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
  #include "third_party/blink/renderer/platform/graphics/bitmap_image.h"
-+#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
 +#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
  #include "third_party/blink/renderer/platform/graphics/blend_mode.h"
  #include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
@@ -410,7 +410,7 @@ index 96cee8f261..fb28546552 100644
 +  // A reset canvas — reset(), or width/height assigned — is blank again, and
 +  // whatever was drawn before no longer reaches a readback.
 +  if (CanvasRenderingContextHost* host = GetCanvasRenderingContextHost()) {
-+    host->FuryResetDraws();
++    host->XiumBrowserResetDraws();
 +  }
  }
  
@@ -419,7 +419,7 @@ index 96cee8f261..fb28546552 100644
    }
  }
  
-+void Canvas2DRecorderContext::FuryNoteDraw(
++void Canvas2DRecorderContext::XiumBrowserNoteDraw(
 +    const CanvasRenderingContext2DState& state,
 +    CanvasRenderingContext2DState::PaintType paint_type,
 +    CanvasPerformanceMonitor::DrawType draw_type,
@@ -434,7 +434,7 @@ index 96cee8f261..fb28546552 100644
 +  if (draw_type == DrawType::kImageData) {
 +    // putImageData: the page's own bytes, copied.
 +    platform_dependent = false;
-+  } else if (draw_type == DrawType::kImage && fury_exact_image_draw_) {
++  } else if (draw_type == DrawType::kImage && xiumbrowser_exact_image_draw_) {
 +    // An unscaled raster copy (drawImage decided that) stays exact only under
 +    // the same conditions as a solid rect: a pixel-aligned translation at
 +    // most, nothing blurred, nothing blended in.
@@ -453,14 +453,14 @@ index 96cee8f261..fb28546552 100644
 +    // antialiased edge, blend, gradient, shadow or filter is rasteriser
 +    // arithmetic, and that differs between machines.
 +    //
-+    // A pattern of an exact source (CanvasPattern::FuryExact) with no
++    // A pattern of an exact source (CanvasPattern::XiumBrowserExact) with no
 +    // transform of its own but a pixel-aligned translation is a tiled copy,
 +    // and as exact as drawImage of the same source; anti.bot fills a cell
 +    // that way and checks every pixel (10.12.2026).
 +    const CanvasStyle& style = state.Style(paint_type);
 +    const CanvasPattern* pattern = style.GetCanvasPattern();
 +    const bool exact_pattern =
-+        pattern && pattern->FuryExact() &&
++        pattern && pattern->XiumBrowserExact() &&
 +        pattern->GetTransform().IsIdentityOrTranslation() &&
 +        pattern->GetTransform().E() == std::round(pattern->GetTransform().E()) &&
 +        pattern->GetTransform().F() == std::round(pattern->GetTransform().F());
@@ -499,18 +499,18 @@ index 96cee8f261..fb28546552 100644
 +      return;
 +    }
 +  }
-+  host->FuryNoteDraw(true, gfx::SkIRectToRect(area));
++  host->XiumBrowserNoteDraw(true, gfx::SkIRectToRect(area));
 +}
 +
 +// static
-+bool Canvas2DRecorderContext::FuryExactSource(CanvasImageSource* source,
++bool Canvas2DRecorderContext::XiumBrowserExactSource(CanvasImageSource* source,
 +                                              Image* image,
 +                                              const gfx::Rect& source_rect) {
 +  if (source->IsImageElement()) {
 +    return image && image->IsBitmapImage();
 +  }
 +  if (source->IsImageBitmap()) {
-+    return static_cast<ImageBitmap*>(source)->FuryExact();
++    return static_cast<ImageBitmap*>(source)->XiumBrowserExact();
 +  }
 +  if (source->IsCanvasElement() || source->IsOffscreenCanvas()) {
 +    // Both are CanvasRenderingContextHosts, which is where the noise keeps
@@ -518,16 +518,16 @@ index 96cee8f261..fb28546552 100644
 +    auto* host = static_cast<CanvasRenderingContextHost*>(source);
 +    if (!host->IsRenderingContext2D() && host->RenderingContext()) {
 +      // WebGL, WebGPU, bitmaprenderer: the copy already carries the noise
-+      // the canvas's own readback does (FuryNoisedGpuCanvas).
++      // the canvas's own readback does (XiumBrowserNoisedGpuCanvas).
 +      return true;
 +    }
-+    return !host->FuryDirtyIn(source_rect);
++    return !host->XiumBrowserDirtyIn(source_rect);
 +  }
 +  return false;
 +}
 +
 +// static
-+scoped_refptr<Image> Canvas2DRecorderContext::FuryNoisedGpuCanvas(
++scoped_refptr<Image> Canvas2DRecorderContext::XiumBrowserNoisedGpuCanvas(
 +    CanvasImageSource* source,
 +    scoped_refptr<Image> image) {
 +  // A WebGL canvas drawn into a 2D one is the same picture readPixels returns,
@@ -535,11 +535,11 @@ index 96cee8f261..fb28546552 100644
 +  // then drawImage and getImageData, pixel for pixel. Ours differed in 803
 +  // (10.12.2026): readPixels carried WebGL's noise, the copy carried the real
 +  // pixels and then the 2D canvas's own noise. So the copy is noised as
-+  // readPixels is, once, and FuryExactSource keeps the 2D noise off it.
++  // readPixels is, once, and XiumBrowserExactSource keeps the 2D noise off it.
 +  uint64_t seed = 0;
 +  if (!image || !image->IsStaticBitmapImage() ||
 +      !(source->IsCanvasElement() || source->IsOffscreenCanvas()) ||
-+      !fury::GetCanvasNoiseSeed(&seed)) {
++      !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
 +    return image;
 +  }
 +  auto* host = static_cast<CanvasRenderingContextHost*>(source);
@@ -561,7 +561,7 @@ index 96cee8f261..fb28546552 100644
 +    return image;
 +  }
 +  Vector<uint8_t> noised = original;
-+  fury_flat::ApplyEdgeNoise(seed, base::span(original), base::span(noised),
++  xiumbrowser_flat::ApplyEdgeNoise(seed, base::span(original), base::span(noised),
 +                            row_bytes, 0, 0, w, h, 0, 0, w, h, w, h,
 +                            /*bgra=*/false, /*opaque_blends=*/false);
 +  if (noised == original) {
@@ -583,7 +583,7 @@ index 96cee8f261..fb28546552 100644
      if (!image || !image->width() || !image->height()) {
        return;
      }
-+    image = FuryNoisedGpuCanvas(image_source, std::move(image));
++    image = XiumBrowserNoisedGpuCanvas(image_source, std::move(image));
    }
  
    // The dest rect is filled in as zero for invalid images if unspecified, but
@@ -599,13 +599,13 @@ index 96cee8f261..fb28546552 100644
 +  // pixelscan said "Masking detected" (29.09.2026). The same holds for a
 +  // canvas where nothing platform-dependent was drawn in the part copied:
 +  // anti.bot copies one clean canvas onto another and checks every pixel
-+  // (10.12.2026), also through createImageBitmap (ImageBitmap::FuryExact). A
++  // (10.12.2026), also through createImageBitmap (ImageBitmap::XiumBrowserExact). A
 +  // video or frame source still counts, and so does a canvas or bitmap where
 +  // text or curves were drawn: their pixels were never noised, and copying
 +  // them unnoised would be a way around the noise. So does SVG, which renders
 +  // text with the machine's fonts, and any scaling.
-+  fury_exact_image_draw_ =
-+      FuryExactSource(image_source, image.get(),
++  xiumbrowser_exact_image_draw_ =
++      XiumBrowserExactSource(image_source, image.get(),
 +                      gfx::ToEnclosingRect(src_rect)) &&
 +      src_rect.size() == dst_rect.size() &&
 +      src_rect.x() == std::round(src_rect.x()) &&
@@ -622,7 +622,7 @@ index 96cee8f261..fb28546552 100644
        image_source->IsOpaque() ? CanvasRenderingContext2DState::kOpaqueImage
                                 : CanvasRenderingContext2DState::kNonOpaqueImage,
        CanvasPerformanceMonitor::DrawType::kImage);
-+  fury_exact_image_draw_ = false;
++  xiumbrowser_exact_image_draw_ = false;
  }
  
  bool Canvas2DRecorderContext::RectContainsTransformedRect(
@@ -631,20 +631,20 @@ index 96cee8f261..fb28546552 100644
      return nullptr;
    }
 +  image_for_rendering =
-+      FuryNoisedGpuCanvas(image_source, std::move(image_for_rendering));
++      XiumBrowserNoisedGpuCanvas(image_source, std::move(image_for_rendering));
  
    bool origin_clean = !WouldTaintCanvasOrigin(image_source);
 -  return MakeGarbageCollected<CanvasPattern>(std::move(image_for_rendering),
 -                                             repeat_mode, origin_clean,
 -                                             respect_orientation);
-+  const bool fury_exact = FuryExactSource(
++  const bool xiumbrowser_exact = XiumBrowserExactSource(
 +      image_source, image_for_rendering.get(),
 +      gfx::Rect(gfx::ToCeiledSize(image_source->ElementSize(
 +          default_object_size, respect_orientation))));
 +  auto* pattern = MakeGarbageCollected<CanvasPattern>(
 +      std::move(image_for_rendering), repeat_mode, origin_clean,
 +      respect_orientation);
-+  pattern->SetFuryExact(fury_exact);
++  pattern->SetXiumBrowserExact(xiumbrowser_exact);
 +  return pattern;
  }
  
@@ -657,13 +657,13 @@ index 620f58d3a3..792e4afbf8 100644
      return nullptr;
    }
  
-+  // Fury: tells the host whether this draw is one a machine renders its own
-+  // way. See CanvasRenderingContextHost::FuryWantsCanvasNoise.
++  // XiumBrowser: tells the host whether this draw is one a machine renders its own
++  // way. See CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise.
 +  // Set by drawImage for the one call it is about to make when that call is a
-+  // plain copy of a decoded raster image: see FuryNoteDraw.
-+  bool fury_exact_image_draw_ = false;
++  // plain copy of a decoded raster image: see XiumBrowserNoteDraw.
++  bool xiumbrowser_exact_image_draw_ = false;
 +
-+  void FuryNoteDraw(const CanvasRenderingContext2DState& state,
++  void XiumBrowserNoteDraw(const CanvasRenderingContext2DState& state,
 +                    CanvasRenderingContext2DState::PaintType paint_type,
 +                    CanvasPerformanceMonitor::DrawType draw_type,
 +                    const gfx::RectF& bounds,
@@ -671,12 +671,12 @@ index 620f58d3a3..792e4afbf8 100644
 +  // Whether `source_rect` of `source` holds the same bytes on every machine:
 +  // a decoded raster image, or a canvas where nothing platform-dependent was
 +  // drawn.
-+  static bool FuryExactSource(CanvasImageSource* source,
++  static bool XiumBrowserExactSource(CanvasImageSource* source,
 +                              Image* image,
 +                              const gfx::Rect& source_rect);
 +  // A WebGL, WebGPU or bitmaprenderer canvas as an image source, carrying the
 +  // noise its own readPixels does; anything else unchanged.
-+  static scoped_refptr<Image> FuryNoisedGpuCanvas(CanvasImageSource* source,
++  static scoped_refptr<Image> XiumBrowserNoisedGpuCanvas(CanvasImageSource* source,
 +                                                  scoped_refptr<Image> image);
 +
    virtual bool HasAlpha() const = 0;
@@ -686,7 +686,7 @@ index 620f58d3a3..792e4afbf8 100644
    }
  
    const CanvasRenderingContext2DState& state = GetState();
-+  FuryNoteDraw(state, paint_type, draw_type, bounds, clip_bounds);
++  XiumBrowserNoteDraw(state, paint_type, draw_type, bounds, clip_bounds);
    SkBlendMode global_composite = state.GlobalComposite();
    if (ShouldUseCompositedDraw(paint_type, image_type)) {
      WillDraw(gfx::SkIRectToRect(clip_bounds), draw_type);
@@ -698,12 +698,12 @@ index 58b36fc03e..04e929bb52 100644
  
    bool OriginClean() const { return origin_clean_; }
  
-+  // Fury: the source was exact where the pattern reads it (a decoded raster
++  // XiumBrowser: the source was exact where the pattern reads it (a decoded raster
 +  // image, or a canvas nothing platform-dependent was drawn on), so a
 +  // pixel-aligned fill with it is exact too. See
-+  // Canvas2DRecorderContext::FuryNoteDraw.
-+  bool FuryExact() const { return fury_exact_; }
-+  void SetFuryExact(bool exact) { fury_exact_ = exact; }
++  // Canvas2DRecorderContext::XiumBrowserNoteDraw.
++  bool XiumBrowserExact() const { return xiumbrowser_exact_; }
++  void SetXiumBrowserExact(bool exact) { xiumbrowser_exact_ = exact; }
 +
    void setTransform(DOMMatrix2DInit*, ExceptionState&);
  
@@ -711,22 +711,22 @@ index 58b36fc03e..04e929bb52 100644
    std::unique_ptr<Pattern> pattern_;
    AffineTransform pattern_transform_;
    const bool origin_clean_;
-+  bool fury_exact_ = false;
++  bool xiumbrowser_exact_ = false;
  };
  
  }  // namespace blink
-diff --git a/third_party/blink/renderer/platform/graphics/fury_flat.h b/third_party/blink/renderer/platform/graphics/fury_flat.h
+diff --git a/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h b/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h
 new file mode 100644
 index 0000000000..2fa8e6c7ed
 --- /dev/null
-+++ b/third_party/blink/renderer/platform/graphics/fury_flat.h
++++ b/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h
 @@ -0,0 +1,364 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_FURY_FLAT_H_
-+#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_FURY_FLAT_H_
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_FLAT_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_FLAT_H_
 +
 +#include <algorithm>
 +#include <array>
@@ -801,9 +801,9 @@ index 0000000000..2fa8e6c7ed
 +//
 +// `mask`, when not empty, limits the noise to those canvas rectangles: the
 +// places something platform-dependent was drawn (CanvasRenderingContextHost::
-+// FuryNoteDraw). A canvas with one line of text and a field of exact solid
++// XiumBrowserNoteDraw). A canvas with one line of text and a field of exact solid
 +// cells beside it reads back the cells untouched, as on every machine.
-+namespace fury_flat {
++namespace xiumbrowser_flat {
 +
 +inline uint64_t Mix(uint64_t z) {
 +  z += 0x9e3779b97f4a7c15ULL;
@@ -1082,9 +1082,9 @@ index 0000000000..2fa8e6c7ed
 +  return true;
 +}
 +
-+}  // namespace fury_flat
++}  // namespace xiumbrowser_flat
 +
-+#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_FURY_FLAT_H_
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_FLAT_H_
 diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
 index 89f8fff042..6c675243e5 100644
 --- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
@@ -1093,8 +1093,8 @@ index 89f8fff042..6c675243e5 100644
  
  #include "third_party/blink/renderer/platform/graphics/image_data_buffer.h"
  
-+#include "components/fury/fury_noise.h"
-+#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
 +
  #include "base/compiler_specific.h"
  #include "base/logging.h"
@@ -1104,7 +1104,7 @@ index 89f8fff042..6c675243e5 100644
  }
  
 +// Called by toDataURL() when the canvas wants noise — see
-+// CanvasRenderingContextHost::FuryWantsCanvasNoise. It used to run inside
++// CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise. It used to run inside
 +// Create() for every caller, which also noised video snapshots and the
 +// accessibility and inspector paths, and gave the canvas no say. toBlob() and
 +// convertToBlob() noise their source pixels once in CanvasAsyncBlobCreator,
@@ -1112,19 +1112,19 @@ index 89f8fff042..6c675243e5 100644
 +// getImageData() is perturbed separately but by the SAME function on the same
 +// absolute coordinates, so all of them agree — a site that compares a pixel
 +// from getImageData against the decoded PNG sees no contradiction.
-+void ImageDataBuffer::ApplyFuryNoise(const Vector<gfx::Rect>& mask) {
++void ImageDataBuffer::ApplyXiumBrowserNoise(const Vector<gfx::Rect>& mask) {
 +  uint64_t seed = 0;
-+  if (!fury::GetCanvasNoiseSeed(&seed)) {
++  if (!xiumbrowser::GetCanvasNoiseSeed(&seed)) {
 +    return;
 +  }
-+  // See fury_flat.h for what is noised and why, and for why the alpha type of
++  // See xiumbrowser_flat.h for what is noised and why, and for why the alpha type of
 +  // this pixmap is asked and not assumed.
 +  if (!is_valid_ ||
-+      !fury_flat::NoiseForEncoder(seed, pixmap_, fury_noised_pixels_,
++      !xiumbrowser_flat::NoiseForEncoder(seed, pixmap_, xiumbrowser_noised_pixels_,
 +                                  base::span(mask))) {
 +    return;
 +  }
-+  pixmap_.reset(pixmap_.info(), fury_noised_pixels_.data(),
++  pixmap_.reset(pixmap_.info(), xiumbrowser_noised_pixels_.data(),
 +                pixmap_.rowBytes());
 +}
 +
@@ -1151,8 +1151,8 @@ index 7788473df7..1821a23020 100644
 +  // pixmap_ at it. Doing it in place would mutate the live canvas and make the
 +  // perturbation cumulative — the second toDataURL() would then differ from the
 +  // first, which is worse than not perturbing at all.
-+  // `mask`: the canvas rectangles to noise, see fury_flat.h.
-+  void ApplyFuryNoise(const Vector<gfx::Rect>& mask);
++  // `mask`: the canvas rectangles to noise, see xiumbrowser_flat.h.
++  void ApplyXiumBrowserNoise(const Vector<gfx::Rect>& mask);
 +
    String ToDataURL(const ImageEncodingMimeType mime_type,
                     const double& quality) const;
@@ -1161,7 +1161,7 @@ index 7788473df7..1821a23020 100644
  
    sk_sp<SkImage> retained_image_;
    SkPixmap pixmap_;
-+  Vector<uint8_t> fury_noised_pixels_;
++  Vector<uint8_t> xiumbrowser_noised_pixels_;
    bool is_valid_ = false;
  };
  

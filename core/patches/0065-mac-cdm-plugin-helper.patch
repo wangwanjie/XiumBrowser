@@ -32,7 +32,7 @@ index 0a3ba9233e..eacace9d74 100644
              entitlements='helper-gpu-entitlements.plist',
              verify_options=verify_options,
          ),
-+        # Fury: runs only the CDM process. Library validation is off so that a
++        # XiumBrowser: runs only the CDM process. Library validation is off so that a
 +        # CDM signed by its vendor (Widevine: Google) can be loaded into a
 +        # browser signed with another Team ID.
 +        'helper-plugin-app': CodeSignedProduct(
@@ -88,7 +88,7 @@ index 4dbb58350b..094fb8cefb 100644
        options.WithPriority(base::Process::Priority::kUserBlocking);
      }
 +#if BUILDFLAG(IS_MAC)
-+    // Fury: the CDM is signed by its vendor, not by us, so it is loaded in the
++    // XiumBrowser: the CDM is signed by its vendor, not by us, so it is loaded in the
 +    // helper that does not validate libraries (see CHILD_PLUGIN).
 +    options.WithChildFlags(ChildProcessHost::CHILD_PLUGIN);
 +#endif  // BUILDFLAG(IS_MAC)
@@ -104,7 +104,7 @@ index fee0e6ca01..a30e04e9aa 100644
      " (GPU)",
    ],
 +
-+  # Fury: a helper with library validation off, used only to run the CDM
++  # XiumBrowser: a helper with library validation off, used only to run the CDM
 +  # process. The Widevine CDM is signed by Google; a browser signed by anyone
 +  # else cannot load it into a helper that validates libraries. Chrome had this
 +  # helper while plugins existed and dropped it once its own CDM shared Chrome's
@@ -125,7 +125,7 @@ index 6bf077b077..9eb8a431ff 100644
      // allow-jit entitlement instead.
      CHILD_GPU,
  
-+    // Fury: starts a child process in the helper signed without library
++    // XiumBrowser: starts a child process in the helper signed without library
 +    // validation, so that it can load a CDM signed by another Team ID. Only the
 +    // CDM service uses it. Always the plain helper, never an Aperitif one: an
 +    // Aperitif helper links libaperitif through @executable_path, which dyld

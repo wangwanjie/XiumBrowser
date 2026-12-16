@@ -18,10 +18,10 @@ index 922cb15fde..72d9a9dc0c 100644
 +#if BUILDFLAG(ENABLE_RLZ)
    rlz_lib::GetMachineId(&machine_id);
 +#else
-+  // Fury: no RLZ, and no machine identifier wanted. The ID still differs per
++  // XiumBrowser: no RLZ, and no machine identifier wanted. The ID still differs per
 +  // profile (profile_salt is a random per-profile pref) and per origin, which
 +  // is all the CDM needs it for (see core/args, enable_cdm_storage_id).
-+  machine_id = "fury";
++  machine_id = "xiumbrowser";
 +#endif
    std::move(callback).Run(
        CalculateStorageId(storage_id_key, profile_salt, origin, machine_id));

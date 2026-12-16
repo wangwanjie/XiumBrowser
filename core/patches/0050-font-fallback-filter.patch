@@ -6,7 +6,7 @@ index 636e2ca661..0a5fcd27a8 100644
  #include "base/trace_event/process_memory_dump.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +#include "third_party/blink/renderer/platform/allow_discouraged_type.h"
  #include "skia/ext/font_utils.h"
  #include "third_party/blink/public/common/features.h"
@@ -19,7 +19,7 @@ index 636e2ca661..0a5fcd27a8 100644
 +
 +// Case-insensitive set of the families this profile is allowed to resolve.
 +// Built once per process from the config; empty means "no restriction".
-+std::string FuryLower(std::string_view in) {
++std::string XiumBrowserLower(std::string_view in) {
 +  std::string out(in);
 +  for (char& c : out) {
 +    if (c >= 'A' && c <= 'Z') {
@@ -47,7 +47,7 @@ index 636e2ca661..0a5fcd27a8 100644
 +// the persona is known not to have -- probed and absent, or known to belong
 +// to another OS -- and nothing else. What nobody measured behaves as it does
 +// on the machine.
-+struct FuryFontRule {
++struct XiumBrowserFontRule {
 +  bool blocklist = false;
 +  // Built once per process from the config and only ever read; std::string
 +  // keys because the config and the lowering helper already speak them.
@@ -55,20 +55,20 @@ index 636e2ca661..0a5fcd27a8 100644
 +  std::set<std::string> names;
 +};
 +
-+const FuryFontRule* FuryFonts() {
-+  static const FuryFontRule* rule = [] {
-+    auto* r = new FuryFontRule();
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++const XiumBrowserFontRule* XiumBrowserFonts() {
++  static const XiumBrowserFontRule* rule = [] {
++    auto* r = new XiumBrowserFontRule();
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      if (std::optional<std::vector<std::string>> hidden =
 +              config->GetStringList("fontsHidden")) {
 +        r->blocklist = true;
 +        for (const std::string& name : *hidden) {
-+          r->names.insert(FuryLower(name));
++          r->names.insert(XiumBrowserLower(name));
 +        }
 +      } else if (std::optional<std::vector<std::string>> fonts =
 +                     config->GetStringList("fonts")) {
 +        for (const std::string& name : *fonts) {
-+          r->names.insert(FuryLower(name));
++          r->names.insert(XiumBrowserLower(name));
 +        }
 +      }
 +    }
@@ -79,7 +79,7 @@ index 636e2ca661..0a5fcd27a8 100644
 +
 +// CSS generic families are keywords, not installed fonts. Blocking them would
 +// leave a page with no text at all, and they carry no fingerprint of their own.
-+bool FuryIsGenericFamily(const std::string& lower) {
++bool XiumBrowserIsGenericFamily(const std::string& lower) {
 +  return lower == "serif" || lower == "sans-serif" || lower == "monospace" ||
 +         lower == "cursive" || lower == "fantasy" || lower == "system-ui" ||
 +         lower == "-webkit-body" || lower == "-webkit-standard" ||
@@ -98,10 +98,10 @@ index 636e2ca661..0a5fcd27a8 100644
 +// A depth rather than a bool, so that one suspension ending cannot switch the
 +// filter back on inside another.
 +namespace {
-+thread_local int g_fury_filter_suspended = 0;
++thread_local int g_xiumbrowser_filter_suspended = 0;
 +}
 +
-+namespace fury_internal {
++namespace xiumbrowser_internal {
 +
 +// Each platform picks its own last-resort families and asks for them by name:
 +// macOS wants Times and then Lucida Grande, the Skia backends want a list of
@@ -115,7 +115,7 @@ index 636e2ca661..0a5fcd27a8 100644
 +// document did not ask for by name.
 +//
 +// The second caller is generic-family resolution, and that one was found by
-+// measurement. FuryIsGenericFamily below exempts the KEYWORD, which is not
++// measurement. XiumBrowserIsGenericFamily below exempts the KEYWORD, which is not
 +// where the problem was: by the time a family reaches this filter, style
 +// resolution has already turned `monospace` into whatever the platform's fixed
 +// font is — Menlo on macOS — and it is that concrete name the filter refused.
@@ -125,13 +125,13 @@ index 636e2ca661..0a5fcd27a8 100644
 +// 866.95 and 1036.30. A page that compares the width of monospace against
 +// serif and finds them equal has found a machine that does not exist.
 +void SuspendFilter() {
-+  ++g_fury_filter_suspended;
++  ++g_xiumbrowser_filter_suspended;
 +}
 +void ResumeFilter() {
-+  --g_fury_filter_suspended;
++  --g_xiumbrowser_filter_suspended;
 +}
 +
-+}  // namespace fury_internal
++}  // namespace xiumbrowser_internal
 +
  const SimpleFontData* FontCache::GetFontData(
      const FontDescription& font_description,
@@ -167,11 +167,11 @@ index 636e2ca661..0a5fcd27a8 100644
 +  // So: a filter may narrow, never to zero. Same rule as the speech-voice
 +  // filter in 0041, for the same reason.
 +  if (altername_font_name != AlternateFontName::kLastResort &&
-+      g_fury_filter_suspended == 0) {
-+    if (const FuryFontRule* rule = FuryFonts()) {
-+      const std::string lower = FuryLower(family.Utf8());
++      g_xiumbrowser_filter_suspended == 0) {
++    if (const XiumBrowserFontRule* rule = XiumBrowserFonts()) {
++      const std::string lower = XiumBrowserLower(family.Utf8());
 +      const bool listed = rule->names.count(lower) > 0;
-+      if (!FuryIsGenericFamily(lower) && listed == rule->blocklist) {
++      if (!XiumBrowserIsGenericFamily(lower) && listed == rule->blocklist) {
 +        return nullptr;
 +      }
 +    }
@@ -197,7 +197,7 @@ index a35f4d61b2..447671f34c 100644
  
  namespace blink {
  
-+namespace fury_internal {
++namespace xiumbrowser_internal {
 +// Defined in font_cache.cc. Suspends the profile's font filter while Blink
 +// resolves a family the PAGE did not name: its last-resort floor, whose fonts
 +// each platform picks for itself, and the concrete font behind a generic
@@ -214,7 +214,7 @@ index a35f4d61b2..447671f34c 100644
 +  ScopedFilterSuspend() { SuspendFilter(); }
 +  ~ScopedFilterSuspend() { ResumeFilter(); }
 +};
-+}  // namespace fury_internal
++}  // namespace xiumbrowser_internal
 +
 +
  FontFallbackList::FontFallbackList(FontSelector* font_selector)
@@ -224,7 +224,7 @@ index a35f4d61b2..447671f34c 100644
          return font_data->FontDataForCharacter(lookup_character);
  
        FontCache& font_cache = FontCache::Get();
-+      fury_internal::ScopedFilterSuspend fury_last_resort;
++      xiumbrowser_internal::ScopedFilterSuspend xiumbrowser_last_resort;
        const SimpleFontData* last_resort_fallback =
            font_cache.GetLastResortFallbackFont(font_description);
        DCHECK(last_resort_fallback);
@@ -235,10 +235,10 @@ index a35f4d61b2..447671f34c 100644
 +    // `serif`, `monospace` and the rest arrive here already resolved to a
 +    // concrete family name by style resolution, with only this flag left to say
 +    // the page asked for a keyword. Filtering that name is what collapsed every
-+    // generic into the last-resort face; see fury_internal in font_cache.cc.
-+    std::optional<fury_internal::ScopedFilterSuspend> fury_generic;
++    // generic into the last-resort face; see xiumbrowser_internal in font_cache.cc.
++    std::optional<xiumbrowser_internal::ScopedFilterSuspend> xiumbrowser_generic;
 +    if (curr_family->FamilyIsGeneric()) {
-+      fury_generic.emplace();
++      xiumbrowser_generic.emplace();
 +    }
      if (!font_selector_) {
        // Don't query system fonts for empty font family name.
@@ -250,7 +250,7 @@ index a35f4d61b2..447671f34c 100644
 -    // Try the user's preferred standard font.
 +    // Try the user's preferred standard font. Generic, and not a family the
 +    // page named, so the filter is suspended for it too.
-+    fury_internal::ScopedFilterSuspend fury_standard;
++    xiumbrowser_internal::ScopedFilterSuspend xiumbrowser_standard;
      FontFamily font_family(font_family_names::kWebkitStandard,
                             FontFamily::Type::kGenericFamily);
      if (const FontData* data =
@@ -258,7 +258,7 @@ index a35f4d61b2..447671f34c 100644
    }
  
    // Still no result. Hand back our last resort fallback font.
-+  fury_internal::ScopedFilterSuspend fury_last_resort;
++  xiumbrowser_internal::ScopedFilterSuspend xiumbrowser_last_resort;
    auto* last_resort =
        FontCache::Get().GetLastResortFallbackFont(font_description);
    return last_resort;

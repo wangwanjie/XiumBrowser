@@ -105,7 +105,7 @@ URL = f"http://127.0.0.1:{server.server_address[1]}/"
 
 
 def run(config):
-    d = tempfile.mkdtemp(prefix="fury-0135-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-0135-")
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)
@@ -113,7 +113,7 @@ def run(config):
     os.set_inheritable(fd, True)
     p = subprocess.Popen([CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
                           "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-                          "--fury-fp-fd=3"],
+                          "--xiumbrowser-fp-fd=3"],
                          preexec_fn=lambda: os.dup2(fd, 3), close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(fd)
@@ -128,7 +128,7 @@ def run(config):
         time.sleep(2)
         ws = browser(port)
         # In front before the page loads: a hidden tab gets no motion, on a
-        # phone and here (FuryPhoneMotion::Tick), and a window this Mac opened
+        # phone and here (XiumBrowserPhoneMotion::Tick), and a window this Mac opened
         # behind another counted only the seconds it was visible.
         t = ws.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         s = ws.call("Target.attachToTarget", {"targetId": t, "flatten": True})["sessionId"]

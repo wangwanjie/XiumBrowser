@@ -9,9 +9,9 @@ index e72f6f7ca6..a69a55880d 100644
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_split.h"
 +#include "base/strings/string_util.h"
-+#include "components/fury/fury_config.h"
-+#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
-+#include "components/fury/fury_noise.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
 +
  #include <inttypes.h>
  
@@ -31,10 +31,10 @@ index e72f6f7ca6..a69a55880d 100644
 +// its own (EXT_color_buffer_float, OES_draw_buffers_indexed) and drops the
 +// ones it made core -- so one list for both left a WebGL2 context with only
 +// the names the two shared: 18 where Chrome on the same Windows machine lists
-+// 32 (ctx-fury baseline). gpu.webglExtensions is what a persona without
++// 32 (ctx-xiumbrowser baseline). gpu.webglExtensions is what a persona without
 +// per-context lists carries, and what an older agent sends.
-+std::optional<std::vector<std::string>> FuryExtensionList(
-+    const fury::FuryConfig& config,
++std::optional<std::vector<std::string>> XiumBrowserExtensionList(
++    const xiumbrowser::XiumBrowserConfig& config,
 +    bool webgl2) {
 +  std::optional<std::vector<std::string>> list =
 +      webgl2 ? config.GetStringList("gpu.webgl2Extensions")
@@ -54,13 +54,13 @@ index e72f6f7ca6..a69a55880d 100644
      UseCounter::Count(context, WebFeature::kWebGLDebugRendererInfo);
    }
  
-+  // Fury: an extension the persona does not list is not there, whatever the
++  // XiumBrowser: an extension the persona does not list is not there, whatever the
 +  // host's driver offers. Otherwise getSupportedExtensions() and
 +  // getExtension() disagree, which no real browser does. Names compare
 +  // without case, as getExtension() itself does.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::vector<std::string>> extensions =
-+            FuryExtensionList(*config, IsWebGL2())) {
++            XiumBrowserExtensionList(*config, IsWebGL2())) {
 +      const std::string wanted = name.Utf8();
 +      if (std::none_of(extensions->begin(), extensions->end(),
 +                       [&](const std::string& listed) {
@@ -90,12 +90,12 @@ index e72f6f7ca6..a69a55880d 100644
 +//
 +// Names match what tools/detect-suite/probe.js dumps, so a persona can be
 +// filled straight from a capture of a real machine.
-+struct FuryGlParamName {
++struct XiumBrowserGlParamName {
 +  GLenum pname;
 +  const char* name;
 +};
 +
-+constexpr FuryGlParamName kFuryGlIntParams[] = {
++constexpr XiumBrowserGlParamName kXiumBrowserGlIntParams[] = {
 +    {GL_MAX_TEXTURE_SIZE, "MAX_TEXTURE_SIZE"},
 +    {GL_MAX_RENDERBUFFER_SIZE, "MAX_RENDERBUFFER_SIZE"},
 +    {GL_MAX_CUBE_MAP_TEXTURE_SIZE, "MAX_CUBE_MAP_TEXTURE_SIZE"},
@@ -116,7 +116,7 @@ index e72f6f7ca6..a69a55880d 100644
 +    {GL_SAMPLES, "SAMPLES"},
 +};
 +
-+constexpr FuryGlParamName kFuryGlStringParams[] = {
++constexpr XiumBrowserGlParamName kXiumBrowserGlStringParams[] = {
 +    {GL_VENDOR, "VENDOR"},
 +    {GL_RENDERER, "RENDERER"},
 +    {GL_VERSION, "VERSION"},
@@ -126,7 +126,7 @@ index e72f6f7ca6..a69a55880d 100644
 +};
 +
 +// Reported as Float32Array, so the config stores them comma-separated.
-+constexpr FuryGlParamName kFuryGlFloatArrayParams[] = {
++constexpr XiumBrowserGlParamName kXiumBrowserGlFloatArrayParams[] = {
 +    {GL_ALIASED_LINE_WIDTH_RANGE, "ALIASED_LINE_WIDTH_RANGE"},
 +    {GL_ALIASED_POINT_SIZE_RANGE, "ALIASED_POINT_SIZE_RANGE"},
 +};
@@ -136,11 +136,11 @@ index e72f6f7ca6..a69a55880d 100644
 +// WebGL implementation, so handing back a Float32Array names this build in one
 +// line of script: a worse tell than the value it was hiding. It sat in the
 +// float table above until the config-key audit went looking for exactly this.
-+constexpr FuryGlParamName kFuryGlIntArrayParams[] = {
++constexpr XiumBrowserGlParamName kXiumBrowserGlIntArrayParams[] = {
 +    {GL_MAX_VIEWPORT_DIMS, "MAX_VIEWPORT_DIMS"},
 +};
 +
-+const char* FuryFindName(base::span<const FuryGlParamName> table, GLenum pname) {
++const char* XiumBrowserFindName(base::span<const XiumBrowserGlParamName> table, GLenum pname) {
 +  for (const auto& entry : table) {
 +    if (entry.pname == pname) {
 +      return entry.name;
@@ -156,16 +156,16 @@ index e72f6f7ca6..a69a55880d 100644
    if (isContextLost())
      return ScriptValue::CreateNull(script_state->GetIsolate());
 +
-+  // Fury: answer from the configured GPU before consulting the real driver.
++  // XiumBrowser: answer from the configured GPU before consulting the real driver.
 +  // MAX_VIEWPORT_DIMS and friends are as much a part of the GPU's identity as
 +  // the renderer string, and a persona that changes one without the others
 +  // describes a card that has never existed.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    // UNMASKED_VENDOR_WEBGL and UNMASKED_RENDERER_WEBGL exist only once the
 +    // page has enabled WEBGL_debug_renderer_info. Before that, real Chrome
 +    // answers null and raises INVALID_ENUM, which is the upstream case below.
 +    // Answering the configured string regardless meant two lines of JS told
-+    // Fury from Chrome whatever the persona (#16, measured by yxtbikak on
++    // XiumBrowser from Chrome whatever the persona (#16, measured by yxtbikak on
 +    // 0.2.16: 258 of 258 readings). So those two fall through until the
 +    // extension is on; VENDOR and RENDERER are always readable and keep
 +    // answering here.
@@ -173,7 +173,7 @@ index e72f6f7ca6..a69a55880d 100644
 +        (pname == WebGLDebugRendererInfo::kUnmaskedRendererWebgl ||
 +         pname == WebGLDebugRendererInfo::kUnmaskedVendorWebgl) &&
 +        !ExtensionEnabled(kWebGLDebugRendererInfoName);
-+    if (const char* name = FuryFindName(kFuryGlStringParams, pname);
++    if (const char* name = XiumBrowserFindName(kXiumBrowserGlStringParams, pname);
 +        name && !unmasked_without_extension) {
 +      if (std::optional<std::string> value = config->GetString(
 +              std::string("gpu.webglParams.") + name)) {
@@ -182,7 +182,7 @@ index e72f6f7ca6..a69a55880d 100644
 +        // config came back about 250 times faster, and that speed is itself
 +        // the tell. BrowserScan times 5 ms of UNMASKED_RENDERER_WEBGL reads
 +        // and reports "WebGL exception" above 100 a millisecond: real Chrome
-+        // 157 on the build box made 8-11, Fury 0.6.7 1850-2530 (#42,
++        // 157 on the build box made 8-11, XiumBrowser 0.6.7 1850-2530 (#42,
 +        // 21.11.2026). So the real call is still made, and its answer dropped.
 +        if (pname == WebGLDebugRendererInfo::kUnmaskedRendererWebgl) {
 +          ContextGL()->GetString(GL_RENDERER);
@@ -192,13 +192,13 @@ index e72f6f7ca6..a69a55880d 100644
 +        return WebGLAny(script_state, String::FromUtf8(*value));
 +      }
 +    }
-+    if (const char* name = FuryFindName(kFuryGlIntParams, pname)) {
++    if (const char* name = XiumBrowserFindName(kXiumBrowserGlIntParams, pname)) {
 +      if (std::optional<int> value = config->GetInt(
 +              std::string("gpu.webglParams.") + name)) {
 +        return WebGLAny(script_state, *value);
 +      }
 +    }
-+    if (const char* name = FuryFindName(kFuryGlFloatArrayParams, pname)) {
++    if (const char* name = XiumBrowserFindName(kXiumBrowserGlFloatArrayParams, pname)) {
 +      if (std::optional<std::string> value = config->GetString(
 +              std::string("gpu.webglParams.") + name)) {
 +        // Parsed with std::string rather than WTF::String: the WTF numeric
@@ -217,7 +217,7 @@ index e72f6f7ca6..a69a55880d 100644
 +        }
 +      }
 +    }
-+    if (const char* name = FuryFindName(kFuryGlIntArrayParams, pname)) {
++    if (const char* name = XiumBrowserFindName(kXiumBrowserGlIntArrayParams, pname)) {
 +      if (std::optional<std::string> value = config->GetString(
 +              std::string("gpu.webglParams.") + name)) {
 +        Vector<int32_t> values;
@@ -242,13 +242,13 @@ index e72f6f7ca6..a69a55880d 100644
    ContextGL()->GetShaderPrecisionFormat(shader_type, precision_type, range,
                                          &precision);
 +
-+  // Fury: a phone GPU answers here differently from a desktop one, and phone
++  // XiumBrowser: a phone GPU answers here differently from a desktop one, and phone
 +  // families from each other. Every desktop says 127,127,23 for all floats;
 +  // a Mali-G76 says 15,15,10 for lowp and mediump, and an Adreno 722 says
 +  // 127,127,23 for vertex lowp but 15,15,10 for fragment lowp. A phone persona
 +  // answering with the host's was one call from being found out. Only what
 +  // the persona states; the rest stays the host's.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    const char* shader =
 +        shader_type == GL_VERTEX_SHADER ? "VERTEX_SHADER" : "FRAGMENT_SHADER";
 +    const char* kind = nullptr;
@@ -307,9 +307,9 @@ index e72f6f7ca6..a69a55880d 100644
 +  // tampering score fell from 0.49 to 0.28 on the order alone, 23.10.2026).
 +  // A name this kind of context never registers is dropped with it --
 +  // ANGLE_instanced_arrays is core in WebGL 2, and no WebGL 2 context lists it.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::vector<std::string>> extensions =
-+            FuryExtensionList(*config, IsWebGL2())) {
++            XiumBrowserExtensionList(*config, IsWebGL2())) {
 +      result.clear();
 +      for (ExtensionTracker* tracker : extensions_) {
 +        if (std::find(extensions->begin(), extensions->end(),
@@ -341,7 +341,7 @@ index e72f6f7ca6..a69a55880d 100644
 +  if (data && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
 +      height > 0) {
 +    uint64_t seed = 0;
-+    if (fury::GetCanvasNoiseSeed(&seed)) {
++    if (xiumbrowser::GetCanvasNoiseSeed(&seed)) {
 +      const size_t row_bytes = static_cast<size_t>(width) * 4;
 +      // SAFETY: the caller sized this buffer for width * height RGBA pixels,
 +      // which ReadPixels has just filled.
@@ -355,9 +355,9 @@ index e72f6f7ca6..a69a55880d 100644
 +      // with 2D noise alone (Windows build box, 29.09.2026).
 +      const std::vector<uint8_t> original(read_back.begin(), read_back.end());
 +      // Coverage at antialiased edges only; flat areas and shaded interiors
-+      // stay exact. See fury_flat.h. The region is its own world: neighbours
++      // stay exact. See xiumbrowser_flat.h. The region is its own world: neighbours
 +      // outside what was read are not considered.
-+      fury_flat::ApplyEdgeNoise(seed, base::span(original), read_back,
++      xiumbrowser_flat::ApplyEdgeNoise(seed, base::span(original), read_back,
 +                                row_bytes, x, y, width, height, x, y, width,
 +                                height, x + width, y + height, /*bgra=*/false,
 +                                /*opaque_blends=*/false);

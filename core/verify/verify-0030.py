@@ -13,7 +13,7 @@ What 0030 claims is harder, and each part is checkable:
      of a counter or a clock.
 
   2. SEED-DEPENDENT. Two profiles with different seeds disagree. Otherwise
-     every Fury profile shares one canvas hash, which is a fingerprint of the
+     every XiumBrowser profile shares one canvas hash, which is a fingerprint of the
      product.
 
   3. POSITION-CONSISTENT. `getImageData(50, 50, 10, 10)` returns exactly the
@@ -91,7 +91,7 @@ const g = x.createLinearGradient(0, 0, 240, 120);
 g.addColorStop(0, '#f60'); g.addColorStop(0.5, '#39f'); g.addColorStop(1, '#0c6');
 x.fillStyle = g; x.fillRect(0, 0, 240, 120);
 x.font = '18px sans-serif'; x.fillStyle = 'rgba(255,255,255,0.85)';
-x.fillText('Fury \\u2014 canvas 0030', 8, 40);
+x.fillText('XiumBrowser \\u2014 canvas 0030', 8, 40);
 x.beginPath(); x.arc(180, 80, 28, 0, Math.PI * 2);
 x.fillStyle = 'rgba(0,0,0,0.35)'; x.fill();
 """

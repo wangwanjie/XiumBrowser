@@ -7,7 +7,7 @@ A WebGL1 and a WebGL2 context on the same machine list different extensions:
 WebGL2 has its own (EXT_color_buffer_float, OES_draw_buffers_indexed) and
 drops the ones it made core (ANGLE_instanced_arrays, OES_texture_float). One
 list for both left a WebGL2 context with only the names the two shared -- 18
-where Chrome on the same Windows machine lists 32 (ctx-fury baseline). So:
+where Chrome on the same Windows machine lists 32 (ctx-xiumbrowser baseline). So:
 
   * gpu.webgl1Extensions and gpu.webgl2Extensions answer their own context;
   * without them, gpu.webglExtensions still answers both (an older persona);

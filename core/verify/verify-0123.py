@@ -48,11 +48,11 @@ AVAILABILITY = """(async () => {
 })()"""
 
 CREATE = """(() => {
-  window.__fury = {progress: [], result: null};
+  window.__xiumbrowser = {progress: [], result: null};
   LanguageModel.create({monitor(m) {
-    m.addEventListener('downloadprogress', e => window.__fury.progress.push(e.loaded));
-  }}).then(() => { window.__fury.result = 'created'; },
-           e => { window.__fury.result = 'error: ' + e; });
+    m.addEventListener('downloadprogress', e => window.__xiumbrowser.progress.push(e.loaded));
+  }}).then(() => { window.__xiumbrowser.result = 'created'; },
+           e => { window.__xiumbrowser.result = 'error: ' + e; });
   return 'started';
 })()"""
 
@@ -73,7 +73,7 @@ def big_files(root, limit=10 * 1024 * 1024):
 def main():
     claims = Claims("0123 — built-in AI", CORE)
 
-    off = tempfile.mkdtemp(prefix="fury-verify-ai-off-")
+    off = tempfile.mkdtemp(prefix="xiumbrowser-verify-ai-off-")
     with open(os.path.join(off, "Local State"), "w") as f:
         json.dump({"optimization_guide": {
             "on_device_foundational_model_user_settings": False}}, f)
@@ -97,7 +97,7 @@ def main():
                        "returnByValue": True}, session=s.session)
         print(f"  create(): {r['result'].get('value')}, waiting {WAIT} s")
         time.sleep(WAIT)
-        state = json.loads(s.js("JSON.stringify(window.__fury)"))
+        state = json.loads(s.js("JSON.stringify(window.__xiumbrowser)"))
         big = big_files(s.dir)
         print(f"  after {WAIT} s: progress={state['progress'][-5:]} "
               f"result={state['result']} files>10MB={big}")

@@ -24,7 +24,7 @@ Three claims beyond the value itself:
     and real Chrome has it and answers false.
 
 The control is deliberately the same browser with the flag and WITHOUT the
-config: that build must report true, because an unconfigured Fury stays honest
+config: that build must report true, because an unconfigured XiumBrowser stays honest
 and because a check that passes both ways is not a check.
 
 Usage: core/verify/verify-0300.py <core binary>

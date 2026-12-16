@@ -66,11 +66,11 @@ echo "==> Refreshing $NAME from ${#files[@]} file(s)"
 # not see it and the refresh silently drops it.
 #
 # This is not hypothetical. 0110 creates five files under
-# components/fury/key_provider/; they were untracked, `git diff -- <paths>`
+# components/xiumbrowser/key_provider/; they were untracked, `git diff -- <paths>`
 # reported nothing for them, and the refresh rewrote the patch from 367 lines to
-# 49 — losing fury_key.{h,cc}, fury_key_provider.{h,cc} and a BUILD.gn — while
+# 49 — losing xiumbrowser_key.{h,cc}, xiumbrowser_key_provider.{h,cc} and a BUILD.gn — while
 # printing "==> Wrote ... 49 lines" and exiting 0. The sibling directory
-# components/fury/ happened to be `git add -N`ed at some point in the past, so
+# components/xiumbrowser/ happened to be `git add -N`ed at some point in the past, so
 # 0001 refreshed correctly on the same run, which is exactly why it took a
 # by-hand comparison to notice.
 #
@@ -102,7 +102,7 @@ done
 # message that had to say "check git diff before continuing" — telling somebody
 # to clean up after a tool is not the same as a tool that does not make the
 # mess.
-TMP="$(mktemp "${TMPDIR:-/tmp}/fury-refresh.XXXXXX")"
+TMP="$(mktemp "${TMPDIR:-/tmp}/xiumbrowser-refresh.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
 
 # Files of src/ itself in one diff, as always; a file in a nested repository is
@@ -158,7 +158,7 @@ fi
 # breakage surfaces at the next rebase.
 #
 # This has happened twice. 0031 once carried 0001's whole BUILD.gn and DEPS, and
-# 0302 twice carried 0001's fury_switches.{h,cc} — the second time about four
+# 0302 twice carried 0001's xiumbrowser_switches.{h,cc} — the second time about four
 # minutes after the first was fixed by hand, because the tool had not been.
 #
 # So: refuse, and say which patch owns the file. The fix is to diff against the

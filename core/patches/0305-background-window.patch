@@ -6,7 +6,7 @@ index 92a28dfaae..75e8f8d33b 100644
      "//components/enterprise/buildflags",
      "//components/feature_engagement/public",
      "//components/feature_engagement/public:feature_constants",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/infobars/content",
      "//components/javascript_dialogs",
      "//components/performance_manager",
@@ -18,7 +18,7 @@ index bb1a8609cb..9a0a62d816 100644
  #include "base/check_deref.h"
  #include "base/check_op.h"
  #include "base/command_line.h"
-+#include "components/fury/fury_switches.h"
++#include "components/xiumbrowser/xiumbrowser_switches.h"
  #include "base/containers/flat_set.h"
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
@@ -52,7 +52,7 @@ index bb1a8609cb..9a0a62d816 100644
 +// it from STARTUPINFO, and the stable Rust standard library the agent spawns
 +// with has no way to set wShowWindow.
 +//
-+// With --fury-background-window every browser window of this process is shown
++// With --xiumbrowser-background-window every browser window of this process is shown
 +// inactive, sent to the bottom of the z-order on Windows, and refuses to
 +// activate itself, which covers a page's window.focus(), a new tab opening in
 +// an existing window and CDP's Target.activateTarget. Tab switches still
@@ -65,15 +65,15 @@ index bb1a8609cb..9a0a62d816 100644
 +// Being covered by other windows would normally mark the pages hidden and stop
 +// them painting; the agent passes --disable-backgrounding-occluded-windows with
 +// this switch so they keep rendering as a window on the screen does.
-+bool g_fury_window_was_active = false;
++bool g_xiumbrowser_window_was_active = false;
 +
-+bool FuryKeepInBackground() {
-+  return !g_fury_window_was_active &&
++bool XiumBrowserKeepInBackground() {
++  return !g_xiumbrowser_window_was_active &&
 +         base::CommandLine::ForCurrentProcess()->HasSwitch(
-+             fury::switches::kBackgroundWindow);
++             xiumbrowser::switches::kBackgroundWindow);
 +}
 +
-+void FurySendToBack(views::Widget* widget) {
++void XiumBrowserSendToBack(views::Widget* widget) {
 +#if BUILDFLAG(IS_WIN)
 +  ::SetWindowPos(views::HWNDForWidget(widget), HWND_BOTTOM, 0, 0, 0, 0,
 +                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
@@ -92,7 +92,7 @@ index bb1a8609cb..9a0a62d816 100644
    // If the window is already visible, just activate it.
    if (browser_widget_->IsVisible()) {
 -    browser_widget_->Activate();
-+    if (!FuryKeepInBackground()) {
++    if (!XiumBrowserKeepInBackground()) {
 +      browser_widget_->Activate();
 +    }
      return;
@@ -103,10 +103,10 @@ index bb1a8609cb..9a0a62d816 100644
    // Guard against destruction by platform event handlers called during Show().
    auto weak_ptr = weak_ptr_factory_.GetWeakPtr();
 -  browser_widget_->Show();
-+  if (FuryKeepInBackground()) {
++  if (XiumBrowserKeepInBackground()) {
 +    browser_widget_->ShowInactive();
 +    if (weak_ptr) {
-+      FurySendToBack(browser_widget_.get());
++      XiumBrowserSendToBack(browser_widget_.get());
 +    }
 +  } else {
 +    browser_widget_->Show();
@@ -118,7 +118,7 @@ index bb1a8609cb..9a0a62d816 100644
      return;
    }
  
-+  if (FuryKeepInBackground()) {
++  if (XiumBrowserKeepInBackground()) {
 +    return;
 +  }
 +
@@ -130,30 +130,30 @@ index bb1a8609cb..9a0a62d816 100644
  void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
 +  if (active) {
-+    g_fury_window_was_active = true;
++    g_xiumbrowser_window_was_active = true;
 +  }
    if (browser_->GetWindow()) {
      if (active) {
        if (restore_focus_on_activation_.has_value() &&
-diff --git a/components/fury/fury_switches.cc b/components/fury/fury_switches.cc
+diff --git a/components/xiumbrowser/xiumbrowser_switches.cc b/components/xiumbrowser/xiumbrowser_switches.cc
 index 32ac0fc6d0..806ecff308 100644
---- a/components/fury/fury_switches.cc
-+++ b/components/fury/fury_switches.cc
-@@ -16,6 +16,7 @@ const char kFingerprintHandle[] = "fury-fp-handle";
+--- a/components/xiumbrowser/xiumbrowser_switches.cc
++++ b/components/xiumbrowser/xiumbrowser_switches.cc
+@@ -16,6 +16,7 @@ const char kFingerprintHandle[] = "xiumbrowser-fp-handle";
  // refuses — a drifted name would otherwise fail silently and forever.
- const char kLockDevTools[] = "fury-lock-devtools";
- const char kLockDataExport[] = "fury-lock-data-export";
-+const char kBackgroundWindow[] = "fury-background-window";
+ const char kLockDevTools[] = "xiumbrowser-lock-devtools";
+ const char kLockDataExport[] = "xiumbrowser-lock-data-export";
++const char kBackgroundWindow[] = "xiumbrowser-background-window";
  
  }  // namespace switches
- }  // namespace fury
-diff --git a/components/fury/fury_switches.h b/components/fury/fury_switches.h
+ }  // namespace xiumbrowser
+diff --git a/components/xiumbrowser/xiumbrowser_switches.h b/components/xiumbrowser/xiumbrowser_switches.h
 index 9400652a6a..7cd45de1f0 100644
---- a/components/fury/fury_switches.h
-+++ b/components/fury/fury_switches.h
-@@ -65,6 +65,17 @@ COMPONENT_EXPORT(FURY) extern const char kLockDevTools[];
+--- a/components/xiumbrowser/xiumbrowser_switches.h
++++ b/components/xiumbrowser/xiumbrowser_switches.h
+@@ -65,6 +65,17 @@ COMPONENT_EXPORT(XIUMBROWSER) extern const char kLockDevTools[];
  // config that every renderer can see.
- COMPONENT_EXPORT(FURY) extern const char kLockDataExport[];
+ COMPONENT_EXPORT(XIUMBROWSER) extern const char kLockDataExport[];
  
 +// Browser process only. Opens the profile's windows without taking focus, and
 +// on Windows underneath whatever is in front, until a person first activates
@@ -164,8 +164,8 @@ index 9400652a6a..7cd45de1f0 100644
 +// A switch for the same reason as the two above: it is about how this launch
 +// is presented on this machine, not about what the profile claims to be, and
 +// renderers have no business seeing it.
-+COMPONENT_EXPORT(FURY) extern const char kBackgroundWindow[];
++COMPONENT_EXPORT(XIUMBROWSER) extern const char kBackgroundWindow[];
 +
  }  // namespace switches
- }  // namespace fury
+ }  // namespace xiumbrowser
  

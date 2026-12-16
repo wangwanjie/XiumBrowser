@@ -8,7 +8,7 @@ index 1e8642e4cd..10dfba2473 100644
  
 +#include <algorithm>
 +
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
@@ -29,7 +29,7 @@ index 1e8642e4cd..10dfba2473 100644
  
  namespace {
  
-+// Fury patch 0905: the profile's name at the leading edge of the tab strip,
++// XiumBrowser patch 0905: the profile's name at the leading edge of the tab strip,
 +// beside the window controls.
 +//
 +// Every profile is the same core with the same icon, so five windows of one
@@ -42,16 +42,16 @@ index 1e8642e4cd..10dfba2473 100644
 +// layout and placed by hand, to the left of them, with its width added to the
 +// tab strip's leading margin. Found by id rather than kept in a member, so the
 +// class header, which half the browser includes, stays untouched.
-+constexpr int kFuryProfileBadgeId = 0x46555259;  // "FURY"
-+constexpr int kFuryProfileBadgeMaxWidth = 180;
++constexpr int kXiumBrowserProfileBadgeId = 0x46555259;  // "XIUMBROWSER"
++constexpr int kXiumBrowserProfileBadgeMaxWidth = 180;
 +
-+void MaybeAddFuryProfileBadge(views::View* region,
++void MaybeAddXiumBrowserProfileBadge(views::View* region,
 +                              BrowserWindowInterface* browser) {
 +  if (!browser ||
 +      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
 +    return;
 +  }
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config) {
 +    return;
 +  }
@@ -61,9 +61,9 @@ index 1e8642e4cd..10dfba2473 100644
 +    return;
 +  }
 +  auto badge = std::make_unique<views::Label>(base::UTF8ToUTF16(*name));
-+  badge->SetID(kFuryProfileBadgeId);
++  badge->SetID(kXiumBrowserProfileBadgeId);
 +  badge->SetElideBehavior(gfx::ELIDE_TAIL);
-+  badge->SetMaximumWidthSingleLine(kFuryProfileBadgeMaxWidth);
++  badge->SetMaximumWidthSingleLine(kXiumBrowserProfileBadgeMaxWidth);
 +  badge->SetEnabledColor(kColorTabForegroundActiveFrameActive);
 +  badge->SetBackground(views::CreateRoundedRectBackground(
 +      kColorTabBackgroundActiveFrameActive, 6));
@@ -79,21 +79,21 @@ index 1e8642e4cd..10dfba2473 100644
 +  region->AddChildView(std::move(badge));
 +}
 +
-+const views::View* FuryProfileBadge(const views::View* region) {
-+  const views::View* badge = region->GetViewByID(kFuryProfileBadgeId);
++const views::View* XiumBrowserProfileBadge(const views::View* region) {
++  const views::View* badge = region->GetViewByID(kXiumBrowserProfileBadgeId);
 +  return badge && badge->GetVisible() ? badge : nullptr;
 +}
 +
 +// Whether UpdateTabStripMargin counts the combo button as a leading button:
 +// the same test it makes, so the badge lands beside it and not under it.
-+bool FuryComboButtonCounted(TabStripComboButton* combo) {
++bool XiumBrowserComboButtonCounted(TabStripComboButton* combo) {
 +  return combo && ((combo->start_button() && combo->start_button()->GetVisible()) ||
 +                   (combo->end_button() && combo->end_button()->GetVisible()));
 +}
 +
 +// The room the badge takes, padding included, or 0 without one.
-+int FuryProfileBadgeWidth(const views::View* region) {
-+  const views::View* badge = FuryProfileBadge(region);
++int XiumBrowserProfileBadgeWidth(const views::View* region) {
++  const views::View* badge = XiumBrowserProfileBadge(region);
 +  return badge ? badge->GetPreferredSize().width() +
 +                     GetLayoutConstant(LayoutConstant::kTabStripPadding)
 +               : 0;
@@ -101,10 +101,10 @@ index 1e8642e4cd..10dfba2473 100644
 +
 +// Left of everything else before the tab strip: `offset` is the width the
 +// leading buttons already take, measured from the strip as they are.
-+void PlaceFuryProfileBadge(views::View* region,
++void PlaceXiumBrowserProfileBadge(views::View* region,
 +                           const views::View* tab_strip,
 +                           int offset) {
-+  views::View* badge = region->GetViewByID(kFuryProfileBadgeId);
++  views::View* badge = region->GetViewByID(kXiumBrowserProfileBadgeId);
 +  if (!badge || !badge->GetVisible() || !tab_strip) {
 +    return;
 +  }
@@ -123,7 +123,7 @@ index 1e8642e4cd..10dfba2473 100644
      }
    }
  
-+  MaybeAddFuryProfileBadge(this, browser);
++  MaybeAddXiumBrowserProfileBadge(this, browser);
    tab_strip_ = AddChildView(CreateTabStrip(this, browser_view));
  
    // Allow the |tab_strip_| to grow into the free space available in
@@ -134,12 +134,12 @@ index 1e8642e4cd..10dfba2473 100644
 +  int leading_offset = 0;
    if (combo_button_) {
      AdjustViewBoundsRect(combo_button_, 0);
-+    if (FuryComboButtonCounted(combo_button_)) {
++    if (XiumBrowserComboButtonCounted(combo_button_)) {
 +      leading_offset += combo_button_->GetPreferredSize().width() +
 +                        GetLayoutConstant(LayoutConstant::kTabStripPadding);
 +    }
    }
-+  PlaceFuryProfileBadge(this, tab_strip_, leading_offset);
++  PlaceXiumBrowserProfileBadge(this, tab_strip_, leading_offset);
  
    views::View* button_to_paint_to_layer = new_tab_button_;
  
@@ -147,7 +147,7 @@ index 1e8642e4cd..10dfba2473 100644
  }
  
  bool HorizontalTabStripRegionViewOld::HasLeadingButtons() const {
-+  if (FuryProfileBadge(this)) {
++  if (XiumBrowserProfileBadge(this)) {
 +    return true;
 +  }
    if (combo_button_ && combo_button_->GetVisible() &&
@@ -157,7 +157,7 @@ index 1e8642e4cd..10dfba2473 100644
          GetLayoutConstant(LayoutConstant::kTabStripPadding);
    }
  
-+  current_leading_width += FuryProfileBadgeWidth(this);
++  current_leading_width += XiumBrowserProfileBadgeWidth(this);
 +
    if (current_leading_width > 0) {
      tab_strip_left_margin = current_leading_width +
@@ -166,7 +166,7 @@ index 1e8642e4cd..10dfba2473 100644
                                   views::LayoutAlignment::kCenter);
    }
  
-+  MaybeAddFuryProfileBadge(this, browser);
++  MaybeAddXiumBrowserProfileBadge(this, browser);
 +
    reserved_grab_handle_space_ =
        AddChildView(std::make_unique<FrameGrabHandle>());
@@ -175,7 +175,7 @@ index 1e8642e4cd..10dfba2473 100644
  }
  
  bool HorizontalTabStripRegionViewNew::HasLeadingButtons() const {
-+  if (FuryProfileBadge(this)) {
++  if (XiumBrowserProfileBadge(this)) {
 +    return true;
 +  }
    if (combo_button_ && combo_button_->GetVisible() &&
@@ -188,12 +188,12 @@ index 1e8642e4cd..10dfba2473 100644
 +  int leading_offset = 0;
    if (combo_button_) {
      AdjustViewBoundsRect(combo_button_, 0);
-+    if (FuryComboButtonCounted(combo_button_)) {
++    if (XiumBrowserComboButtonCounted(combo_button_)) {
 +      leading_offset += combo_button_->GetPreferredSize().width() +
 +                        GetLayoutConstant(LayoutConstant::kTabStripPadding);
 +    }
    }
-+  PlaceFuryProfileBadge(this, tab_strip_view(), leading_offset);
++  PlaceXiumBrowserProfileBadge(this, tab_strip_view(), leading_offset);
  }
  
  gfx::Size HorizontalTabStripRegionViewNew::GetMinimumSize() const {
@@ -201,7 +201,7 @@ index 1e8642e4cd..10dfba2473 100644
          GetLayoutConstant(LayoutConstant::kTabStripPadding);
    }
  
-+  current_leading_width += FuryProfileBadgeWidth(this);
++  current_leading_width += XiumBrowserProfileBadgeWidth(this);
 +
    if (current_leading_width > 0) {
      tab_strip_left_margin = current_leading_width +

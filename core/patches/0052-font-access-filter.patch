@@ -5,7 +5,7 @@ diff --git a/third_party/blink/renderer/modules/font_access/font_access.cc b/thi
  #include "third_party/blink/renderer/core/frame/local_frame.h"
  #include "third_party/blink/renderer/modules/font_access/font_metadata.h"
  #include "third_party/blink/renderer/platform/bindings/script_state.h"
-+#include "third_party/blink/renderer/platform/fonts/fury_font_filter.h"
++#include "third_party/blink/renderer/platform/fonts/xiumbrowser_font_filter.h"
  
  namespace blink {
  
@@ -21,7 +21,7 @@ diff --git a/third_party/blink/renderer/modules/font_access/font_access.cc b/thi
 +    // 0.5.1, reported in issue 33: 15 hidden families at 0/15 by width, 15/15
 +    // in this list. A dropped family goes whole, every face of it, as on a
 +    // machine where it was never installed.
-+    if (FuryFontHiddenFromPage(entry.family)) {
++    if (XiumBrowserFontHiddenFromPage(entry.family)) {
 +      continue;
 +    }
 +
@@ -35,7 +35,7 @@ diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/re
      "fonts/font_vertical_position_type.h",
      "fonts/font_width_variant.cc",
      "fonts/font_width_variant.h",
-+    "fonts/fury_font_filter.h",
++    "fonts/xiumbrowser_font_filter.h",
      "fonts/generic_font_family_settings.cc",
      "fonts/generic_font_family_settings.h",
      "fonts/glyph_metrics_map.h",
@@ -46,48 +46,48 @@ diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_par
  #include "third_party/blink/renderer/platform/fonts/font_description.h"
  #include "third_party/blink/renderer/platform/fonts/font_fallback_map.h"
  #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
-+#include "third_party/blink/renderer/platform/fonts/fury_font_filter.h"
++#include "third_party/blink/renderer/platform/fonts/xiumbrowser_font_filter.h"
  #include "third_party/blink/renderer/platform/fonts/font_global_context.h"
  #include "third_party/blink/renderer/platform/fonts/font_performance.h"
  #include "third_party/blink/renderer/platform/fonts/font_platform_data_cache.h"
 @@ -309,6 +310,17 @@
-       g_fury_filter_suspended != 0) {
+       g_xiumbrowser_filter_suspended != 0) {
      return false;
    }
-+  return FuryFontHiddenFromPage(family);
++  return XiumBrowserFontHiddenFromPage(family);
 +}
 +
-+}  // namespace fury_internal
++}  // namespace xiumbrowser_internal
 +
 +// The rule without the two exemptions ShouldHideFont carries. Both are about
 +// Blink resolving a family the page did not name -- its last-resort floor, the
 +// face behind a generic keyword -- and neither applies to a list handed to the
 +// page, where every entry is a name the page can then ask for. The generic
 +// keywords stay exempt only because they are not families anyone installs.
-+bool FuryFontHiddenFromPage(const String& family) {
-   if (const FuryFontRule* rule = FuryFonts()) {
-     const std::string lower = FuryLower(family.Utf8());
++bool XiumBrowserFontHiddenFromPage(const String& family) {
+   if (const XiumBrowserFontRule* rule = XiumBrowserFonts()) {
+     const std::string lower = XiumBrowserLower(family.Utf8());
      const bool listed = rule->names.count(lower) > 0;
 @@ -316,8 +328,6 @@
    }
    return false;
  }
 -
--}  // namespace fury_internal
+-}  // namespace xiumbrowser_internal
  
  const SimpleFontData* FontCache::GetFontData(
      const FontDescription& font_description,
-diff --git a/third_party/blink/renderer/platform/fonts/fury_font_filter.h b/third_party/blink/renderer/platform/fonts/fury_font_filter.h
+diff --git a/third_party/blink/renderer/platform/fonts/xiumbrowser_font_filter.h b/third_party/blink/renderer/platform/fonts/xiumbrowser_font_filter.h
 new file mode 100644
 --- /dev/null
-+++ b/third_party/blink/renderer/platform/fonts/fury_font_filter.h
++++ b/third_party/blink/renderer/platform/fonts/xiumbrowser_font_filter.h
 @@ -0,0 +1,24 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FURY_FONT_FILTER_H_
-+#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FURY_FONT_FILTER_H_
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_XIUMBROWSER_FONT_FILTER_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_XIUMBROWSER_FONT_FILTER_H_
 +
 +#include "third_party/blink/renderer/platform/platform_export.h"
 +#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
@@ -101,8 +101,8 @@ new file mode 100644
 +// queryLocalFonts() hands it the machine's whole list, and a family the
 +// rendering path refuses must not be in it. Defined in font_cache.cc, next to
 +// the rule.
-+PLATFORM_EXPORT bool FuryFontHiddenFromPage(const String& family);
++PLATFORM_EXPORT bool XiumBrowserFontHiddenFromPage(const String& family);
 +
 +}  // namespace blink
 +
-+#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FURY_FONT_FILTER_H_
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_XIUMBROWSER_FONT_FILTER_H_

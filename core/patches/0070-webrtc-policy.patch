@@ -6,7 +6,7 @@ index f0f529901a..0ebab7f3f2 100644
      "//components/enterprise/net/content",
      "//components/facilitated_payments/core/features",
      "//components/feature_engagement",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/history/content/browser",
      "//components/history_clusters/core",
      "//components/input",
@@ -18,7 +18,7 @@ index bc3777062a..b1427a2acc 100644
    "+components/optimization_guide/optimization_guide_internals",
    "+components/origin_gating",
    "+components/origin_trials",
-+  "+components/fury",
++  "+components/xiumbrowser",
    "+components/os_crypt/async",
    "+components/ownership",
    "+components/page_image_service",
@@ -30,7 +30,7 @@ index 1186e59080..ce5e65c18e 100644
  #include "build/build_config.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/net/convert_explicitly_allowed_network_ports_pref.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "content/public/browser/reduce_accept_language_utils.h"
  #if BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/ash/login/demo_mode/demo_session.h"
@@ -81,7 +81,7 @@ index 1186e59080..ce5e65c18e 100644
 +  // else — which is exactly the shape of a real Chrome under the enterprise
 +  // WebRTCIPHandlingPolicy, a configuration that exists on real corporate
 +  // machines. Not an invented state.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> want =
 +            config->GetString("webrtc.ipHandlingPolicy")) {
 +      blink::mojom::WebRtcIpHandlingPolicy policy =
@@ -94,7 +94,7 @@ index 1186e59080..ce5e65c18e 100644
 +      // alone, which at least keeps whatever the profile already had.
 +      if (policy == blink::mojom::WebRtcIpHandlingPolicy::kDefault &&
 +          *want != blink::kWebRTCIPHandlingDefault) {
-+        LOG(ERROR) << "fury: webrtc.ipHandlingPolicy=" << *want
++        LOG(ERROR) << "xiumbrowser: webrtc.ipHandlingPolicy=" << *want
 +                   << " is not a policy Chromium knows; leaving WebRTC routing "
 +                      "as the profile had it";
 +      } else {

@@ -37,11 +37,11 @@ def check(ok, text):
 
 
 def launch(config, d, extra=()):
-    # No --window-size: Fury's launcher never passes one, and Chrome applies
+    # No --window-size: XiumBrowser's launcher never passes one, and Chrome applies
     # that switch after every other decision about the window
     # (browser_window_state.cc, UpdateWindowBoundsAndShowStateFromCommandLine).
     args = [CORE, f"--user-data-dir={d}", "--remote-debugging-port=0", "--no-first-run",
-            "--no-default-browser-check", "--use-mock-keychain", "--fury-fp-fd=3", *extra]
+            "--no-default-browser-check", "--use-mock-keychain", "--xiumbrowser-fp-fd=3", *extra]
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)
@@ -92,7 +92,7 @@ PHONE = {"schema_version": 1,
          "mobile": {"enabled": True, "connectionType": "cellular"}}
 WANT_H = (832 - 192) + 87 + 24
 
-d = tempfile.mkdtemp(prefix="fury-0133-")
+d = tempfile.mkdtemp(prefix="xiumbrowser-0133-")
 try:
     print("\n--- desktop config ---")
     p, ws = launch(DESKTOP, d)
@@ -104,7 +104,7 @@ try:
 finally:
     shutil.rmtree(d, ignore_errors=True)
 
-d = tempfile.mkdtemp(prefix="fury-0133-")
+d = tempfile.mkdtemp(prefix="xiumbrowser-0133-")
 try:
     print("\n--- phone config ---")
     p, ws = launch(PHONE, d)

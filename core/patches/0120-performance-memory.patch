@@ -6,7 +6,7 @@ index 76a9231a94..c50fa89887 100644
  
  #include "third_party/blink/renderer/core/timing/memory_info.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <limits>
  
@@ -20,7 +20,7 @@ index 76a9231a94..c50fa89887 100644
 +  // spoofed navigator.deviceMemory if left alone. Only the limit is overridden:
 +  // used and total heap describe what this page is actually doing, and faking
 +  // those would put a page at odds with its own allocation behaviour.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> limit =
 +            config->GetDouble("engine.jsHeapSizeLimit")) {
 +      if (*limit > 0) {

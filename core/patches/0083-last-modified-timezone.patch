@@ -6,7 +6,7 @@ index 26b38668d8..90248e50eb 100644
  #include "cc/animation/animation_timeline.h"
  #include "cc/input/overscroll_behavior.h"
  #include "cc/input/scroll_snap_data.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "mojo/public/cpp/bindings/lib/wtf_hash_util.h"
  #include "mojo/public/cpp/bindings/pending_remote.h"
  #include "mojo/public/cpp/bindings/remote.h"
@@ -23,7 +23,7 @@ index 26b38668d8..90248e50eb 100644
    base::Time time = lastModifiedTime().value_or(base::Time::Now());
    base::Time::Exploded exploded;
 -  time.LocalExplode(&exploded);
-+  // Fury (patch 0083): the profile's clock, not the OS's. LocalExplode asks
++  // XiumBrowser (patch 0083): the profile's clock, not the OS's. LocalExplode asks
 +  // the OS (SystemTimeToTzSpecificLocalTime, localtime_r), and patch 0080
 +  // moves only ICU and V8, so with the profile on Asia/Tbilisi and the
 +  // machine on Pacific this string came out 12 hours from Date's.
@@ -31,11 +31,11 @@ index 26b38668d8..90248e50eb 100644
 +  // -720) and adds 16 to its bot score; stock Chrome, whose two clocks are
 +  // one, reads 0. Measured on the Windows box 05.12.2026. ICU's default zone
 +  // is the one 0080 set, so the offset below is the one Date uses.
-+  const fury::FuryConfig* fury_config = fury::FuryConfig::Get();
-+  std::optional<std::string> fury_zone =
-+      fury_config ? fury_config->GetString("locale.timezone") : std::nullopt;
++  const xiumbrowser::XiumBrowserConfig* xiumbrowser_config = xiumbrowser::XiumBrowserConfig::Get();
++  std::optional<std::string> xiumbrowser_zone =
++      xiumbrowser_config ? xiumbrowser_config->GetString("locale.timezone") : std::nullopt;
 +  bool exploded_in_profile_zone = false;
-+  if (fury_zone && !fury_zone->empty()) {
++  if (xiumbrowser_zone && !xiumbrowser_zone->empty()) {
 +    std::unique_ptr<icu::TimeZone> zone(icu::TimeZone::createDefault());
 +    int32_t raw_offset = 0;
 +    int32_t dst_offset = 0;

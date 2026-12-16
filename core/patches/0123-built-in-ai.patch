@@ -6,7 +6,7 @@ diff --git a/chrome/browser/component_updater/ai_embeddings_component_installer.
  
    bool AllowCachedCopies() const override { return false; }
 +
-+  // Fury: the embeddings model is the other model the on-device AI setting
++  // XiumBrowser: the embeddings model is the other model the on-device AI setting
 +  // lets in, and is refused for the same reason as the Gemini Nano assets in
 +  // optimization_guide_on_device_model_installer.cc.
 +  bool AllowUpdates() const override { return false; }
@@ -21,7 +21,7 @@ diff --git a/chrome/browser/component_updater/optimization_guide_on_device_model
    }
  
 +  bool AllowUpdates() const override {
-+    // Fury: never download a model asset. The on-device AI setting is on by
++    // XiumBrowser: never download a model asset. The on-device AI setting is on by
 +    // default so that availability() answers what Chrome answers
 +    // (optimization_guide_global_state.cc); this keeps create() from turning
 +    // that answer into gigabytes per profile through the profile's proxy. The
@@ -48,7 +48,7 @@ diff --git a/chrome/browser/optimization_guide/model_execution/optimization_guid
 -#endif
 -  return ShouldEnableOnDeviceAiByDefault(local_state, channel,
 -                                         is_official_branded_build);
-+  // Fury: on, as in the stable Google Chrome every persona says it is.
++  // XiumBrowser: on, as in the stable Google Chrome every persona says it is.
 +  //
 +  // Upstream turns chrome://settings/ai on only for an official branded stable
 +  // build, so in any Chromium build LanguageModel.availability() and

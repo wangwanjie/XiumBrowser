@@ -6,7 +6,7 @@ index e8427c4843..f9862c0ebb 100644
  
  # Enable Widevine CDM host verification, which will sign additional binaries
  # with Widevine certs and copy signature files as needed.
-+# Fury: signing needs Google's Widevine certificate and a script that is not
++# XiumBrowser: signing needs Google's Widevine certificate and a script that is not
 +# in the Chromium tree (scripts/signature_generator.py), so it stays a branded
 +# build's step. enable_cdm_host_verification itself (the call to the CDM's
 +# VerifyCdmHost_0) does not depend on it. See core/patches/series, 0064.

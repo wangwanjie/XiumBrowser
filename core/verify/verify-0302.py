@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-"""Does --fury-lock-devtools actually refuse anything?
+"""Does --xiumbrowser-lock-devtools actually refuse anything?
 
 Until patch 0302 it did not. agent/src/launcher.rs pushed the switch on every
 restricted launch and nothing in core/src read it — grep over the whole tree
@@ -15,7 +15,7 @@ The control matters as much as the check: without the switch, a CDP attach MUST
 still succeed, or this is measuring a browser that refuses everybody.
 
 Note the switch string is written independently in two languages —
-agent/src/launcher.rs and components/fury/fury_switches.cc — and nothing in
+agent/src/launcher.rs and components/xiumbrowser/xiumbrowser_switches.cc — and nothing in
 either checks the other. This spells it the way the Rust does, on purpose: a
 drifted name would otherwise fail open, silently, forever.
 
@@ -38,7 +38,7 @@ from cdp import WS  # noqa: E402
 
 CORE = sys.argv[1]
 # Exactly the string agent/src/launcher.rs pushes.
-LOCK = "--fury-lock-devtools"
+LOCK = "--xiumbrowser-lock-devtools"
 results = []
 
 
@@ -48,7 +48,7 @@ def check(ok, text):
 
 
 def launch(extra, prefs=None):
-    d = tempfile.mkdtemp(prefix="fury-0302-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-0302-")
     if prefs is not None:
         os.makedirs(os.path.join(d, "Default"), exist_ok=True)
         with open(os.path.join(d, "Default", "Preferences"), "w") as f:

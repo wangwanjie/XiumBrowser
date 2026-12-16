@@ -6,7 +6,7 @@ index 4fe2cb45a0..e93ce0207b 100644
  
  #include "third_party/blink/renderer/modules/mediastream/media_devices.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <algorithm>
  #include <utility>
@@ -24,7 +24,7 @@ index 4fe2cb45a0..e93ce0207b 100644
 +  // Device IDs are already salted per origin by Chromium itself, so they are
 +  // left alone — re-salting them here would only risk breaking the
 +  // origin-stability real sites rely on.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    auto limit = [&](const char* key, mojom::blink::MediaDeviceType type) {
 +      std::optional<int> want =
 +          config->GetInt(std::string("mediaDevices.") + key);

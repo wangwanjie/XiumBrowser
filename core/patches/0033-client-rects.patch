@@ -6,7 +6,7 @@ index 19f2e8bf67..85cce72a84 100644
  
  #include "third_party/blink/renderer/core/dom/element.h"
  
-+#include "components/fury/fury_noise.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
 +
  #include <algorithm>
  #include <bitset>
@@ -15,17 +15,17 @@ index 19f2e8bf67..85cce72a84 100644
                                                exception_state);
  }
  
-+// Fury (0033): a client rect with its edges moved by fury::PerturbLayoutEdge,
++// XiumBrowser (0033): a client rect with its edges moved by xiumbrowser::PerturbLayoutEdge,
 +// before the zoom adjustment, while its numbers are still layout units.
-+static gfx::RectF FuryPerturbClientRect(uint64_t seed,
++static gfx::RectF XiumBrowserPerturbClientRect(uint64_t seed,
 +                                        const gfx::RectF& rect,
 +                                        const LayoutObject* layout_object) {
 +  const double zoom =
 +      layout_object ? layout_object->Style().EffectiveZoom() : 1.0;
-+  const double left = fury::PerturbLayoutEdge(seed, rect.x(), zoom);
-+  const double top = fury::PerturbLayoutEdge(seed, rect.y(), zoom);
-+  const double right = fury::PerturbLayoutEdge(seed, rect.right(), zoom);
-+  const double bottom = fury::PerturbLayoutEdge(seed, rect.bottom(), zoom);
++  const double left = xiumbrowser::PerturbLayoutEdge(seed, rect.x(), zoom);
++  const double top = xiumbrowser::PerturbLayoutEdge(seed, rect.y(), zoom);
++  const double right = xiumbrowser::PerturbLayoutEdge(seed, rect.right(), zoom);
++  const double bottom = xiumbrowser::PerturbLayoutEdge(seed, rect.bottom(), zoom);
 +  if (right < left || bottom < top) {
 +    return rect;
 +  }
@@ -44,9 +44,9 @@ index 19f2e8bf67..85cce72a84 100644
 +  // the same element measured twice gives the same answer — a detector that
 +  // loops over getClientRects() must not see geometry drift.
 +  uint64_t seed = 0;
-+  if (fury::GetClientRectsNoiseSeed(&seed)) {
++  if (xiumbrowser::GetClientRectsNoiseSeed(&seed)) {
 +    for (auto& rect : result) {
-+      rect = FuryPerturbClientRect(seed, rect, GetLayoutObject());
++      rect = XiumBrowserPerturbClientRect(seed, rect, GetLayoutObject());
 +    }
 +  }
    return result;
@@ -59,9 +59,9 @@ index 19f2e8bf67..85cce72a84 100644
 +  // Same perturbation as getClientRects above: this path does not go through
 +  // GetClientRectsNoAdjustment, and leaving it unperturbed would let a page
 +  // compare the two and see one lying.
-+  uint64_t fury_seed = 0;
-+  if (fury::GetClientRectsNoiseSeed(&fury_seed)) {
-+    result = FuryPerturbClientRect(fury_seed, result, GetLayoutObject());
++  uint64_t xiumbrowser_seed = 0;
++  if (xiumbrowser::GetClientRectsNoiseSeed(&xiumbrowser_seed)) {
++    result = XiumBrowserPerturbClientRect(xiumbrowser_seed, result, GetLayoutObject());
 +  }
 +
    LayoutObject* element_layout_object = GetLayoutObject();
@@ -75,7 +75,7 @@ index 4b6baabc2a..833500f18a 100644
  
  #include "third_party/blink/renderer/core/dom/range.h"
  
-+#include "components/fury/fury_noise.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
 +
  #include "base/check.h"
  #include "third_party/blink/renderer/core/display_lock/display_lock_document_state.h"
@@ -84,14 +84,14 @@ index 4b6baabc2a..833500f18a 100644
    return DOMRect::FromRectF(BoundingRect());
  }
  
-+// Fury (0033): the edges Element::getBoundingClientRect() reports, moved the
++// XiumBrowser (0033): the edges Element::getBoundingClientRect() reports, moved the
 +// same way, so a Range over a span's text and the span itself still measure
 +// alike. Transformed quads are left as layout produced them, as the element
 +// side leaves values off the layout grid.
-+static void FuryPerturbQuads(Vector<gfx::QuadF>& quads,
++static void XiumBrowserPerturbQuads(Vector<gfx::QuadF>& quads,
 +                             const LayoutObject& layout_object) {
 +  uint64_t seed = 0;
-+  if (!fury::GetClientRectsNoiseSeed(&seed)) {
++  if (!xiumbrowser::GetClientRectsNoiseSeed(&seed)) {
 +    return;
 +  }
 +  const double zoom = layout_object.Style().EffectiveZoom();
@@ -100,10 +100,10 @@ index 4b6baabc2a..833500f18a 100644
 +      continue;
 +    }
 +    const gfx::RectF box = quad.BoundingBox();
-+    const double left = fury::PerturbLayoutEdge(seed, box.x(), zoom);
-+    const double top = fury::PerturbLayoutEdge(seed, box.y(), zoom);
-+    const double right = fury::PerturbLayoutEdge(seed, box.right(), zoom);
-+    const double bottom = fury::PerturbLayoutEdge(seed, box.bottom(), zoom);
++    const double left = xiumbrowser::PerturbLayoutEdge(seed, box.x(), zoom);
++    const double top = xiumbrowser::PerturbLayoutEdge(seed, box.y(), zoom);
++    const double right = xiumbrowser::PerturbLayoutEdge(seed, box.right(), zoom);
++    const double bottom = xiumbrowser::PerturbLayoutEdge(seed, box.bottom(), zoom);
 +    if (right < left || bottom < top) {
 +      continue;
 +    }
@@ -118,7 +118,7 @@ index 4b6baabc2a..833500f18a 100644
                                             unsigned end_offset) {
    Vector<gfx::QuadF> text_quads;
    layout_text.AbsoluteQuadsForRange(text_quads, start_offset, end_offset);
-+  FuryPerturbQuads(text_quads, layout_text);
++  XiumBrowserPerturbQuads(text_quads, layout_text);
    const_cast<Document&>(owner_document)
        .AdjustQuadsForScrollAndAbsoluteZoom(
            text_quads, const_cast<LayoutText&>(layout_text));
@@ -126,7 +126,7 @@ index 4b6baabc2a..833500f18a 100644
          continue;
        Vector<gfx::QuadF> element_quads;
        layout_object->AbsoluteQuads(element_quads);
-+      FuryPerturbQuads(element_quads, *layout_object);
++      XiumBrowserPerturbQuads(element_quads, *layout_object);
        owner_document_->AdjustQuadsForScrollAndAbsoluteZoom(element_quads,
                                                             *layout_object);
  

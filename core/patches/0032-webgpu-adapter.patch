@@ -8,7 +8,7 @@ index 5d35a355c7..1f43c80769 100644
  
 +#include <algorithm>
 +
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "services/metrics/public/cpp/ukm_builders.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
@@ -18,7 +18,7 @@ index 5d35a355c7..1f43c80769 100644
    DCHECK(features->FeatureNameSet().empty());
  
 +  std::optional<std::vector<std::string>> configured_features;
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    configured_features = config->GetStringList("gpu.webgpu.features");
 +  }
 +  const std::vector<std::string>* allowed_features =
@@ -69,7 +69,7 @@ index 5d35a355c7..1f43c80769 100644
 +  String architecture = architecture_;
 +  String device = device_;
 +  String description = description_;
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    auto apply = [&](const char* path, String& target) {
 +      if (std::optional<std::string> value = config->GetString(path)) {
 +        target = String::FromUtf8(*value);
@@ -112,7 +112,7 @@ index c6f066cce4..6573569fbf 100644
  
  #include "third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <algorithm>
  
@@ -131,16 +131,16 @@ index c6f066cce4..6573569fbf 100644
 +  // the two disagree about what card this is. Limits are read as doubles
 +  // because several are uint64_t and JSON has one numeric type; the mantissa is
 +  // wide enough for every value WebGPU reports.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
-+#define FURY_APPLY_LIMIT(name)                                             \
-+  if (std::optional<double> fury_value =                                   \
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
++#define XIUMBROWSER_APPLY_LIMIT(name)                                             \
++  if (std::optional<double> xiumbrowser_value =                                   \
 +          config->GetDouble("gpu.webgpu.limits." #name)) {                 \
-+    if (*fury_value >= 0) {                                                \
-+      limits_.name = static_cast<decltype(limits_.name)>(*fury_value);     \
++    if (*xiumbrowser_value >= 0) {                                                \
++      limits_.name = static_cast<decltype(limits_.name)>(*xiumbrowser_value);     \
 +    }                                                                      \
 +  }
-+    SUPPORTED_LIMITS(FURY_APPLY_LIMIT)
-+#undef FURY_APPLY_LIMIT
++    SUPPORTED_LIMITS(XIUMBROWSER_APPLY_LIMIT)
++#undef XIUMBROWSER_APPLY_LIMIT
 +  }
  }
  
@@ -152,7 +152,7 @@ diff --git a/third_party/blink/renderer/modules/webgpu/gpu.cc b/third_party/blin
  #include "base/metrics/histogram_macros.h"
  #include "base/notreached.h"
  #include "base/synchronization/waitable_event.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "gpu/command_buffer/client/webgpu_interface.h"
  #include "gpu/config/gpu_finch_features.h"
  #include "mojo/public/cpp/bindings/remote.h"
@@ -163,7 +163,7 @@ diff --git a/third_party/blink/renderer/modules/webgpu/gpu.cc b/third_party/blin
 +  // A machine with no adapter answers null, as a Huawei P30's Chrome does.
 +  // Without this a persona carrying no WebGPU let the host's through: "apple",
 +  // "metal-3" behind a Mali GPU (patch 0032, measured 05.11.2026).
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("gpu.noWebgpuAdapter").value_or(false)) {
 +    resolver->Resolve(nullptr);
 +    return promise;

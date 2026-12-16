@@ -136,7 +136,7 @@ PROBE = """
 
 # #16: the UNMASKED_* pair must not answer before WEBGL_debug_renderer_info is
 # enabled. Real Chrome returns null and raises INVALID_ENUM (1280) there, and a
-# configured string returned regardless told Fury apart in two lines of JS.
+# configured string returned regardless told XiumBrowser apart in two lines of JS.
 # Fresh contexts, both WebGL versions, read before and after the extension.
 GATE = """
 (() => {

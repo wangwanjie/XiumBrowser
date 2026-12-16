@@ -3,7 +3,7 @@
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 """Safe Browsing off by default — the last endpoint the browser called by itself.
 
-With Fury's launch flags, every other Google endpoint is already gone. Safe
+With XiumBrowser's launch flags, every other Google endpoint is already gone. Safe
 Browsing was the one left: the download client report goes to a hardcoded
 sb-ssl.google.com URL that no API key gates, on every download. For a product
 whose entire premise is that traffic leaves through the profile's proxy and

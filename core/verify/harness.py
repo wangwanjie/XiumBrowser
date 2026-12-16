@@ -50,7 +50,7 @@ class Session:
 
     def __init__(self, core, config, page=PAGE, extra_args=(),
                  os_crypt_key=None, user_data_dir=None):
-        self.dir = user_data_dir or tempfile.mkdtemp(prefix="fury-verify-")
+        self.dir = user_data_dir or tempfile.mkdtemp(prefix="xiumbrowser-verify-")
         self.owns_dir = user_data_dir is None
         # A reused profile still holds the PREVIOUS launch's DevToolsActivePort,
         # and _port() would read that stale number and connect to nothing.
@@ -79,17 +79,17 @@ class Session:
             "--use-mock-keychain",
             *extra_args,
         ]
-        # FURY_VERIFY_HEADLESS=1 for a run on a machine somebody is working
+        # XIUMBROWSER_VERIFY_HEADLESS=1 for a run on a machine somebody is working
         # at: off-screen windows still came up on top of his work on macOS
         # (05.11.2026), a headless core never shows (measured 10.11). Not the
         # default, for the reason in the comment above: headless answers some
         # questions differently, so a claim that fails only here is checked
         # again without it before it is believed.
-        if os.environ.get("FURY_VERIFY_HEADLESS") == "1":
+        if os.environ.get("XIUMBROWSER_VERIFY_HEADLESS") == "1":
             args.append("--headless=new")
 
         # The os_crypt key rides its own descriptor, one past the config's:
-        # --fury-oscrypt-fd names it, and the core reads exactly 32 bytes.
+        # --xiumbrowser-oscrypt-fd names it, and the core reads exactly 32 bytes.
         key_fd = None
         if os_crypt_key is not None:
             if len(os_crypt_key) != 32:
@@ -99,7 +99,7 @@ class Session:
             os.close(w)
             key_fd = r
             os.set_inheritable(key_fd, True)
-            args.append("--fury-oscrypt-fd=4")
+            args.append("--xiumbrowser-oscrypt-fd=4")
 
         fd = None
         if config is not None:
@@ -110,7 +110,7 @@ class Session:
                 json.dump(config, f)
             fd = os.open(path, os.O_RDONLY)
             os.set_inheritable(fd, True)
-            args.append("--fury-fp-fd=3")
+            args.append("--xiumbrowser-fp-fd=3")
 
         def place_descriptors():
             # dup2 into fixed slots, because the switches name numbers rather

@@ -10,7 +10,7 @@ index 63c3090b4c..2780750e49 100644
 +  // after whatever restored it. Measured: a session restored at 1000x833
 +  // came back at 1000x833 although WindowSizer had answered the phone's size
 +  // for it, twice. The person can still resize it afterwards.
-+  if (std::optional<gfx::Size> phone = WindowSizer::FuryPhoneWindowSize();
++  if (std::optional<gfx::Size> phone = WindowSizer::XiumBrowserPhoneWindowSize();
 +      phone && browser()->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
 +      !browser_widget_->IsFullscreen() && !browser_widget_->IsMaximized()) {
 +    gfx::Rect bounds = browser_widget_->GetWindowBoundsInScreen();
@@ -31,7 +31,7 @@ index af9d0762ff..02943b3920 100644
      "//chrome/browser/ui/browser_window",
      "//chrome/browser/ui/web_applications",
      "//chrome/common:non_code_constants",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/prefs",
      "//ui/base",
      "//ui/display",
@@ -46,7 +46,7 @@ index 54369c7b79..8c5d696bb9 100644
 +#include <algorithm>
 +#include <optional>
 +
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <algorithm>
  #include <utility>
@@ -66,8 +66,8 @@ index 54369c7b79..8c5d696bb9 100644
 +// and toolbar, 87 on macOS by verify-0902, plus a margin so an infobar does not
 +// push the phone's bottom out of sight.
 +// static
-+std::optional<gfx::Size> WindowSizer::FuryPhoneWindowSize() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++std::optional<gfx::Size> WindowSizer::XiumBrowserPhoneWindowSize() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return std::nullopt;
 +  }
@@ -92,7 +92,7 @@ index 54369c7b79..8c5d696bb9 100644
 +  // time, including a window the session restores at the size it was left:
 +  // the phone's screen does not change with the window. Popups opened by a
 +  // page keep the size the page asked for.
-+  if (std::optional<gfx::Size> phone = FuryPhoneWindowSize();
++  if (std::optional<gfx::Size> phone = XiumBrowserPhoneWindowSize();
 +      phone && browser_ &&
 +      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
 +    gfx::Rect placed = *bounds;
@@ -139,7 +139,7 @@ index 180c247327..bb590aba8c 100644
 +  // or nullopt on any other. Applied here when the window's bounds are chosen
 +  // and again by BrowserView when it is first shown, because a restored
 +  // session's window comes back at the size it was left whatever this says.
-+  static std::optional<gfx::Size> FuryPhoneWindowSize();
++  static std::optional<gfx::Size> XiumBrowserPhoneWindowSize();
 +
    // An interface implemented by an object that can retrieve state from either a
    // persistent store or an existing window.

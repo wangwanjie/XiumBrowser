@@ -19,7 +19,7 @@ index 891a81543b..986ff657ea 100644
 +#include <algorithm>
 +
 +#include "base/strings/string_split.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <tuple>
  
@@ -37,7 +37,7 @@ index 891a81543b..986ff657ea 100644
  void SpeechSynthesis::OnSetVoiceList(
      Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
    voice_list_.clear();
-+  // Fury: a phone persona's voices are the phone's. The host's cannot be
++  // XiumBrowser: a phone persona's voices are the phone's. The host's cannot be
 +  // narrowed to them -- a Mac has no voice called "русский Россия" -- so the
 +  // narrowing below found nothing, gave up, and handed an Android profile
 +  // the Mac's own voices. Built here instead, the way Chrome on Android
@@ -47,7 +47,7 @@ index 891a81543b..986ff657ea 100644
 +  // the default. The names follow this profile's UI locale, as they follow
 +  // the phone's. speak() still reaches the host's engine, which picks its own
 +  // voice for the language when it does not know the name.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    if (std::optional<std::vector<std::string>> locales =
 +            config->GetStringList("speech.androidVoices");
@@ -94,7 +94,7 @@ index 891a81543b..986ff657ea 100644
 +        voice_list_.push_back(
 +            MakeGarbageCollected<SpeechSynthesisVoice>(std::move(voice)));
 +      }
-+      fury_voices_filtered_ = true;
++      xiumbrowser_voices_filtered_ = true;
 +      VoicesDidChange();
 +      return;
 +    }
@@ -119,11 +119,11 @@ index 891a81543b..986ff657ea 100644
 +  //
 +  // Applied once: voice_list_ is repopulated asynchronously by the platform, so
 +  // re-filtering on every call would keep discarding voices that arrive later.
-+  if (!fury_voices_filtered_ && !voice_list_.empty()) {
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (!xiumbrowser_voices_filtered_ && !voice_list_.empty()) {
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      if (std::optional<std::vector<std::string>> allowed =
 +              config->GetStringList("speech.voices")) {
-+        fury_voices_filtered_ = true;
++        xiumbrowser_voices_filtered_ = true;
 +        HeapVector<Member<SpeechSynthesisVoice>> kept;
 +        kept.reserve(voice_list_.size());
 +        for (const auto& voice : voice_list_) {
@@ -142,7 +142,7 @@ index 891a81543b..986ff657ea 100644
 +        // "Альберт" and "Саманта" and narrowed the list to zero. Persona voice
 +        // lists must be captured in the same UI locale the profile runs in.
 +        if (kept.empty()) {
-+          LOG(ERROR) << "fury: speech.voices matched none of the "
++          LOG(ERROR) << "xiumbrowser: speech.voices matched none of the "
 +                     << voice_list_.size() << " installed voices — ignoring. "
 +                     << "Voice names are localised; capture them in the "
 +                     << "profile's own locale.";
@@ -163,7 +163,7 @@ index 0199d00326..917e2030c8 100644
        receiver_;
    HeapMojoRemote<mojom::blink::SpeechSynthesis> mojom_synthesis_;
    HeapVector<Member<SpeechSynthesisVoice>> voice_list_;
-+  bool fury_voices_filtered_ = false;
++  bool xiumbrowser_voices_filtered_ = false;
    HeapDeque<Member<SpeechSynthesisUtterance>> utterance_queue_;
    bool is_paused_ = false;
  

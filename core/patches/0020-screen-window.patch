@@ -6,7 +6,7 @@ index 0d60244742..c7b239cac0 100644
  
  #include "third_party/blink/renderer/core/css/media_values.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "third_party/blink/public/common/css/scripting.h"
  #include "third_party/blink/renderer/core/css/css_resolution_units.h"
@@ -20,7 +20,7 @@ index 0d60244742..c7b239cac0 100644
 +  // matchMedia('(device-width: 1920px)') was told the host's real screen while
 +  // screen.width said the persona's. Measured on 0.2.2: JS 1920x1080 at 1x,
 +  // CSS 1470 at 2dppx. Two answers to one question is the tell.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.width")) {
 +      if (*width > 0) {
 +        return *width;
@@ -34,7 +34,7 @@ index 0d60244742..c7b239cac0 100644
  
  int MediaValues::CalculateDeviceHeight(LocalFrame* frame) {
    DCHECK(frame && frame->View() && frame->GetSettings() && frame->GetPage());
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> height = config->GetInt("screen.height")) {
 +      if (*height > 0) {
 +        return *height;
@@ -51,7 +51,7 @@ index 0d60244742..c7b239cac0 100644
 +  // `resolution` and `-webkit-device-pixel-ratio` — and srcset/image-set pick
 +  // their candidate from this too, which is what a page on a screen of that
 +  // density would load. Same value window.devicePixelRatio reports.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> dpr =
 +            config->GetDouble("screen.devicePixelRatio")) {
 +      if (*dpr > 0) {
@@ -69,7 +69,7 @@ index 0d60244742..c7b239cac0 100644
 +  // `(color: N)` is bits per component, screen.colorDepth is bits per pixel
 +  // over three components: 24 -> 8, 30 -> 10. A Mac host reports 10 here, and
 +  // a Windows persona claiming colorDepth 24 beside it contradicts itself.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> depth = config->GetInt("screen.colorDepth")) {
 +      if (*depth > 0) {
 +        return *depth / 3;
@@ -87,7 +87,7 @@ index 0269587971..faf300e09b 100644
  
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <memory>
  #include <optional>
@@ -103,7 +103,7 @@ index 0269587971..faf300e09b 100644
 +  // OS. innerHeight stays the real viewport, which layout depends on, and only
 +  // the chrome is described: the browser tells every frame of the page a
 +  // window that is the page's viewport plus the persona's chrome
-+  // (RenderWidgetHostImpl::FuryWindowScreenRect), and RootWindowRect below is
++  // (RenderWidgetHostImpl::XiumBrowserWindowScreenRect), and RootWindowRect below is
 +  // that window.
 +
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
@@ -122,7 +122,7 @@ index 0269587971..faf300e09b 100644
      return 0.0;
    }
  
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> dpr =
 +            config->GetDouble("screen.devicePixelRatio")) {
 +      if (*dpr > 0) {
@@ -142,7 +142,7 @@ index ed5028943e..b439c025e8 100644
  
  #include "third_party/blink/renderer/core/frame/screen.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/numerics/safe_conversions.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
@@ -158,7 +158,7 @@ index ed5028943e..b439c025e8 100644
 +  // never changes after startup, and anti.bot times screen.width and
 +  // screen.colorDepth against navigator.product in a loop (10.12.2026).
 +  static const std::optional<int> depth = [] {
-+    const fury::FuryConfig* config = fury::FuryConfig::Get();
++    const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +    return config ? config->GetInt("screen.colorDepth") : std::nullopt;
 +  }();
 +  if (depth && *depth > 0) {
@@ -182,14 +182,14 @@ index ed5028943e..b439c025e8 100644
 +  // available area to the real machine is a legitimate combination.
 +  //
 +  // Read once per process (see colorDepth()).
-+  struct FuryScreen {
++  struct XiumBrowserScreen {
 +    bool configured = false;
 +    std::optional<int> width, height, avail_width, avail_height, avail_left,
 +        avail_top;
 +  };
-+  static const FuryScreen fury_screen = [] {
-+    FuryScreen out;
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  static const XiumBrowserScreen xiumbrowser_screen = [] {
++    XiumBrowserScreen out;
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      out.configured = true;
 +      out.width = config->GetInt("screen.width");
 +      out.height = config->GetInt("screen.height");
@@ -200,11 +200,11 @@ index ed5028943e..b439c025e8 100644
 +    }
 +    return out;
 +  }();
-+  if (fury_screen.configured) {
++  if (xiumbrowser_screen.configured) {
 +    const std::optional<int>& width =
-+        available ? fury_screen.avail_width : fury_screen.width;
++        available ? xiumbrowser_screen.avail_width : xiumbrowser_screen.width;
 +    const std::optional<int>& height =
-+        available ? fury_screen.avail_height : fury_screen.height;
++        available ? xiumbrowser_screen.avail_height : xiumbrowser_screen.height;
 +    if (width && *width > 0) {
 +      rect.set_width(*width);
 +    }
@@ -212,11 +212,11 @@ index ed5028943e..b439c025e8 100644
 +      rect.set_height(*height);
 +    }
 +    if (available) {
-+      if (fury_screen.avail_left) {
-+        rect.set_x(*fury_screen.avail_left);
++      if (xiumbrowser_screen.avail_left) {
++        rect.set_x(*xiumbrowser_screen.avail_left);
 +      }
-+      if (fury_screen.avail_top) {
-+        rect.set_y(*fury_screen.avail_top);
++      if (xiumbrowser_screen.avail_top) {
++        rect.set_y(*xiumbrowser_screen.avail_top);
 +      }
 +    } else {
 +      // The screen rect is always at the origin; only the available rect is
@@ -236,7 +236,7 @@ index c885f53917..41872d60fd 100644
  
  #include "third_party/blink/renderer/modules/csspaint/paint_worklet_global_scope.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "third_party/blink/renderer/bindings/core/v8/idl_types.h"
  #include "third_party/blink/renderer/bindings/core/v8/native_value_traits_impl.h"
@@ -245,12 +245,12 @@ index c885f53917..41872d60fd 100644
  }
  
  double PaintWorkletGlobalScope::devicePixelRatio() const {
-+  // Fury patch 0020: the persona's ratio, as window.devicePixelRatio says.
++  // XiumBrowser patch 0020: the persona's ratio, as window.devicePixelRatio says.
 +  // Off the main thread this was the element's effective zoom, which carries
 +  // the host screen's scale: a 2.8125 phone persona on a 2x Mac painted with
 +  // devicePixelRatio 2 (measured 10.10.2026, by the width a paint() drew),
 +  // and so would any persona whose ratio differs from the host's.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> ratio =
 +            config->GetDouble("screen.devicePixelRatio");
 +        ratio && *ratio > 0) {
@@ -268,9 +268,9 @@ index f6d6eb3d1a..1723de4a41 100644
    // Update the renderer's cache of the screen rect of the view and window.
    void SendScreenRects();
  
-+  // Fury patch 0020: the window rect a page is told, which is the top-level
++  // XiumBrowser patch 0020: the window rect a page is told, which is the top-level
 +  // page's viewport plus the persona's chrome (see the definition).
-+  gfx::Rect FuryWindowScreenRect();
++  gfx::Rect XiumBrowserWindowScreenRect();
 +
    // Indicates whether the renderer drives the RenderWidgetHosts's size or the
    // other way around.
@@ -283,7 +283,7 @@ index 043cc52282..aac5e3a799 100644
  #include "cc/input/browser_controls_offset_tag_modifications.h"
  #include "cc/trees/browser_controls_params.h"
  #include "cc/trees/render_frame_metadata.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "components/input/dispatch_to_renderer_callback.h"
  #include "components/input/features.h"
  #include "components/input/input_constants.h"
@@ -292,13 +292,13 @@ index 043cc52282..aac5e3a799 100644
  
    if (last_view_screen_rect_ == view_->GetViewBoundsWithoutTransform() &&
 -      last_window_screen_rect_ == view_->GetBoundsInScreenWithoutTransform()) {
-+      last_window_screen_rect_ == FuryWindowScreenRect()) {
++      last_window_screen_rect_ == XiumBrowserWindowScreenRect()) {
      return;
    }
  
    last_view_screen_rect_ = view_->GetViewBoundsWithoutTransform();
 -  last_window_screen_rect_ = view_->GetBoundsInScreenWithoutTransform();
-+  last_window_screen_rect_ = FuryWindowScreenRect();
++  last_window_screen_rect_ = XiumBrowserWindowScreenRect();
    blink_widget_->UpdateScreenRects(
        last_view_screen_rect_, last_window_screen_rect_,
        base::BindOnce(&RenderWidgetHostImpl::OnUpdateScreenRectsAck,
@@ -306,7 +306,7 @@ index 043cc52282..aac5e3a799 100644
    waiting_for_screen_rects_ack_ = true;
  }
  
-+// Fury patch 0020: outerWidth and outerHeight are the window's size, and a
++// XiumBrowser patch 0020: outerWidth and outerHeight are the window's size, and a
 +// persona's window has the chrome of the persona's OS around it, not the
 +// host's. So the rect every frame of a page is told is the top-level page's
 +// viewport plus the persona's chrome (screen.chromeWidthDelta and
@@ -326,9 +326,9 @@ index 043cc52282..aac5e3a799 100644
 +// A phone persona's window is its screen, which the renderer answers for
 +// (patch 0131), and a widget that is not a frame (a <select> popup) keeps its
 +// real rect.
-+gfx::Rect RenderWidgetHostImpl::FuryWindowScreenRect() {
++gfx::Rect RenderWidgetHostImpl::XiumBrowserWindowScreenRect() {
 +  gfx::Rect window = view_->GetBoundsInScreenWithoutTransform();
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || config->GetBool("mobile.enabled").value_or(false) ||
 +      (!owner_delegate_ && !view_->IsRenderWidgetHostViewChildFrame())) {
 +    return window;
@@ -360,7 +360,7 @@ index 043cc52282..aac5e3a799 100644
  
    if (view_->GetViewBoundsWithoutTransform() == last_view_screen_rect_ &&
 -      view_->GetBoundsInScreenWithoutTransform() == last_window_screen_rect_) {
-+      FuryWindowScreenRect() == last_window_screen_rect_) {
++      XiumBrowserWindowScreenRect() == last_window_screen_rect_) {
      return;
    }
  
@@ -372,12 +372,12 @@ index 2a4625eebc..4d2d44eba4 100644
                                  ->GetLocalRenderWidgetHost()) {
          if (auto* shown_rwhv = shown_rwh->GetView()) {
            reply->widget_screen_rect.emplace(shown_rwhv->GetViewBounds());
-+          // Fury patch 0020: the window rect the opened page is told.
++          // XiumBrowser patch 0020: the window rect the opened page is told.
            reply->window_screen_rect.emplace(
 -              static_cast<RenderWidgetHostViewBase*>(shown_rwhv)
 -                  ->GetBoundsInScreenWithoutTransform());
 +              static_cast<RenderWidgetHostImpl*>(shown_rwh)
-+                  ->FuryWindowScreenRect());
++                  ->XiumBrowserWindowScreenRect());
            reply->visual_properties =
                static_cast<RenderWidgetHostImpl*>(shown_rwh)
                    ->GetVisualProperties();

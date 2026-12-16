@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
-"""--fury-lock-data-export, exercised through the APIs an operator would use.
+"""--xiumbrowser-lock-data-export, exercised through the APIs an operator would use.
 
 An RBAC rule that says "this operator may not export the profile's passwords"
 is worth exactly as much as the code that refuses. 0302 is the cautionary tale
@@ -60,7 +60,7 @@ HUMAN = "--human" in sys.argv[2:]
 # does, on purpose: the name is written independently in two languages and
 # nothing in either checks the other, so a drift would fail open, silently,
 # forever. That is not a hypothetical — it is what 0302 was written to fix.
-SWITCH = "--fury-lock-data-export"
+SWITCH = "--xiumbrowser-lock-data-export"
 
 # The object the page's own Export button calls.
 EXPORT_ENTRY = """

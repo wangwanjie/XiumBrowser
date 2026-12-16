@@ -6,7 +6,7 @@ index 643d833935..85f3066853 100644
  
  #include "third_party/blink/renderer/modules/notifications/notification.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <memory>
  #include <utility>
@@ -32,7 +32,7 @@ index 643d833935..85f3066853 100644
 +  // clicks Allow or Block, that decision is the truth and overriding it would
 +  // be the contradiction, not the fix. See the same guard in permissions.cc.
 +  if (status == mojom::blink::PermissionStatus::ASK) {
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      if (std::optional<std::string> want =
 +              config->GetString("permissions.notifications")) {
 +        if (*want == "granted") {
@@ -57,7 +57,7 @@ index e36c344035..8d42a3d2cb 100644
  
  #include "third_party/blink/renderer/modules/permissions/permissions.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <memory>
  #include <utility>
@@ -72,7 +72,7 @@ index e36c344035..8d42a3d2cb 100644
 +// setting. Names match what the Permissions API accepts in JS and what
 +// tools/detect-suite/probe.js queries, so a persona can be filled from a
 +// capture.
-+const char* FuryPermissionConfigKey(mojom::blink::PermissionName name) {
++const char* XiumBrowserPermissionConfigKey(mojom::blink::PermissionName name) {
 +  using mojom::blink::PermissionName;
 +  switch (name) {
 +    case PermissionName::GEOLOCATION:
@@ -130,8 +130,8 @@ index e36c344035..8d42a3d2cb 100644
 +  // reporting it is not a leak: every browser reports it. Mirrored in
 +  // notification.cc, which has to make the same call for its own vocabulary.
 +  if (result->status == mojom::blink::PermissionStatus::ASK) {
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
-+      if (const char* key = FuryPermissionConfigKey(descriptor->name)) {
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
++      if (const char* key = XiumBrowserPermissionConfigKey(descriptor->name)) {
 +        if (std::optional<std::string> want =
 +                config->GetString(std::string("permissions.") + key)) {
 +          std::optional<mojom::blink::PermissionStatus> status;
@@ -145,7 +145,7 @@ index e36c344035..8d42a3d2cb 100644
 +          if (status) {
 +            result->status = *status;
 +          } else {
-+            LOG(ERROR) << "fury: permissions." << key << " must be granted, "
++            LOG(ERROR) << "xiumbrowser: permissions." << key << " must be granted, "
 +                       << "denied or prompt; got " << *want;
 +          }
 +        }

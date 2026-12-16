@@ -20,7 +20,7 @@ a page both facts:
 ## The configuration this uses, and why it is not the obvious one
 
 `locale.locale` is never set alone. `agent/src/launcher.rs` derives it from the
-profile's first language through `fury_shared::locale::ui_locale_for`, so a
+profile's first language through `xiumbrowser_shared::locale::ui_locale_for`, so a
 profile announcing `de-DE` is launched with `locale.locale = "de"` — the
 SHIPPED locale, since Chrome has no de-DE .pak and ResourceBundle would fall
 back to en-US. Setting `locale.locale = "de-DE"` here instead would test a
@@ -30,7 +30,7 @@ The last claim is the one this patch exists for, and the repository has the
 evidence that it was once false: in `tools/detect-suite/baselines/v1.json`,
 captured before 0081, `navigator.languages` reads `en-US,en` while
 `locale.locale` reads `ru` — the host's language, formatting numbers the
-Russian way behind an American navigator. `ctx-fury.json`, captured after, has
+Russian way behind an American navigator. `ctx-xiumbrowser.json`, captured after, has
 both at `en-US`.
 
 Usage: core/verify/verify-0081.py <core binary>

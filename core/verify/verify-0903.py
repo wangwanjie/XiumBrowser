@@ -91,7 +91,7 @@ def main():
         quit_fresh = exits(s.proc)
     claims.check(quit_fresh, "a fresh profile quits when its last window closes")
 
-    udd = tempfile.mkdtemp(prefix="fury-verify-0903-")
+    udd = tempfile.mkdtemp(prefix="xiumbrowser-verify-0903-")
     try:
         # Leave a session behind: a window with a page, closed by SIGHUP the
         # way the agent closes a profile, so the session is written.
@@ -125,7 +125,7 @@ def main():
 
     # The control, without the harness: it opens a tab over CDP, which is a
     # window, and the point here is a launch with none.
-    udd = tempfile.mkdtemp(prefix="fury-verify-0903-")
+    udd = tempfile.mkdtemp(prefix="xiumbrowser-verify-0903-")
     try:
         proc = subprocess.Popen(
             [CORE, f"--user-data-dir={udd}", "--no-first-run",

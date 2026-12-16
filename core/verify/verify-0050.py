@@ -50,7 +50,7 @@ CORE = sys.argv[1]
 # second, so the second is the one that proves the filter runs.
 ALLOWED = sys.argv[2] if len(sys.argv) > 2 else "Georgia"
 WITHHELD = sys.argv[3] if len(sys.argv) > 3 else "Papyrus"
-NOWHERE = "Fury Nonexistent Family 9182"
+NOWHERE = "XiumBrowser Nonexistent Family 9182"
 
 FONTS = [f for f in [ALLOWED, "Georgia", "Arial", "Times New Roman", "Courier New", "Verdana"]
          if f.lower() != WITHHELD.lower()]
@@ -73,7 +73,7 @@ PROBE = """
   // back. A family whose width differs from this resolved.
   const out = {};
   for (const f of %(families)s) {
-    const base = measure('"Fury No Such Font 00", monospace');
+    const base = measure('"XiumBrowser No Such Font 00", monospace');
     out[f] = {
       width: measure('"' + f + '", monospace'),
       base,
@@ -101,7 +101,7 @@ PROBE = """
 """ % {"families": json.dumps([ALLOWED, WITHHELD, NOWHERE])}
 
 LOCAL = """(async () => {
-  const face = new FontFace('FuryLocalAlias', 'local(' + %(family)s + ')');
+  const face = new FontFace('XiumBrowserLocalAlias', 'local(' + %(family)s + ')');
   try { await face.load(); return true; } catch (_) { return false; }
 })()""" % {"family": json.dumps(json.dumps(WITHHELD))}
 

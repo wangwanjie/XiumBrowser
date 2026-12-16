@@ -215,7 +215,7 @@ def main():
 
     # Twice: on the monitor's own screen, which is what a desktop profile gets
     # since 0.4.13, and on a pinned 1x screen, which on this 2x Mac goes through
-    # Fury's scale-factor emulation (patch 0131) and halves the viewport the
+    # XiumBrowser's scale-factor emulation (patch 0131) and halves the viewport the
     # renderer hands to its iframes -- a window computed from that came out
     # 466x386 on 24.10.2026.
     for label, screen in (("real monitor", dict(CHROME)),

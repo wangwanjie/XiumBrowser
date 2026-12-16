@@ -12,7 +12,7 @@ index 1da016bb58..c2adba88ab 100644
  
  #include "base/check.h"
 +#include "base/uuid.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "third_party/blink/public/platform/platform.h"
  #include "third_party/webrtc/api/local_network_access_permission.h"
 +#include "third_party/webrtc/rtc_base/ip_address.h"
@@ -27,19 +27,19 @@ index 1da016bb58..c2adba88ab 100644
 +  // Patch 0071. With non-proxied UDP disabled (patch 0070) a page gathers no
 +  // candidates at all; given the proxy's exit address, the allocator announces
 +  // a stock Chrome's host and srflx candidates instead, with nothing behind
-+  // them (FurySyntheticPort in webrtc's basic_port_allocator.cc). The agent
++  // them (XiumBrowserSyntheticPort in webrtc's basic_port_allocator.cc). The agent
 +  // writes both keys at launch: the address from that launch's exit check,
 +  // and the mDNS name fresh per launch, as Chrome's responder makes a new one
 +  // each run and every frame of a run shares it. An address that is not IPv4
 +  // leaves things as they were: a srflx candidate is an IPv4 NAT's answer.
 +  if (!config_.enable_nonproxied_udp) {
-+    if (const fury::FuryConfig* fury = fury::FuryConfig::Get()) {
-+      std::optional<std::string> ip = fury->GetString("webrtc.publicIp");
-+      std::optional<std::string> name = fury->GetString("webrtc.hostName");
++    if (const xiumbrowser::XiumBrowserConfig* xiumbrowser = xiumbrowser::XiumBrowserConfig::Get()) {
++      std::optional<std::string> ip = xiumbrowser->GetString("webrtc.publicIp");
++      std::optional<std::string> name = xiumbrowser->GetString("webrtc.hostName");
 +      webrtc::IPAddress public_ip;
 +      if (ip && webrtc::IPFromString(*ip, &public_ip) &&
 +          public_ip.family() == AF_INET) {
-+        set_fury_synthetic_candidates(
++        set_xiumbrowser_synthetic_candidates(
 +            {.hostname = name && !name->empty()
 +                             ? *name
 +                             : base::Uuid::GenerateRandomV4()
@@ -90,11 +90,11 @@ index d0a9db5..2227674 100644
  
 +namespace {
 +
-+// Fury (patch 0071). The candidates a stock Chrome gathers, with no socket
++// XiumBrowser (patch 0071). The candidates a stock Chrome gathers, with no socket
 +// behind them.
 +//
 +// Under the IP-handling policy "disable_non_proxied_udp" (patch 0070, every
-+// Fury profile) the allocator creates no UDP port, so a page gathers nothing:
++// XiumBrowser profile) the allocator creates no UDP port, so a page gathers nothing:
 +// iceGatheringState goes to "complete" with zero candidates. No leak, and not
 +// what a browser looks like either. BrowserScan reads it as "WebRTC disabled",
 +// who.1ms.dog as "UDP blocked" (issue 31, measured on 0.5.1). A stock Chrome
@@ -125,9 +125,9 @@ index d0a9db5..2227674 100644
 +// or link-local address -- gets no srflx, as it would get none in Chrome; a
 +// hostname is taken on trust, because resolving it from here would be a DNS
 +// query outside the proxy.
-+class FurySyntheticPort : public Port {
++class XiumBrowserSyntheticPort : public Port {
 + public:
-+  FurySyntheticPort(PortParametersRef args,
++  XiumBrowserSyntheticPort(PortParametersRef args,
 +                    std::string hostname,
 +                    const IPAddress& public_ip,
 +                    std::optional<SocketAddress> stun_server)
@@ -243,7 +243,7 @@ index d0a9db5..2227674 100644
 +};
 +
 +// The STUN server a srflx candidate may claim to have come from, or none.
-+std::optional<SocketAddress> FuryStunServer(const ServerAddresses& servers) {
++std::optional<SocketAddress> XiumBrowserStunServer(const ServerAddresses& servers) {
 +  for (const SocketAddress& server : servers) {
 +    if (!server.IsUnresolvedIP()) {
 +      const IPAddress& ip = server.ipaddr();
@@ -260,19 +260,19 @@ index d0a9db5..2227674 100644
 +
  void AllocationSequence::CreateUDPPorts() {
    if (IsFlagSet(PORTALLOCATOR_DISABLE_UDP)) {
-+    // Fury (patch 0071): one synthetic port on the IPv4 any-address network,
-+    // when the profile knows its exit address. See FurySyntheticPort.
++    // XiumBrowser (patch 0071): one synthetic port on the IPv4 any-address network,
++    // when the profile knows its exit address. See XiumBrowserSyntheticPort.
 +    const auto& synthetic =
-+        session_->allocator()->fury_synthetic_candidates();
++        session_->allocator()->xiumbrowser_synthetic_candidates();
 +    if (synthetic && network_->GetBestIP().family() == AF_INET) {
 +      // PORTALLOCATOR_DISABLE_STUN comes with DISABLE_UDP from the same
 +      // policy and is not consulted: nothing here contacts the server.
 +      std::optional<SocketAddress> stun_server;
 +      if (config_) {
-+        stun_server = FuryStunServer(config_->StunServers());
++        stun_server = XiumBrowserStunServer(config_->StunServers());
 +      }
 +      session_->AddAllocatedPort(
-+          new FurySyntheticPort(
++          new XiumBrowserSyntheticPort(
 +              {.env = session_->allocator()->env(),
 +               .network_thread = session_->network_thread(),
 +               .socket_factory = session_->socket_factory(),
@@ -313,28 +313,28 @@ index 7c309c2..633e74c 100644
  
    const Environment& env() const { return env_; }
  
-+  // Fury (patch 0071): what a session gathers when UDP is disabled by the
++  // XiumBrowser (patch 0071): what a session gathers when UDP is disabled by the
 +  // IP-handling policy and the profile knows its proxy's exit address. In
 +  // place of no candidates at all, the shape of a stock Chrome: an mDNS host
 +  // candidate and, when the page named a STUN server, a server-reflexive one
 +  // carrying `public_ip`. Neither has a socket behind it and nothing is sent;
-+  // see FurySyntheticPort in basic_port_allocator.cc.
-+  struct FurySyntheticCandidates {
++  // see XiumBrowserSyntheticPort in basic_port_allocator.cc.
++  struct XiumBrowserSyntheticCandidates {
 +    // "<uuid>.local", the name a stock Chrome registers for its address.
 +    std::string hostname;
 +    // IPv4 only. Anything else leaves this unset.
 +    IPAddress public_ip;
 +  };
-+  void set_fury_synthetic_candidates(FurySyntheticCandidates candidates) {
-+    fury_synthetic_candidates_ = std::move(candidates);
++  void set_xiumbrowser_synthetic_candidates(XiumBrowserSyntheticCandidates candidates) {
++    xiumbrowser_synthetic_candidates_ = std::move(candidates);
 +  }
-+  const std::optional<FurySyntheticCandidates>& fury_synthetic_candidates()
++  const std::optional<XiumBrowserSyntheticCandidates>& xiumbrowser_synthetic_candidates()
 +      const {
-+    return fury_synthetic_candidates_;
++    return xiumbrowser_synthetic_candidates_;
 +  }
 +
   private:
-+  std::optional<FurySyntheticCandidates> fury_synthetic_candidates_;
++  std::optional<XiumBrowserSyntheticCandidates> xiumbrowser_synthetic_candidates_;
 +
    bool MdnsObfuscationEnabled() const override;
  

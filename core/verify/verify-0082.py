@@ -42,7 +42,7 @@ def check(ok, text):
 
 def launch(config):
     """Start the core with `config` on fd 3 and return (proc, ws, datadir)."""
-    datadir = tempfile.mkdtemp(prefix="fury-0082-")
+    datadir = tempfile.mkdtemp(prefix="xiumbrowser-0082-")
     cfg = os.path.join(datadir, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)
@@ -53,7 +53,7 @@ def launch(config):
         [
             CORE,
             f"--user-data-dir={datadir}",
-            "--fury-fp-fd=3",
+            "--xiumbrowser-fp-fd=3",
             "--remote-debugging-port=0",
             "--no-first-run",
             "--use-mock-keychain",  # see harness.py
@@ -63,7 +63,7 @@ def launch(config):
             # Headed, off the visible desktop. Not a detail: --headless=new
             # denies notifications by policy, so the first run of this script
             # reported permissions.query({name:'notifications'}) as "denied" and
-            # blamed patch 0090 for it. Fury never runs headless, and a check
+            # blamed patch 0090 for it. XiumBrowser never runs headless, and a check
             # that runs the browser in a configuration the product never uses
             # answers a question nobody asked.
             "--window-position=-4000,-4000",
@@ -227,7 +227,7 @@ def without_position():
         invented = (isinstance(pos, dict) and pos.get("ok")
                     and abs(pos.get("lat", 0) - LAT) < 1e-6)
         check(not invented,
-              f"no position in the config means no Fury provider — the machine answers: {pos}")
+              f"no position in the config means no XiumBrowser provider — the machine answers: {pos}")
     finally:
         proc.terminate()
         try:

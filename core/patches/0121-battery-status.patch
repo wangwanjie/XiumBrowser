@@ -6,7 +6,7 @@ index 86be964c01..b620836d0e 100644
  
  #include "third_party/blink/renderer/modules/battery/battery_dispatcher.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "services/device/public/mojom/battery_status.mojom-blink.h"
  #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
@@ -51,7 +51,7 @@ index 86be964c01..b620836d0e 100644
 +  // code that quantises a real one. A value that skipped it could report a
 +  // level no real Chrome can produce, which is evidence of tampering rather
 +  // than a failed disguise.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    std::optional<bool> charging = config->GetBool("battery.charging");
 +    std::optional<double> level = config->GetDouble("battery.level");
 +    std::optional<double> charging_time =
@@ -61,7 +61,7 @@ index 86be964c01..b620836d0e 100644
 +    if (charging && level && charging_time && discharging_time &&
 +        *level >= 0.0 && *level <= 1.0) {
 +      // JSON has no Infinity, and an absent key already means "use the real
-+      // value" everywhere else in this config (fury_config.h), so it cannot
++      // value" everywhere else in this config (xiumbrowser_config.h), so it cannot
 +      // mean Infinity here. A negative number is the sentinel; it is the one
 +      // value seconds cannot legitimately take.
 +      auto seconds = [](double v) {

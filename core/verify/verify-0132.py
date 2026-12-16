@@ -9,7 +9,7 @@ pointer, no hover). Without 0132 that touchscreen only ever sent mouse events,
 which no phone does. Every check runs under a desktop config too and must come
 out the other way, so the phone run cannot pass by the host agreeing.
 
-The input is CDP's Input.dispatchMouseEvent, which is also how Fury's agent
+The input is CDP's Input.dispatchMouseEvent, which is also how XiumBrowser's agent
 clicks (MCP), so this covers automation as well as a person's mouse.
 
 Usage: core/verify/verify-0132.py <core binary>
@@ -71,10 +71,10 @@ URL = f"http://127.0.0.1:{server.server_address[1]}/"
 
 
 def launch(config):
-    d = tempfile.mkdtemp(prefix="fury-0132-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-0132-")
     args = [CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
             "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-            "--window-position=0,0", "--window-size=700,900", "--fury-fp-fd=3"]
+            "--window-position=0,0", "--window-size=700,900", "--xiumbrowser-fp-fd=3"]
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)

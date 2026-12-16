@@ -5,7 +5,7 @@ diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUIL
      "//chrome/browser/usb",
      "//components/content_settings/core/browser",
      "//components/embedder_support:user_agent",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/privacy_sandbox:privacy_sandbox_prefs",
      "//components/proxy_config",
      "//components/safe_browsing/content/browser",
@@ -16,7 +16,7 @@ diff --git a/chrome/browser/extensions/chrome_extensions_browser_client.cc b/chr
  #include "components/content_settings/core/browser/host_content_settings_map.h"
  #include "components/content_settings/core/common/pref_names.h"
  #include "components/embedder_support/user_agent_utils.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "components/prefs/pref_service.h"
  #include "components/privacy_sandbox/privacy_sandbox_prefs.h"
  #include "components/proxy_config/proxy_config_pref_names.h"
@@ -24,13 +24,13 @@ diff --git a/chrome/browser/extensions/chrome_extensions_browser_client.cc b/chr
  }
  
  bool ChromeExtensionsBrowserClient::IsBackgroundUpdateAllowed() {
-+  // Fury (patch 0907): the agent passes --disable-background-networking, and
++  // XiumBrowser (patch 0907): the agent passes --disable-background-networking, and
 +  // upstream reads that as "no extension downloads", so the two extensions a
 +  // new Chrome profile installs never arrived and Web Store extensions never
 +  // updated. Chrome does both. Every request leaves through the profile's
 +  // proxy (--proxy-server covers every network context), so allowing it
 +  // shows the exit the profile already shows.
-+  if (fury::FuryConfig::Get()) {
++  if (xiumbrowser::XiumBrowserConfig::Get()) {
 +    return true;
 +  }
    return !base::CommandLine::ForCurrentProcess()->HasSwitch(
@@ -43,7 +43,7 @@ diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/bro
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/extensions/component_extensions_allowlist/allowlist.h"
  #include "chrome/common/buildflags.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "content/public/browser/browser_context.h"
  #include "extensions/browser/extension_registry.h"
  #include "extensions/browser/forced_extensions/install_stage_tracker.h"
@@ -53,12 +53,12 @@ diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/bro
  
 +namespace {
 +
-+// Fury (patch 0907): what Google Chrome installs into a new profile by itself,
-+// Fury installs too, from the same place (the Web Store) and in the same way.
-+// A launch with no Fury config is left as Chromium; a phone persona gets
++// XiumBrowser (patch 0907): what Google Chrome installs into a new profile by itself,
++// XiumBrowser installs too, from the same place (the Web Store) and in the same way.
++// A launch with no XiumBrowser config is left as Chromium; a phone persona gets
 +// nothing, as Chrome on Android has no extensions.
-+bool FuryInstallsChromeDefaults() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++bool XiumBrowserInstallsChromeDefaults() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  return config && !config->GetBool("mobile.enabled").value_or(false);
 +}
 +}  // namespace
@@ -72,7 +72,7 @@ diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/bro
    AddExternalExtension(extension_misc::kInAppPaymentsSupportAppId, prefs);
 +#elif !BUILDFLAG(IS_ANDROID)
 +  // Chrome Web Store Payments, the other extension a new Chrome profile has.
-+  if (FuryInstallsChromeDefaults()) {
++  if (XiumBrowserInstallsChromeDefaults()) {
 +    AddExternalExtension(extension_misc::kInAppPaymentsSupportAppId, prefs);
 +  }
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID)
@@ -85,7 +85,7 @@ diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/brows
  #include "chrome/common/chrome_switches.h"
  #include "chrome/common/extensions/extension_constants.h"
  #include "chrome/common/pref_names.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "components/pref_registry/pref_registry_syncable.h"
  #include "components/prefs/pref_service.h"
  #include "components/version_info/version_info.h"
@@ -95,12 +95,12 @@ diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/brows
    return true;
 +}
 +
-+// Fury (patch 0907): what Google Chrome installs into a new profile by itself,
-+// Fury installs too, from the same place (the Web Store) and in the same way.
-+// A launch with no Fury config is left as Chromium; a phone persona gets
++// XiumBrowser (patch 0907): what Google Chrome installs into a new profile by itself,
++// XiumBrowser installs too, from the same place (the Web Store) and in the same way.
++// A launch with no XiumBrowser config is left as Chromium; a phone persona gets
 +// nothing, as Chrome on Android has no extensions.
-+bool FuryInstallsChromeDefaults() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++bool XiumBrowserInstallsChromeDefaults() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  return config && !config->GetBool("mobile.enabled").value_or(false);
  }
  
@@ -115,7 +115,7 @@ diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/brows
 +  // Docs Offline: Chrome's new profile has it within a minute, and any page
 +  // can fetch its page_embed_script.js to tell; fingerprint-scan.com scores a
 +  // "Chrome" without it (+15, measured 05.12.2026).
-+  const bool chrome_defaults = FuryInstallsChromeDefaults();
++  const bool chrome_defaults = XiumBrowserInstallsChromeDefaults();
 +#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 +  if (perform_new_installation_ && chrome_defaults) {
      AddExtension(extension_misc::kDocsOfflineExtensionId, prefs);

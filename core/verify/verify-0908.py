@@ -8,7 +8,7 @@ The agent loads a profile's own extensions with --load-extension and
 also turns off every extension it does not name: what the user installed from
 the Web Store, and Docs Offline (patch 0907). Checked here:
 
-  * with a Fury config, an unpacked extension that --load-extension names but
+  * with a XiumBrowser config, an unpacked extension that --load-extension names but
     --disable-extensions-except does not still runs (it stands in for any
     extension the profile already has);
   * the named one runs too;
@@ -38,7 +38,7 @@ PROBE = (
     ".then(() => true, () => false)" % DOCS
 )
 MARKS = ("JSON.stringify(['named', 'other'].map("
-         "n => document.documentElement.getAttribute('data-fury-' + n)))")
+         "n => document.documentElement.getAttribute('data-xiumbrowser-' + n)))")
 
 
 def extension(root, name):
@@ -47,13 +47,13 @@ def extension(root, name):
     os.makedirs(path)
     json.dump({
         "manifest_version": 3,
-        "name": "fury verify " + name,
+        "name": "xiumbrowser verify " + name,
         "version": "1.0",
         "content_scripts": [{"matches": ["<all_urls>"], "js": ["c.js"],
                              "run_at": "document_start"}],
     }, open(os.path.join(path, "manifest.json"), "w"))
     open(os.path.join(path, "c.js"), "w").write(
-        "document.documentElement.setAttribute('data-fury-%s', '1');" % name)
+        "document.documentElement.setAttribute('data-xiumbrowser-%s', '1');" % name)
     return path
 
 
@@ -71,7 +71,7 @@ def marks(s):
 
 def main():
     claims = Claims("0908 — --disable-extensions-except keeps the rest", CORE)
-    root = tempfile.mkdtemp(prefix="fury-verify-ext-")
+    root = tempfile.mkdtemp(prefix="xiumbrowser-verify-ext-")
     named, other = extension(root, "named"), extension(root, "other")
     flags = (
         "--disable-background-networking",

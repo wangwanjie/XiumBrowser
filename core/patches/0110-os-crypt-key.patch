@@ -5,9 +5,9 @@ index 55fdbb556b..2cc39423fe 100644
 @@ -2380,6 +2380,7 @@ source_set("browser") {
      "//components/facilitated_payments/core/features",
      "//components/feature_engagement",
-     "//components/fury",
-+    "//components/fury/key_provider",
-     "//components/fury/location",
+     "//components/xiumbrowser",
++    "//components/xiumbrowser/key_provider",
+     "//components/xiumbrowser/location",
      "//components/history/content/browser",
      "//components/history_clusters/core",
 diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
@@ -18,8 +18,8 @@ index 548441ccaf..c9e7cb2347 100644
  #include "components/metrics_services_manager/metrics_services_manager.h"
  #include "components/metrics_services_manager/metrics_services_manager_client.h"
  #include "components/network_time/network_time_tracker.h"
-+#include "components/fury/key_provider/fury_key.h"
-+#include "components/fury/key_provider/fury_key_provider.h"
++#include "components/xiumbrowser/key_provider/xiumbrowser_key.h"
++#include "components/xiumbrowser/key_provider/xiumbrowser_key_provider.h"
  #include "components/os_crypt/async/browser/os_crypt_async.h"
  #include "components/permissions/permissions_client.h"
  #include "components/policy/core/common/policy_service.h"
@@ -27,7 +27,7 @@ index 548441ccaf..c9e7cb2347 100644
    std::vector<std::pair<size_t, std::unique_ptr<os_crypt_async::KeyProvider>>>
        providers;
  
-+  // Fury: a key that travels with the profile rather than with the machine.
++  // XiumBrowser: a key that travels with the profile rather than with the machine.
 +  //
 +  // Read here, immediately before the providers are built, because this is the
 +  // only place that needs it — keeping it out of //content means keeping it out
@@ -38,18 +38,18 @@ index 548441ccaf..c9e7cb2347 100644
 +  // for DECRYPTION: a profile written before this patch has "v10" cookies that
 +  // must keep opening, and they do, because the tag stored with each value
 +  // selects the key. Old rows convert to "f10" as the browser rewrites them.
-+  fury::FuryKey::InitializeInBrowser();
++  xiumbrowser::XiumBrowserKey::InitializeInBrowser();
 +  providers.emplace_back(std::make_pair(
-+      /*precedence=*/20u, std::make_unique<fury::FuryKeyProvider>()));
++      /*precedence=*/20u, std::make_unique<xiumbrowser::XiumBrowserKeyProvider>()));
 +
    if (additional_provider_for_test_) {
      // Explicitly move the KeyProvider but leave the std::optional holding the
      // pair, this ensures it can only be set once in testing.
-diff --git a/components/fury/key_provider/BUILD.gn b/components/fury/key_provider/BUILD.gn
+diff --git a/components/xiumbrowser/key_provider/BUILD.gn b/components/xiumbrowser/key_provider/BUILD.gn
 new file mode 100644
 index 0000000000..c36ffb9291
 --- /dev/null
-+++ b/components/fury/key_provider/BUILD.gn
++++ b/components/xiumbrowser/key_provider/BUILD.gn
 @@ -0,0 +1,25 @@
 +# Copyright 2026 The Fury Authors
 +# Use of this source code is governed by a BSD-style license that can be
@@ -57,17 +57,17 @@ index 0000000000..c36ffb9291
 +
 +# The os_crypt key provider, and the key it hands out.
 +#
-+# Its own directory, and its own target, on purpose. //components/fury is a
++# Its own directory, and its own target, on purpose. //components/xiumbrowser is a
 +# component linked into //third_party/blink so that every renderer sees the same
 +# fingerprint; blink must not gain a path to the browser's encryption key, and
 +# the narrowest way to arrange that is for the key never to enter its dependency
 +# graph. Only //chrome/browser depends on this.
 +source_set("key_provider") {
 +  sources = [
-+    "fury_key.cc",
-+    "fury_key.h",
-+    "fury_key_provider.cc",
-+    "fury_key_provider.h",
++    "xiumbrowser_key.cc",
++    "xiumbrowser_key.h",
++    "xiumbrowser_key_provider.cc",
++    "xiumbrowser_key_provider.h",
 +  ]
 +
 +  deps = [
@@ -76,17 +76,17 @@ index 0000000000..c36ffb9291
 +    "//components/os_crypt/async/common",
 +  ]
 +}
-diff --git a/components/fury/key_provider/fury_key.cc b/components/fury/key_provider/fury_key.cc
+diff --git a/components/xiumbrowser/key_provider/xiumbrowser_key.cc b/components/xiumbrowser/key_provider/xiumbrowser_key.cc
 new file mode 100644
 index 0000000000..c58c7c6bb2
 --- /dev/null
-+++ b/components/fury/key_provider/fury_key.cc
++++ b/components/xiumbrowser/key_provider/xiumbrowser_key.cc
 @@ -0,0 +1,119 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "components/fury/key_provider/fury_key.h"
++#include "components/xiumbrowser/key_provider/xiumbrowser_key.h"
 +
 +#include "base/command_line.h"
 +#include "base/files/file.h"
@@ -97,11 +97,11 @@ index 0000000000..c58c7c6bb2
 +#include "base/win/windows_handle_util.h"
 +#endif
 +
-+namespace fury {
++namespace xiumbrowser {
 +
 +namespace {
 +
-+// The switch carrying the key. Named here rather than in fury_switches.h
++// The switch carrying the key. Named here rather than in xiumbrowser_switches.h
 +// because that header belongs to the fingerprint patch, and a patch series is
 +// only rebaseable if each patch owns what it touches. The launcher has its own
 +// copy of this string, as it does for every switch it passes.
@@ -117,26 +117,26 @@ index 0000000000..c58c7c6bb2
 +#if BUILDFLAG(IS_WIN)
 +// Where there are no descriptors: a HANDLE the agent created inheritable.
 +// `-file-handle` and not `-handle` for the reason spelled out in
-+// components/fury/fury_switches.h — a bare `-handle` already means a shared
++// components/xiumbrowser/xiumbrowser_switches.h — a bare `-handle` already means a shared
 +// memory region elsewhere in this series.
-+constexpr char kOsCryptHandleSwitch[] = "fury-oscrypt-file-handle";
++constexpr char kOsCryptHandleSwitch[] = "xiumbrowser-oscrypt-file-handle";
 +#else
-+constexpr char kOsCryptFdSwitch[] = "fury-oscrypt-fd";
++constexpr char kOsCryptFdSwitch[] = "xiumbrowser-oscrypt-fd";
 +#endif
 +
 +// A function-local static rather than base::NoDestructor: the type is
 +// trivially destructible, and NoDestructor static-asserts against exactly that
 +// — it exists to avoid destructor registration for types that would otherwise
 +// need it, which this does not.
-+std::optional<std::array<uint8_t, FuryKey::kSize>>& Storage() {
-+  static std::optional<std::array<uint8_t, FuryKey::kSize>> key;
++std::optional<std::array<uint8_t, XiumBrowserKey::kSize>>& Storage() {
++  static std::optional<std::array<uint8_t, XiumBrowserKey::kSize>> key;
 +  return key;
 +}
 +
 +}  // namespace
 +
 +// static
-+void FuryKey::InitializeInBrowser() {
++void XiumBrowserKey::InitializeInBrowser() {
 +  const base::CommandLine& command_line =
 +      *base::CommandLine::ForCurrentProcess();
 +#if BUILDFLAG(IS_WIN)
@@ -147,7 +147,7 @@ index 0000000000..c58c7c6bb2
 +  if (!base::StringToUint(command_line.GetSwitchValueASCII(kOsCryptHandleSwitch),
 +                          &raw) ||
 +      raw == 0) {
-+    LOG(ERROR) << "fury: --" << kOsCryptHandleSwitch << " is not a valid handle";
++    LOG(ERROR) << "xiumbrowser: --" << kOsCryptHandleSwitch << " is not a valid handle";
 +    return;
 +  }
 +  base::File file(base::win::Uint32ToHandle(raw));
@@ -159,7 +159,7 @@ index 0000000000..c58c7c6bb2
 +  if (!base::StringToInt(command_line.GetSwitchValueASCII(kOsCryptFdSwitch),
 +                         &fd) ||
 +      fd < 0) {
-+    LOG(ERROR) << "fury: --" << kOsCryptFdSwitch
++    LOG(ERROR) << "xiumbrowser: --" << kOsCryptFdSwitch
 +               << " is not a valid descriptor";
 +    return;
 +  }
@@ -187,7 +187,7 @@ index 0000000000..c58c7c6bb2
 +    filled += *n;
 +  }
 +  if (filled != kSize) {
-+    LOG(ERROR) << "fury: os_crypt key was " << filled << " bytes, expected "
++    LOG(ERROR) << "xiumbrowser: os_crypt key was " << filled << " bytes, expected "
 +               << kSize;
 +    return;
 +  }
@@ -196,23 +196,23 @@ index 0000000000..c58c7c6bb2
 +}
 +
 +// static
-+std::optional<std::array<uint8_t, FuryKey::kSize>> FuryKey::Get() {
++std::optional<std::array<uint8_t, XiumBrowserKey::kSize>> XiumBrowserKey::Get() {
 +  return Storage();
 +}
 +
-+}  // namespace fury
-diff --git a/components/fury/key_provider/fury_key.h b/components/fury/key_provider/fury_key.h
++}  // namespace xiumbrowser
+diff --git a/components/xiumbrowser/key_provider/xiumbrowser_key.h b/components/xiumbrowser/key_provider/xiumbrowser_key.h
 new file mode 100644
 index 0000000000..90a1beb649
 --- /dev/null
-+++ b/components/fury/key_provider/fury_key.h
++++ b/components/xiumbrowser/key_provider/xiumbrowser_key.h
 @@ -0,0 +1,56 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_H_
-+#define COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_H_
++#ifndef COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_H_
++#define COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_H_
 +
 +#include <stddef.h>
 +#include <stdint.h>
@@ -220,14 +220,14 @@ index 0000000000..90a1beb649
 +#include <array>
 +#include <optional>
 +
-+namespace fury {
++namespace xiumbrowser {
 +
 +// The key that encrypts this profile's cookies and passwords at rest.
 +//
-+// # Why this is not in FuryConfig
++// # Why this is not in XiumBrowserConfig
 +//
-+// FuryConfig is published into read-only shared memory and inherited by every
-+// child process, renderers included (see FuryConfig::InitializeInBrowser) —
++// XiumBrowserConfig is published into read-only shared memory and inherited by every
++// child process, renderers included (see XiumBrowserConfig::InitializeInBrowser) —
 +// that is the whole point of it, because the fingerprint has to be identical in
 +// every frame and worker. A master key placed there would be readable by the
 +// process that runs the visited site's JavaScript, which is the one process on
@@ -236,12 +236,12 @@ index 0000000000..90a1beb649
 +// So it arrives on its own descriptor, is read once in the browser process, and
 +// is never published anywhere. Nothing in //content or //third_party/blink can
 +// reach this header; only the browser-side key provider uses it.
-+class FuryKey {
++class XiumBrowserKey {
 + public:
-+  // AES-256-GCM. See fury_key_provider.h for why not CBC.
++  // AES-256-GCM. See xiumbrowser_key_provider.h for why not CBC.
 +  static constexpr size_t kSize = 32;
 +
-+  // Reads the key from the descriptor named by --fury-oscrypt-fd, if that
++  // Reads the key from the descriptor named by --xiumbrowser-oscrypt-fd, if that
 +  // switch is present. Call once, in the browser process, before OSCryptAsync
 +  // is constructed.
 +  //
@@ -255,40 +255,40 @@ index 0000000000..90a1beb649
 +  // answers a wrong key by deleting the jar rather than by complaining.
 +  static void InitializeInBrowser();
 +
-+  // The key, or nullopt when Fury did not supply one — an ordinary Chromium
-+  // launch, or a Fury launch of a profile that predates this.
++  // The key, or nullopt when XiumBrowser did not supply one — an ordinary Chromium
++  // launch, or a XiumBrowser launch of a profile that predates this.
 +  static std::optional<std::array<uint8_t, kSize>> Get();
 +};
 +
-+}  // namespace fury
++}  // namespace xiumbrowser
 +
-+#endif  // COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_H_
-diff --git a/components/fury/key_provider/fury_key_provider.cc b/components/fury/key_provider/fury_key_provider.cc
++#endif  // COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_H_
+diff --git a/components/xiumbrowser/key_provider/xiumbrowser_key_provider.cc b/components/xiumbrowser/key_provider/xiumbrowser_key_provider.cc
 new file mode 100644
 index 0000000000..182b8ac22a
 --- /dev/null
-+++ b/components/fury/key_provider/fury_key_provider.cc
++++ b/components/xiumbrowser/key_provider/xiumbrowser_key_provider.cc
 @@ -0,0 +1,44 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "components/fury/key_provider/fury_key_provider.h"
++#include "components/xiumbrowser/key_provider/xiumbrowser_key_provider.h"
 +
 +#include <utility>
 +
-+#include "components/fury/key_provider/fury_key.h"
++#include "components/xiumbrowser/key_provider/xiumbrowser_key.h"
 +#include "components/os_crypt/async/common/algorithm.mojom.h"
 +
-+namespace fury {
++namespace xiumbrowser {
 +
-+FuryKeyProvider::FuryKeyProvider() = default;
-+FuryKeyProvider::~FuryKeyProvider() = default;
++XiumBrowserKeyProvider::XiumBrowserKeyProvider() = default;
++XiumBrowserKeyProvider::~XiumBrowserKeyProvider() = default;
 +
-+void FuryKeyProvider::GetKey(KeyCallback callback) {
-+  std::optional<std::array<uint8_t, FuryKey::kSize>> key = FuryKey::Get();
++void XiumBrowserKeyProvider::GetKey(KeyCallback callback) {
++  std::optional<std::array<uint8_t, XiumBrowserKey::kSize>> key = XiumBrowserKey::Get();
 +  if (!key) {
-+    // No key was supplied: an ordinary Chromium launch, or a Fury launch of a
++    // No key was supplied: an ordinary Chromium launch, or a XiumBrowser launch of a
 +    // profile from before this existed.
 +    //
 +    // kPermanentlyUnavailable rather than kTemporarily: a temporary error puts
@@ -297,38 +297,38 @@ index 0000000000..182b8ac22a
 +    // answers that by deleting the eTLD group. Permanent leaves the tag out of
 +    // the ring entirely, which is the honest state when there is no key at all.
 +    std::move(callback).Run(
-+        kFuryKeyTag,
++        kXiumBrowserKeyTag,
 +        base::unexpected(KeyError::kPermanentlyUnavailable));
 +    return;
 +  }
 +
 +  std::move(callback).Run(
-+      kFuryKeyTag,
++      kXiumBrowserKeyTag,
 +      os_crypt_async::Encryptor::Key(*key,
 +                                     os_crypt_async::mojom::Algorithm::kAES256GCM));
 +}
 +
-+bool FuryKeyProvider::UseForEncryption() {
++bool XiumBrowserKeyProvider::UseForEncryption() {
 +  return true;
 +}
 +
-+}  // namespace fury
-diff --git a/components/fury/key_provider/fury_key_provider.h b/components/fury/key_provider/fury_key_provider.h
++}  // namespace xiumbrowser
+diff --git a/components/xiumbrowser/key_provider/xiumbrowser_key_provider.h b/components/xiumbrowser/key_provider/xiumbrowser_key_provider.h
 new file mode 100644
 index 0000000000..21dc6a18c5
 --- /dev/null
-+++ b/components/fury/key_provider/fury_key_provider.h
++++ b/components/xiumbrowser/key_provider/xiumbrowser_key_provider.h
 @@ -0,0 +1,80 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_PROVIDER_H_
-+#define COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_PROVIDER_H_
++#ifndef COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_PROVIDER_H_
++#define COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_PROVIDER_H_
 +
 +#include "components/os_crypt/async/browser/key_provider.h"
 +
-+namespace fury {
++namespace xiumbrowser {
 +
 +// The three bytes prefixed to every ciphertext this provider writes
 +// (Encryptor::EncryptString). Deliberately not of the form "vNN":
@@ -336,20 +336,20 @@ index 0000000000..21dc6a18c5
 +// and "v10" (keychain, DPAPI), "v11" (freedesktop), "v12" (secret portal) and
 +// "v20" (app-bound Windows) are taken.
 +//
-+// These bytes are on disk in every profile Fury writes. They can never change.
-+inline constexpr char kFuryKeyTag[] = "f10";
++// These bytes are on disk in every profile XiumBrowser writes. They can never change.
++inline constexpr char kXiumBrowserKeyTag[] = "f10";
 +
 +// Encrypts a profile's cookies under a key that travels with the profile.
 +//
 +// # The bug this exists to fix
 +//
 +// Chromium encrypts cookie values under a key that belongs to the MACHINE: a
-+// random keychain password on macOS, DPAPI or an app-bound key on Windows. Fury
++// random keychain password on macOS, DPAPI or an app-bound key on Windows. XiumBrowser
 +// packs a profile directory into a bundle and a colleague unpacks it elsewhere,
 +// where that key does not exist — so Chromium cannot decrypt, and
 +// SQLitePersistentCookieStore does not skip the rows it cannot read. It runs
 +// `DELETE FROM cookies WHERE host_key = ?` for every host in the eTLD+1 group,
-+// "for data consistency". Fury then packs the emptied jar and pushes it. One
++// "for data consistency". XiumBrowser then packs the emptied jar and pushes it. One
 +// colleague opening a shared profile destroyed its warmed session for the whole
 +// team, silently, and the destruction was what got saved.
 +//
@@ -382,13 +382,13 @@ index 0000000000..21dc6a18c5
 +// the row as unreadable and deletes the whole eTLD+1 group. The point of this
 +// patch is to stop that deletion happening, so the algorithm that makes a wrong
 +// key ambiguous is the wrong one to choose.
-+class FuryKeyProvider : public os_crypt_async::KeyProvider {
++class XiumBrowserKeyProvider : public os_crypt_async::KeyProvider {
 + public:
-+  FuryKeyProvider();
-+  ~FuryKeyProvider() override;
++  XiumBrowserKeyProvider();
++  ~XiumBrowserKeyProvider() override;
 +
-+  FuryKeyProvider(const FuryKeyProvider&) = delete;
-+  FuryKeyProvider& operator=(const FuryKeyProvider&) = delete;
++  XiumBrowserKeyProvider(const XiumBrowserKeyProvider&) = delete;
++  XiumBrowserKeyProvider& operator=(const XiumBrowserKeyProvider&) = delete;
 +
 + private:
 +  // os_crypt_async::KeyProvider:
@@ -396,6 +396,6 @@ index 0000000000..21dc6a18c5
 +  bool UseForEncryption() override;
 +};
 +
-+}  // namespace fury
++}  // namespace xiumbrowser
 +
-+#endif  // COMPONENTS_FURY_KEY_PROVIDER_FURY_KEY_PROVIDER_H_
++#endif  // COMPONENTS_XIUMBROWSER_KEY_PROVIDER_XIUMBROWSER_KEY_PROVIDER_H_

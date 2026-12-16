@@ -22,7 +22,7 @@ chrome_pgo_phase = 0
 # The reason this file exists.
 #
 # A normal build links one enormous binary, and that single step is the slowest
-# thing in the loop: change one line in components/fury and you still wait for
+# thing in the loop: change one line in components/xiumbrowser and you still wait for
 # the whole of chrome to be linked again. A component build produces many small
 # dylibs instead, so the relink after a one-file change is seconds.
 #

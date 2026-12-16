@@ -6,7 +6,7 @@ index 4911f7177f..8a005cf53a 100644
  #include "base/functional/bind.h"
  #include "base/metrics/histogram_macros.h"
  #include "base/trace_event/optional_trace_event.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "components/input/cursor_manager.h"
  #include "components/input/render_widget_host_input_event_router.h"
  #include "components/viz/common/features.h"
@@ -20,13 +20,13 @@ index 4911f7177f..8a005cf53a 100644
 -                      ->GetScreenInfos();
 +  RenderFrameHostImpl* root =
 +      current_child_frame_host()->GetOutermostMainFrameOrEmbedder();
-+  screen_infos_ = FuryChildScreenInfos(
++  screen_infos_ = XiumBrowserChildScreenInfos(
 +      root, root->GetRenderWidgetHost()->GetScreenInfos());
 +}
 +
-+// Fury patch 0131: the main frame's renderer lays out and draws a web page
++// XiumBrowser patch 0131: the main frame's renderer lays out and draws a web page
 +// at the persona's scale factor and hands it on to its cross-site frames
-+// (WebFrameWidgetImpl::FuryScreenInfosForRemoteFrames), but only once the
++// (WebFrameWidgetImpl::XiumBrowserScreenInfosForRemoteFrames), but only once the
 +// child exists. Until then the child starts from the parent's real screen:
 +// its view is created with it (RenderFrameHostImpl::CreateRenderFrame) and
 +// the connector seeded from it, and a script in the child that measured at
@@ -35,10 +35,10 @@ index 4911f7177f..8a005cf53a 100644
 +// seconds later. So the child starts from the persona's factor too, except
 +// under the browser's own pages, which the renderer does not emulate either.
 +// static
-+display::ScreenInfos CrossProcessFrameConnector::FuryChildScreenInfos(
++display::ScreenInfos CrossProcessFrameConnector::XiumBrowserChildScreenInfos(
 +    RenderFrameHostImpl* root,
 +    display::ScreenInfos screen_infos) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !root) {
 +    return screen_infos;
 +  }
@@ -63,9 +63,9 @@ index 6a56f54cff..0bdc97b65c 100644
  
    ~CrossProcessFrameConnector() override;
  
-+  // Fury patch 0131: |screen_infos| with the persona's scale factor, for a
++  // XiumBrowser patch 0131: |screen_infos| with the persona's scale factor, for a
 +  // child frame under |root|; unchanged under the browser's own pages.
-+  static display::ScreenInfos FuryChildScreenInfos(
++  static display::ScreenInfos XiumBrowserChildScreenInfos(
 +      RenderFrameHostImpl* root,
 +      display::ScreenInfos screen_infos);
 +
@@ -80,11 +80,11 @@ index 2a4625eebc..9e428d3f6d 100644
    if (owned_render_widget_host_) {
      CHECK(parent_);
      CHECK(parent_frame_token);
-+    // Fury patch 0131: the persona's scale factor from the start.
++    // XiumBrowser patch 0131: the persona's scale factor from the start.
      RenderWidgetHostView* rwhv = RenderWidgetHostViewChildFrame::Create(
          owned_render_widget_host_.get(),
 -        parent_->GetRenderWidgetHost()->GetScreenInfos());
-+        CrossProcessFrameConnector::FuryChildScreenInfos(
++        CrossProcessFrameConnector::XiumBrowserChildScreenInfos(
 +            GetOutermostMainFrameOrEmbedder(),
 +            parent_->GetRenderWidgetHost()->GetScreenInfos()));
      // The child frame should be created hidden.
@@ -98,7 +98,7 @@ index 034fb7e51d..6ca250c0ad 100644
  #include "third_party/blink/renderer/core/frame/screen_metrics_emulator.h"
  
  #include "base/numerics/safe_conversions.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "third_party/blink/public/common/widget/visual_properties.h"
  #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
 +#include "ui/gfx/geometry/size_conversions.h"
@@ -107,12 +107,12 @@ index 034fb7e51d..6ca250c0ad 100644
  
 +namespace {
 +
-+// Fury patch 0131: whether the emulation is the one Fury switched on from the
++// XiumBrowser patch 0131: whether the emulation is the one XiumBrowser switched on from the
 +// config, a phone's or a desktop persona's scale factor (WebFrameWidgetImpl::
-+// MaybeApplyFuryEmulation), rather than DevTools device mode, which keeps its
++// MaybeApplyXiumBrowserEmulation), rather than DevTools device mode, which keeps its
 +// own behaviour.
-+bool FuryOwnsEmulation(const DeviceEmulationParams& params) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++bool XiumBrowserOwnsEmulation(const DeviceEmulationParams& params) {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || params.device_scale_factor <= 0) {
 +    return false;
 +  }
@@ -129,15 +129,15 @@ index 034fb7e51d..6ca250c0ad 100644
    // though.
    gfx::Size window_size = original_window_rect().size();
  
-+  // Fury patch 0131: the compositor runs at the persona's scale factor (see
++  // XiumBrowser patch 0131: the compositor runs at the persona's scale factor (see
 +  // below), so the widget is laid out larger by persona / host and the root
 +  // scale brings it back to the phone's size, or the window's, on screen.
 +  // Without this a 384 phone at 2.8125 on a 2x host saw 384 * 2 / 2.8125 =
 +  // 273 CSS px of width.
-+  const bool fury = FuryOwnsEmulation(emulation_params_);
-+  float fury_ratio = 1.f;
-+  if (fury && original_screen_infos_.current().device_scale_factor > 0) {
-+    fury_ratio = emulation_params_.device_scale_factor /
++  const bool xiumbrowser = XiumBrowserOwnsEmulation(emulation_params_);
++  float xiumbrowser_ratio = 1.f;
++  if (xiumbrowser && original_screen_infos_.current().device_scale_factor > 0) {
++    xiumbrowser_ratio = emulation_params_.device_scale_factor /
 +                 original_screen_infos_.current().device_scale_factor;
 +  }
 +
@@ -146,22 +146,22 @@ index 034fb7e51d..6ca250c0ad 100644
    if (emulation_params_.view_size.width()) {
 -    widget_size.set_width(emulation_params_.view_size.width());
 +    widget_size.set_width(
-+        base::ClampRound(emulation_params_.view_size.width() * fury_ratio));
++        base::ClampRound(emulation_params_.view_size.width() * xiumbrowser_ratio));
    } else {
      widget_size.set_width(
 -        base::ClampRound(widget_size.width() / emulation_params_.scale));
 +        base::ClampRound(widget_size.width() / emulation_params_.scale *
-+                         fury_ratio));
++                         xiumbrowser_ratio));
    }
    if (emulation_params_.view_size.height()) {
 -    widget_size.set_height(emulation_params_.view_size.height());
 +    widget_size.set_height(
-+        base::ClampRound(emulation_params_.view_size.height() * fury_ratio));
++        base::ClampRound(emulation_params_.view_size.height() * xiumbrowser_ratio));
    } else {
      widget_size.set_height(
 -        base::ClampRound(widget_size.height() / emulation_params_.scale));
 +        base::ClampRound(widget_size.height() / emulation_params_.scale *
-+                         fury_ratio));
++                         xiumbrowser_ratio));
    }
  
    // For mobile emulation, the window size is changed to match the widget size,
@@ -170,7 +170,7 @@ index 034fb7e51d..6ca250c0ad 100644
    modified_emulation_params.device_scale_factor =
        original_screen_info.device_scale_factor;
 +
-+  // Fury patch 0131: the compositor and layout run at the persona's scale
++  // XiumBrowser patch 0131: the compositor and layout run at the persona's scale
 +  // factor, phone or desktop, not the host's.
 +  //
 +  // Keeping the real one, as DevTools does for sharpness, leaves only the
@@ -186,7 +186,7 @@ index 034fb7e51d..6ca250c0ad 100644
 +  // it zooms a device to fit, which the input mapping already follows. A
 +  // persona below the host's factor is drawn at its own resolution and
 +  // enlarged, as on a real screen of that factor.
-+  if (fury && original_screen_info.device_scale_factor > 0 &&
++  if (xiumbrowser && original_screen_info.device_scale_factor > 0 &&
 +      emulation_params_.device_scale_factor !=
 +          original_screen_info.device_scale_factor) {
 +    modified_emulation_params.device_scale_factor =
@@ -203,15 +203,15 @@ index 034fb7e51d..6ca250c0ad 100644
    emulated_screen_info.device_scale_factor = device_scale_factor;
    emulated_screen_info.rect = screen_rect;
 -  emulated_screen_info.available_rect = screen_rect;
-+  // Fury patch 0131: a desktop persona keeps the real screen, menu bar and
++  // XiumBrowser patch 0131: a desktop persona keeps the real screen, menu bar and
 +  // dock included; only its scale factor is emulated.
-+  if (!fury || !emulating_desktop() ||
++  if (!xiumbrowser || !emulating_desktop() ||
 +      !emulation_params_.screen_size.IsEmpty()) {
 +    emulated_screen_info.available_rect = screen_rect;
 +  }
    emulated_screen_info.orientation_type = orientation_type;
    emulated_screen_info.orientation_angle = orientation_angle;
-+  // Fury patch 0131: the widget is laid out at the page's size in the
++  // XiumBrowser patch 0131: the widget is laid out at the page's size in the
 +  // persona's device pixels, not at widget_size, which is in whole DIPs of
 +  // the host and so moves the page's size in steps of host / persona CSS
 +  // px. Measured with a 1x persona on a 2x Mac: a 901 wide window gave an
@@ -219,8 +219,8 @@ index 034fb7e51d..6ca250c0ad 100644
 +  // innerHeight came out even. Floored, not ceiled: at a fractional ratio
 +  // the last device pixel would make innerWidth (rounded from the 0.8 CSS px
 +  // steps of 1.25x) one wider than outerWidth, which no browser reports.
-+  std::optional<gfx::Size> fury_size_in_blink_space;
-+  if (fury && fury_ratio != 1.f) {
++  std::optional<gfx::Size> xiumbrowser_size_in_blink_space;
++  if (xiumbrowser && xiumbrowser_ratio != 1.f) {
 +    gfx::SizeF page(
 +        emulation_params_.view_size.width()
 +            ? emulation_params_.view_size.width()
@@ -228,14 +228,14 @@ index 034fb7e51d..6ca250c0ad 100644
 +        emulation_params_.view_size.height()
 +            ? emulation_params_.view_size.height()
 +            : original_widget_size_dips_.height() / emulation_params_.scale);
-+    fury_size_in_blink_space = gfx::ToFlooredSize(
++    xiumbrowser_size_in_blink_space = gfx::ToFlooredSize(
 +        gfx::ScaleSize(page, emulation_params_.device_scale_factor));
 +  }
    frame_widget_->SetScreenInfoAndSize(emulated_screen_infos,
                                        /*widget_size=*/widget_size,
 -                                      /*visible_viewport_size=*/widget_size);
 +                                      /*visible_viewport_size=*/widget_size,
-+                                      fury_size_in_blink_space);
++                                      xiumbrowser_size_in_blink_space);
  }
  
  void ScreenMetricsEmulator::UpdateVisualProperties(
@@ -247,7 +247,7 @@ index f3cea4974f..1f53f6d6d5 100644
  
  #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <algorithm>
  #include <memory>
@@ -271,8 +271,8 @@ index f3cea4974f..1f53f6d6d5 100644
 +// The inner height is the screen less the browser's own chrome, which is
 +// what screen.chromeHeightDelta already says for outerHeight (patch 0020), so
 +// outer and inner come out as a phone's do.
-+std::optional<DeviceEmulationParams> FuryMobileEmulation() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++std::optional<DeviceEmulationParams> XiumBrowserMobileEmulation() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return std::nullopt;
 +  }
@@ -313,8 +313,8 @@ index f3cea4974f..1f53f6d6d5 100644
 +// only the scale factor is the persona's. Switched on only when the two
 +// differ, and checked again on every visual properties update, so a window
 +// moved to a screen of another factor gets it then.
-+std::optional<DeviceEmulationParams> FuryDesktopEmulation(float host_factor) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++std::optional<DeviceEmulationParams> XiumBrowserDesktopEmulation(float host_factor) {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || config->GetBool("mobile.enabled").value_or(false)) {
 +    return std::nullopt;
 +  }
@@ -333,7 +333,7 @@ index f3cea4974f..1f53f6d6d5 100644
 +// The browser's own pages stay as they are: the new tab page, settings and
 +// DevTools are not the phone's web content, and a 384-wide settings page
 +// helps nobody.
-+bool FuryIsBrowserPage(const KURL& url) {
++bool XiumBrowserIsBrowserPage(const KURL& url) {
 +  return url.ProtocolIs("chrome") || url.ProtocolIs("devtools") ||
 +         url.ProtocolIs("chrome-untrusted") || url.ProtocolIs("chrome-extension");
 +}
@@ -372,7 +372,7 @@ index f3cea4974f..1f53f6d6d5 100644
 +  // desktop persona's scale factor, on its first visual properties, which
 +  // covers every tab, popup and process swap; after that the emulator owns
 +  // the sizing.
-+  MaybeApplyFuryEmulation();
++  MaybeApplyXiumBrowserEmulation();
  }
  
  void WebFrameWidgetImpl::ApplyVisualPropertiesSizing(
@@ -382,17 +382,17 @@ index f3cea4974f..1f53f6d6d5 100644
    device_emulator_ = nullptr;
 +  // Patch 0131: DevTools clearing its own override must not take the phone
 +  // away for the rest of the page's life.
-+  MaybeApplyFuryEmulation();
++  MaybeApplyXiumBrowserEmulation();
 +}
 +
-+void WebFrameWidgetImpl::MaybeApplyFuryEmulation() {
++void WebFrameWidgetImpl::MaybeApplyXiumBrowserEmulation() {
 +  if (!ForTopMostMainFrame() || AutoResizeMode() || !widget_base_ ||
 +      widget_base_->WillBeDestroyed()) {
 +    return;
 +  }
-+  std::optional<DeviceEmulationParams> params = FuryMobileEmulation();
++  std::optional<DeviceEmulationParams> params = XiumBrowserMobileEmulation();
 +  if (!params) {
-+    params = FuryDesktopEmulation(GetOriginalScreenInfo().device_scale_factor);
++    params = XiumBrowserDesktopEmulation(GetOriginalScreenInfo().device_scale_factor);
 +  }
 +  if (!params) {
 +    return;
@@ -400,7 +400,7 @@ index f3cea4974f..1f53f6d6d5 100644
 +  const bool browser_page =
 +      LocalRootImpl() && LocalRootImpl()->GetFrame() &&
 +      LocalRootImpl()->GetFrame()->GetDocument() &&
-+      FuryIsBrowserPage(LocalRootImpl()->GetFrame()->GetDocument()->Url());
++      XiumBrowserIsBrowserPage(LocalRootImpl()->GetFrame()->GetDocument()->Url());
 +  if (browser_page) {
 +    if (device_emulator_) {
 +      device_emulator_->DisableAndApply();
@@ -424,13 +424,13 @@ index f3cea4974f..1f53f6d6d5 100644
 +// the real one: DevTools emulates the ratio only in the outermost frame.
 +// Measured with a 1x desktop persona on a 2x Mac after the main frame was
 +// fixed: a 0.3px border in a cross-site iframe still rounded to 0.5. Under
-+// Fury's own emulation the child gets the persona's factor, the one the
++// XiumBrowser's own emulation the child gets the persona's factor, the one the
 +// parent's compositor now draws it at.
-+std::optional<float> WebFrameWidgetImpl::FuryLayoutScaleFactor() {
++std::optional<float> WebFrameWidgetImpl::XiumBrowserLayoutScaleFactor() {
 +  if (!device_emulator_) {
 +    return std::nullopt;
 +  }
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  std::optional<double> dpr =
 +      config ? config->GetDouble("screen.devicePixelRatio") : std::nullopt;
 +  const float emulated =
@@ -441,12 +441,12 @@ index f3cea4974f..1f53f6d6d5 100644
 +  return emulated;
 +}
 +
-+display::ScreenInfos WebFrameWidgetImpl::FuryScreenInfosForRemoteFrames() {
++display::ScreenInfos WebFrameWidgetImpl::XiumBrowserScreenInfosForRemoteFrames() {
 +  display::ScreenInfos infos = GetOriginalScreenInfos();
 +  if (!device_emulator_) {
 +    return infos;
 +  }
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  std::optional<double> dpr =
 +      config ? config->GetDouble("screen.devicePixelRatio") : std::nullopt;
 +  const float emulated =
@@ -465,7 +465,7 @@ index f3cea4974f..1f53f6d6d5 100644
      OnDismissed();
    }
 +  // Patch 0131: a navigation to or from a browser page decides again.
-+  MaybeApplyFuryEmulation();
++  MaybeApplyXiumBrowserEmulation();
  }
  
  void WebFrameWidgetImpl::FlushInputForTesting(base::OnceClosure done_callback) {
@@ -475,14 +475,14 @@ index f3cea4974f..1f53f6d6d5 100644
      const gfx::Size& widget_size_in_dips,
 -    const gfx::Size& visible_viewport_size) {
 +    const gfx::Size& visible_viewport_size,
-+    std::optional<gfx::Size> fury_size_in_blink_space) {
++    std::optional<gfx::Size> xiumbrowser_size_in_blink_space) {
    // Emulation happens on regular main frames which don't use auto-resize mode.
    DCHECK(!AutoResizeMode());
  
    UpdateScreenInfo(screen_infos);
    widget_base_->SetVisibleViewportSize(visible_viewport_size);
 -  Resize(widget_base_->DIPsToCeiledBlinkSpace(widget_size_in_dips));
-+  Resize(fury_size_in_blink_space.value_or(
++  Resize(xiumbrowser_size_in_blink_space.value_or(
 +      widget_base_->DIPsToCeiledBlinkSpace(widget_size_in_dips)));
  }
  
@@ -492,11 +492,11 @@ index f3cea4974f..1f53f6d6d5 100644
        });
  
 -  if (previous_original_screen_infos != original_screen_infos) {
-+  // Patch 0131: under Fury's own emulation the child frames get the
-+  // persona's scale factor (FuryScreenInfosForRemoteFrames), so they are
++  // Patch 0131: under XiumBrowser's own emulation the child frames get the
++  // persona's scale factor (XiumBrowserScreenInfosForRemoteFrames), so they are
 +  // told whenever it differs; RemoteFrame sends nothing that has not changed.
 +  const display::ScreenInfos remote_screen_infos =
-+      FuryScreenInfosForRemoteFrames();
++      XiumBrowserScreenInfosForRemoteFrames();
 +  if (previous_original_screen_infos != original_screen_infos ||
 +      remote_screen_infos != original_screen_infos) {
      // Propagate changes down to child local root RenderWidgets and
@@ -518,11 +518,11 @@ index e74d8a7fd4..33529d9700 100644
    const display::ScreenInfo& GetOriginalScreenInfo() override;
    const display::ScreenInfos& GetOriginalScreenInfos() override;
 +  // Patch 0131: the screen infos handed to child frames in other processes.
-+  display::ScreenInfos FuryScreenInfosForRemoteFrames();
-+  // Patch 0131: the persona's scale factor while Fury's emulation lays the
++  display::ScreenInfos XiumBrowserScreenInfosForRemoteFrames();
++  // Patch 0131: the persona's scale factor while XiumBrowser's emulation lays the
 +  // page out at it (ChromeClientImpl::WindowToViewportScalar); nullopt
 +  // otherwise, including under DevTools device mode.
-+  std::optional<float> FuryLayoutScaleFactor();
++  std::optional<float> XiumBrowserLayoutScaleFactor();
    gfx::Rect WindowRect() override;
    gfx::Rect ViewRect() override;
    void SetScreenRects(const gfx::Rect& widget_screen_rect,
@@ -533,14 +533,14 @@ index e74d8a7fd4..33529d9700 100644
 -  void SetScreenInfoAndSize(const display::ScreenInfos& screen_infos,
 -                            const gfx::Size& widget_size_in_dips,
 -                            const gfx::Size& visible_viewport_size_in_dips);
-+  // Fury patch 0131: |fury_size_in_blink_space|, when given, is the size
++  // XiumBrowser patch 0131: |xiumbrowser_size_in_blink_space|, when given, is the size
 +  // the widget is laid out at, instead of |widget_size_in_dips| at the
 +  // original scale factor (ScreenMetricsEmulator::Apply).
 +  void SetScreenInfoAndSize(
 +      const display::ScreenInfos& screen_infos,
 +      const gfx::Size& widget_size_in_dips,
 +      const gfx::Size& visible_viewport_size_in_dips,
-+      std::optional<gfx::Size> fury_size_in_blink_space = std::nullopt);
++      std::optional<gfx::Size> xiumbrowser_size_in_blink_space = std::nullopt);
  
    // Update the surface allocation information, compositor viewport rect and
    // screen info on the widget.
@@ -549,8 +549,8 @@ index e74d8a7fd4..33529d9700 100644
        const mojom::blink::DeviceEmulationCacheBehavior cache_behavior) override;
    void DisableDeviceEmulation() override;
 +  // Patch 0131: the persona's phone screen, or a desktop persona's scale
-+  // factor, from the Fury config.
-+  void MaybeApplyFuryEmulation();
++  // factor, from the XiumBrowser config.
++  void MaybeApplyXiumBrowserEmulation();
    // Sets the inert bit on an out-of-process iframe, causing it to ignore
    // input.
    void SetIsInertForSubFrame(bool inert) override;
@@ -563,9 +563,9 @@ index a645bc18a9..a089e74af7 100644
    visual_properties.is_pinch_gesture_active =
        ancestor_widget->PinchGestureActiveInMainFrame();
 -  visual_properties.screen_infos = ancestor_widget->GetOriginalScreenInfos();
-+  // Fury patch 0131: the persona's scale factor under Fury's emulation.
++  // XiumBrowser patch 0131: the persona's scale factor under XiumBrowser's emulation.
 +  visual_properties.screen_infos =
-+      ancestor_widget->FuryScreenInfosForRemoteFrames();
++      ancestor_widget->XiumBrowserScreenInfosForRemoteFrames();
    visual_properties.visible_viewport_size =
        ancestor_widget->VisibleViewportSize();
    const std::vector<gfx::Rect>& viewport_segments =
@@ -577,7 +577,7 @@ index 8a9acc6dc7..70105b052a 100644
    }
  
    if (auto* widget = frame->GetWidgetForLocalRoot()) {
-+    // Fury patch 0131: under Fury's own emulation the page is laid out at the
++    // XiumBrowser patch 0131: under XiumBrowser's own emulation the page is laid out at the
 +    // persona's scale factor, while DIPsToBlinkSpace stays on the host's for
 +    // input, which the emulation transform maps on from there. Everything
 +    // here sizes layout from DIPs: scrollbars, the caret, a <select>'s arrow
@@ -586,9 +586,9 @@ index 8a9acc6dc7..70105b052a 100644
 +    // at 1).
 +    // WebFrameWidgetImpl is the one FrameWidget there is (web_view_impl.cc
 +    // downcasts the same way).
-+    if (std::optional<float> fury =
-+            static_cast<WebFrameWidgetImpl*>(widget)->FuryLayoutScaleFactor()) {
-+      return scalar_value * *fury;
++    if (std::optional<float> xiumbrowser =
++            static_cast<WebFrameWidgetImpl*>(widget)->XiumBrowserLayoutScaleFactor()) {
++      return scalar_value * *xiumbrowser;
 +    }
      return widget->DIPsToBlinkSpace(scalar_value);
    }
@@ -599,14 +599,14 @@ index faf300e09b..e6bdc4e630 100644
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
 @@ -1697,6 +1697,17 @@ int LocalDOMWindow::outerHeight() const {
    // window that is the page's viewport plus the persona's chrome
-   // (RenderWidgetHostImpl::FuryWindowScreenRect), and RootWindowRect below is
+   // (RenderWidgetHostImpl::XiumBrowserWindowScreenRect), and RootWindowRect below is
    // that window.
 +  //
 +  // Patch 0131: a phone's window is its screen. innerHeight here is in layout
 +  // pixels, which a page without <meta viewport> zooms out to 980 wide, so
 +  // inner + chrome would give a phone 1825 pixels of window on an 832-pixel
 +  // screen (measured on verify-0131's bare page).
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    if (std::optional<int> height = config->GetInt("screen.height")) {
 +      return *height;
@@ -620,7 +620,7 @@ index faf300e09b..e6bdc4e630 100644
  
    // Patch 0020: the chrome is the browser's to describe, as in outerHeight.
 +  // Patch 0131: see outerHeight.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    if (std::optional<int> width = config->GetInt("screen.width")) {
 +      return *width;
@@ -638,9 +638,9 @@ index b439c025e8..0c6c6f472a 100644
    if (!DomWindow()) {
      return false;
    }
-+  // Fury patch 0131: a phone has one screen. The host's would say whether a
++  // XiumBrowser patch 0131: a phone has one screen. The host's would say whether a
 +  // second monitor is plugged into the Mac.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    return false;
 +  }

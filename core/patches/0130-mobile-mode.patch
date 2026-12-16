@@ -6,8 +6,8 @@ index e8d20573d3..b93df2456f 100644
  #include "chrome/common/webui_url_constants.h"
  #include "chrome/common/webui_url_utils.h"
  #include "chrome/installer/util/google_update_settings.h"
-+#include "components/fury/fury_config.h"
- #include "components/fury/location/fury_location_provider.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
+ #include "components/xiumbrowser/location/xiumbrowser_location_provider.h"
  #include "components/actor/core/actor_features.h"
  #include "components/autofill/core/common/autofill_features.h"
 @@ -4746,6 +4747,62 @@ content::TtsPlatform* ChromeContentBrowserClient::GetTtsPlatform() {
@@ -19,7 +19,7 @@ index e8d20573d3..b93df2456f 100644
 +// Patch 0130: the browser's own pages (settings, the new tab page, DevTools)
 +// are not the phone's web content and keep the desktop layout; the persona's
 +// screen is not theirs to lay out in either (0131 leaves them alone too).
-+bool FuryIsBrowserPage(content::WebContents* web_contents) {
++bool XiumBrowserIsBrowserPage(content::WebContents* web_contents) {
 +  const GURL& url = web_contents->GetLastCommittedURL().is_empty()
 +                        ? web_contents->GetVisibleURL()
 +                        : web_contents->GetLastCommittedURL();
@@ -34,7 +34,7 @@ index e8d20573d3..b93df2456f 100644
 +// the window's width instead of Android's 980; measured 500), resizes as
 +// rotations. `phone` false puts back what a desktop WebPreferences has.
 +// Returns whether anything changed, for OverrideWebPreferencesAfterNavigation.
-+bool FuryMobileLayout(WebPreferences* p, bool phone) {
++bool XiumBrowserMobileLayout(WebPreferences* p, bool phone) {
 +  const WebPreferences desktop;
 +  const WebPreferences before = *p;
 +  p->viewport_enabled = phone || desktop.viewport_enabled;
@@ -93,7 +93,7 @@ index e8d20573d3..b93df2456f 100644
 +  // BUILDFLAG(IS_ANDROID) and SlowWebPreferenceCache reads off a touchscreen:
 +  // a coarse pointer and no hover, touch events feature-detected, the layout
 +  // viewport and <meta viewport> honoured, a resize being a rotation.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    web_prefs->touch_event_feature_detection_enabled = true;
 +    web_prefs->pointer_events_max_touch_points =
@@ -105,7 +105,7 @@ index e8d20573d3..b93df2456f 100644
 +    web_prefs->available_hover_types =
 +        static_cast<int>(blink::mojom::HoverType::kHoverNone);
 +    web_prefs->primary_hover_type = blink::mojom::HoverType::kHoverNone;
-+    FuryMobileLayout(web_prefs, !FuryIsBrowserPage(web_contents));
++    XiumBrowserMobileLayout(web_prefs, !XiumBrowserIsBrowserPage(web_contents));
 +  } else if (std::optional<int> touch_points =
 +                 config ? config->GetInt("navigator.maxTouchPoints")
 +                        : std::nullopt) {
@@ -139,10 +139,10 @@ index e8d20573d3..b93df2456f 100644
  
 +  // Patch 0130: a tab going to or from one of the browser's own pages changes
 +  // between the phone's layout and the desktop's.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    prefs_changed |=
-+        FuryMobileLayout(web_prefs, !FuryIsBrowserPage(web_contents));
++        XiumBrowserMobileLayout(web_prefs, !XiumBrowserIsBrowserPage(web_contents));
 +  }
 +
    const auto autoplay_policy = GetAutoplayPolicyForWebContents(web_contents);
@@ -156,7 +156,7 @@ index 3bd2725762..b95b76ff90 100644
      "//components/attribution_reporting:features",
      "//components/discardable_memory/client",
      "//components/discardable_memory/public/mojom",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/metrics",
      "//components/performance_manager/public/mojom",
      "//components/performance_manager/scenario_api",
@@ -168,7 +168,7 @@ index 3d31969a7b..1a88c3f5ea 100644
  include_rules = [
    # Allow inclusion of specific components that we depend on.
    # See comment in content/DEPS for which components are allowed.
-+  "+components/fury/fury_config.h",
++  "+components/xiumbrowser/xiumbrowser_config.h",
    "+components/metrics",
    "+components/services/font/public",
    "+components/tracing",
@@ -180,7 +180,7 @@ index 6a3c4650a0..567987667d 100644
  #include "cc/base/features.h"
  #include "components/attribution_reporting/features.h"
  #include "components/content_settings/core/common/features.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "content/common/content_navigation_policy.h"
  #include "content/common/content_switches_internal.h"
  #include "content/common/features.h"
@@ -198,7 +198,7 @@ index 6a3c4650a0..567987667d 100644
 +// `queryLocalFonts`, `PressureObserver`, `documentPictureInPicture` or
 +// `new Notification()` gets the phone's answer rather than the Mac's.
 +//
-+// Process-wide is right here and would be wrong in Chrome: a Fury browser is
++// Process-wide is right here and would be wrong in Chrome: a XiumBrowser is
 +// one profile, so every renderer it starts belongs to the same phone. And it
 +// is done here, after the command line, rather than with
 +// --enable/--disable-blink-features: no persona value goes into any process's
@@ -213,8 +213,8 @@ index 6a3c4650a0..567987667d 100644
 +// interface being absent. They need stub binders first.
 +namespace {
 +
-+void SetFuryMobileRuntimeFeatures() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++void SetXiumBrowserMobileRuntimeFeatures() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return;
 +  }
@@ -245,7 +245,7 @@ index 6a3c4650a0..567987667d 100644
      WebRuntimeFeatures::EnableXSLT(value == "true");
    }
  
-+  SetFuryMobileRuntimeFeatures();
++  SetXiumBrowserMobileRuntimeFeatures();
 +
    ResolveInvalidConfigurations();
  }
@@ -258,7 +258,7 @@ index 81df80e2b5..a8ceabdc34 100644
  #include <algorithm>
  
  #include "base/time/time.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
  #include "third_party/blink/public/platform/task_type.h"
  #include "third_party/blink/renderer/bindings/modules/v8/v8_connection_type.h"
@@ -270,7 +270,7 @@ index 81df80e2b5..a8ceabdc34 100644
 +  // NetInfoDownlinkMax on for a phone persona), and what it would read here
 +  // is the host's link, a Mac's Wi-Fi or a desktop's Ethernet. A phone says
 +  // cellular or wifi, as its persona does, in a Worker as in the page.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> kind =
 +            config->GetString("mobile.connectionType")) {
 +      return V8ConnectionType(*kind == "wifi" ? V8ConnectionType::Enum::kWifi
@@ -288,7 +288,7 @@ index 81df80e2b5..a8ceabdc34 100644
 +  // With `type` above: the host's maximum (an Ethernet's 1000) would
 +  // contradict the cellular it claims. "Unknown", which the spec spells as
 +  // +Infinity, until a phone capture says what one really reports.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetString("mobile.connectionType")) {
 +    return std::numeric_limits<double>::infinity();
 +  }
@@ -304,7 +304,7 @@ index 3608837758..709af49852 100644
  #include "third_party/blink/renderer/modules/plugins/dom_plugin_array.h"
  
  #include "build/build_config.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "third_party/blink/public/common/features.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
@@ -316,7 +316,7 @@ index 3608837758..709af49852 100644
 +  // pdfViewerEnabled false and empty plugins and mimeTypes (both arrays are
 +  // built from this answer). The Android branch below is behind
 +  // kAndroidHandlePdfInIframe, disabled by default in 155.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    return false;
 +  }
@@ -331,7 +331,7 @@ index fce1a975e3..3e3599aab8 100644
  #include <memory>
  
  #include "base/memory/raw_ptr_exclusion.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "services/network/public/mojom/web_sandbox_flags.mojom-blink.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
  #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
@@ -345,8 +345,8 @@ index fce1a975e3..3e3599aab8 100644
 +// is a landscape monitor, and screen.orientation would say so next to a
 +// 384x832 screen.width/height (patch 0020) on the same object's owner.
 +// Natural orientation, angle 0, which is how a phone sits in the hand.
-+std::optional<bool> FuryPortrait() {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++std::optional<bool> XiumBrowserPortrait() {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return std::nullopt;
 +  }
@@ -361,7 +361,7 @@ index fce1a975e3..3e3599aab8 100644
 +}  // namespace
 +
  V8OrientationType ScreenOrientation::type() const {
-+  if (std::optional<bool> portrait = FuryPortrait()) {
++  if (std::optional<bool> portrait = XiumBrowserPortrait()) {
 +    return V8OrientationType(*portrait
 +                                 ? V8OrientationType::Enum::kPortraitPrimary
 +                                 : V8OrientationType::Enum::kLandscapePrimary);
@@ -370,7 +370,7 @@ index fce1a975e3..3e3599aab8 100644
  }
  
  uint16_t ScreenOrientation::angle() const {
-+  if (FuryPortrait()) {
++  if (XiumBrowserPortrait()) {
 +    return 0;
 +  }
    return angle_;

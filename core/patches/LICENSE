@@ -37,7 +37,7 @@ lines — every line a patch quotes so that it can be applied — are
 Google's code, and they stay under Chromium's own BSD-3-Clause licence
 whatever anyone else decides.
 
-The lines Fury adds, including the files under components/fury/ that
+The lines Fury adds, including the files under components/xiumbrowser/ that
 the series creates outright, are BSD-3-Clause by choice. BSD-3-Clause
 imposes nothing on the licence of surrounding or added work, so these
 could have been AGPL alongside the rest of the project. They are not,

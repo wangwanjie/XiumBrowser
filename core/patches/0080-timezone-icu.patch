@@ -6,7 +6,7 @@ index 270c78bfd0..5a7d2828f0 100644
  
  #include "base/command_line.h"
  #include "base/feature_list.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "mojo/public/cpp/bindings/pending_remote.h"
  #include "mojo/public/cpp/bindings/remote.h"
  #include "third_party/blink/public/common/features.h"
@@ -33,7 +33,7 @@ index 270c78bfd0..5a7d2828f0 100644
 +  // through Germany while reporting Asia/Tbilisi is the cheapest detection in
 +  // the industry. The agent derives it from the proxy IP and refuses to launch
 +  // when the two disagree; see docs/05.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> timezone =
 +            config->GetString("locale.timezone")) {
 +      if (!timezone->empty()) {
@@ -42,7 +42,7 @@ index 270c78bfd0..5a7d2828f0 100644
 +        if (SetIcuTimeZoneAndNotifyV8(id)) {
 +          instance().override_timezone_id_ = id;
 +        } else {
-+          LOG(ERROR) << "fury: invalid timezone " << *timezone;
++          LOG(ERROR) << "xiumbrowser: invalid timezone " << *timezone;
 +        }
 +      }
 +    }

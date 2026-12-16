@@ -72,7 +72,7 @@ def serve_and_record():
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             seen.update({k.lower(): v for k, v in self.headers.items()})
-            body = b"<html><body>fury</body></html>"
+            body = b"<html><body>xiumbrowser</body></html>"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))

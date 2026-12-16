@@ -133,11 +133,11 @@ def png_rows(png):
 
 
 def run(config):
-    d = tempfile.mkdtemp(prefix="fury-dpr-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-dpr-")
     open(d + "/c.json", "w").write(json.dumps(config))
     fd = os.open(d + "/c.json", os.O_RDONLY); os.set_inheritable(fd, True)
     p = subprocess.Popen([CORE, f"--user-data-dir={d}", "--remote-debugging-port=0", "--no-first-run",
-                          "--no-default-browser-check", "--use-mock-keychain", "--fury-fp-fd=3"],
+                          "--no-default-browser-check", "--use-mock-keychain", "--xiumbrowser-fp-fd=3"],
                          preexec_fn=lambda: os.dup2(fd, 3), close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(fd)
     try:

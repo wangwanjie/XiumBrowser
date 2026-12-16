@@ -6,7 +6,7 @@ index 583f05f8dd..f7c56008c7 100644
  
  #include "third_party/blink/renderer/core/frame/navigator.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
  #include "third_party/blink/renderer/core/dom/document.h"
@@ -26,7 +26,7 @@ index 583f05f8dd..f7c56008c7 100644
 +  //
 +  // Off by default: an unconfigured build stays honest, and the detect-suite
 +  // measures it against stock Chromium.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (config->GetBool("automation.hideTraces").value_or(false)) {
 +      return false;
 +    }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 #
-# Put Fury's icons into the Chromium tree before a build.
+# Put XiumBrowser's icons into the Chromium tree before a build.
 #
 #   core/build/link-icons.sh
 #
@@ -13,7 +13,7 @@
 # accident.
 #
 # Run after apply.sh and before build.sh. Skipping it produces a browser called
-# Fury wearing Chromium's icons, which is worse than either.
+# XiumBrowser wearing Chromium's icons, which is worse than either.
 set -euo pipefail
 
 CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,7 +76,7 @@ PY
 # it. So replacing the PNGs above did nothing to the file the application
 # actually reads, and since Info.plist carries CFBundleIconName = "AppIcon",
 # macOS prefers that catalogue over app.icns. The result was a browser called
-# Fury, with Fury's app.icns, showing Chromium's blue icon everywhere it
+# XiumBrowser, with XiumBrowser's app.icns, showing Chromium's blue icon everywhere it
 # counted: the Dock, Spotlight, the Applications list.
 #
 # Compiling the catalogue ourselves is what makes the replaced images reach it.
@@ -100,7 +100,7 @@ else
 fi
 
 echo
-echo "Done. The build now produces Fury.app with Fury's icons."
+echo "Done. The build now produces XiumBrowser.app with XiumBrowser's icons."
 echo "ninja does NOT delete the old Chromium.app when the output name changes —"
 echo "both will sit in the output directory, and anyone testing the old path"
 echo "will report that nothing happened."

@@ -6,7 +6,7 @@ index 3c5366eb38..bc1aab4051 100644
    }
  }
  
-+// Fury patch 0132: the interface's default, out of line as Chromium's style
++// XiumBrowser patch 0132: the interface's default, out of line as Chromium's style
 +// requires of a virtual with a body. TouchEmulatorImpl is the one override.
 +bool TouchEmulator::HandleTouchpadZoomEvent(
 +    const blink::WebGestureEvent& event,
@@ -21,7 +21,7 @@ index 3c5366eb38..bc1aab4051 100644
    if (!IsViewInMap(root_view)) {
      return;
    }
-+  // Fury patch 0132: a touchpad pinch on a phone persona is two fingers.
++  // XiumBrowser patch 0132: a touchpad pinch on a phone persona is two fingers.
 +  if (event->IsTouchpadZoomEvent()) {
 +    if (TouchEmulator* emulator =
 +            GetTouchEmulator(/*create_if_necessary=*/false);
@@ -40,7 +40,7 @@ index 781396b6b0..28122fa8ce 100644
  
    virtual bool HandleTouchEvent(const blink::WebTouchEvent& event) = 0;
  
-+  // Fury patch 0132: a touchpad pinch on a phone persona becomes two fingers.
++  // XiumBrowser patch 0132: a touchpad pinch on a phone persona becomes two fingers.
 +  // Returns whether the event was taken; the default takes nothing.
 +  virtual bool HandleTouchpadZoomEvent(const blink::WebGestureEvent& event,
 +                                       RenderWidgetHostViewInput* target_view);
@@ -106,7 +106,7 @@ index 411d7835ac..f98a99f11e 100644
 +  // into touches, so the mouse event this call queued is never acked as a
 +  // mouse event, and the CDP call waited for that ack forever. Measured on
 +  // verify-0132: Input.dispatchMouseEvent timed out on the first click,
-+  // which is also how Fury's agent clicks. When only touches were queued, the
++  // which is also how XiumBrowser's agent clicks. When only touches were queued, the
 +  // event has been delivered as everything it will ever be.
 +  bool BecameTouchOnly() const { return queued_touch_ && !queued_other_; }
 +
@@ -139,7 +139,7 @@ index 9db810a30d..e5fe66b3fc 100644
  #include "base/containers/queue.h"
  #include "base/time/time.h"
  #include "build/build_config.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +#include "base/rand_util.h"
  #include "components/input/events_helper.h"
  #include "components/input/render_widget_host_view_input.h"
@@ -153,12 +153,12 @@ index 9db810a30d..e5fe66b3fc 100644
 +    // touchpad pinch or ctrl + wheel), so there the provider has to recognise
 +    // two fingers spreading as a pinch; left off, the page saw both fingers
 +    // and nothing zoomed (verify-0132, scale 1.00).
-+    const fury::FuryConfig* fury_config = fury::FuryConfig::Get();
-+    const bool fury_phone =
-+        fury_config && fury_config->GetBool("mobile.enabled").value_or(false);
++    const xiumbrowser::XiumBrowserConfig* xiumbrowser_config = xiumbrowser::XiumBrowserConfig::Get();
++    const bool xiumbrowser_phone =
++        xiumbrowser_config && xiumbrowser_config->GetBool("mobile.enabled").value_or(false);
      gesture_provider_->SetMultiTouchZoomSupportEnabled(
 -        mode != Mode::kEmulatingTouchFromMouse);
-+        mode != Mode::kEmulatingTouchFromMouse || fury_phone);
++        mode != Mode::kEmulatingTouchFromMouse || xiumbrowser_phone);
  
      // Disable scroll update compensation for emulated touch events since it is
      // unreasonable to expect automation to react in realtime to manipulation of
@@ -168,7 +168,7 @@ index 9db810a30d..e5fe66b3fc 100644
  
 +  // Patch 0132: the view the wheel's finger will be put down on.
 +  if (target_view) {
-+    fury_wheel_view_ = target_view;
++    xiumbrowser_wheel_view_ = target_view;
 +  }
 +
    UpdateCursor();
@@ -189,34 +189,34 @@ index 9db810a30d..e5fe66b3fc 100644
 +  // momentum events are dropped for that reason. A finger that has travelled
 +  // 250 pixels is lifted and put down again where it started, as a thumb
 +  // scrolling a long page does.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
-+    if (mouse_pressed_ && !fury_wheel_down_) {
++    if (mouse_pressed_ && !xiumbrowser_wheel_down_) {
 +      return true;  // a real finger is down; the wheel does nothing then
 +    }
 +    if (event.momentum_phase != WebMouseWheelEvent::kPhaseNone) {
 +      return true;
 +    }
-+    if (!fury_wheel_view_) {
++    if (!xiumbrowser_wheel_view_) {
 +      return false;
 +    }
 +    // Ctrl with the wheel is how a desktop zooms; on a phone that is two
 +    // fingers pinching. One notch (120) is a factor of about 1.25.
 +    if (event.GetModifiers() & WebInputEvent::kControlKey) {
-+      if (!fury_wheel_down_) {
-+        FuryPinchBy(std::exp(event.delta_y / 540.f), event.PositionInWidget(),
-+                    fury_wheel_view_.get());
-+        fury_pinch_lift_timer_.Start(
++      if (!xiumbrowser_wheel_down_) {
++        XiumBrowserPinchBy(std::exp(event.delta_y / 540.f), event.PositionInWidget(),
++                    xiumbrowser_wheel_view_.get());
++        xiumbrowser_pinch_lift_timer_.Start(
 +            FROM_HERE, base::Milliseconds(200),
 +            base::BindOnce(
 +                [](TouchEmulatorImpl* self) {
-+                  self->FuryPinchEnd(self->fury_wheel_view_.get());
++                  self->XiumBrowserPinchEnd(self->xiumbrowser_wheel_view_.get());
 +                },
 +                base::Unretained(this)));
 +      }
 +      return true;
 +    }
-+    FuryWheelFinger(event);
++    XiumBrowserWheelFinger(event);
 +    return true;
 +  }
 +
@@ -238,25 +238,25 @@ index 9db810a30d..e5fe66b3fc 100644
 +  if (!IsEnabled() || mode_ != Mode::kEmulatingTouchFromMouse) {
 +    return false;
 +  }
-+  if (!fury_finger_ready_) {
-+    FuryInitFinger();
++  if (!xiumbrowser_finger_ready_) {
++    XiumBrowserInitFinger();
 +  }
-+  if (!fury_finger_ || !target_view) {
++  if (!xiumbrowser_finger_ || !target_view) {
 +    return false;
 +  }
 +  switch (event.GetType()) {
 +    case WebInputEvent::Type::kGesturePinchBegin:
-+      if (mouse_pressed_ || fury_wheel_down_) {
++      if (mouse_pressed_ || xiumbrowser_wheel_down_) {
 +        return true;  // a finger is already down; a second gesture waits
 +      }
-+      FuryPinchBy(1.f, event.PositionInWidget(), target_view);
++      XiumBrowserPinchBy(1.f, event.PositionInWidget(), target_view);
 +      return true;
 +    case WebInputEvent::Type::kGesturePinchUpdate:
-+      FuryPinchBy(event.data.pinch_update.scale, event.PositionInWidget(),
++      XiumBrowserPinchBy(event.data.pinch_update.scale, event.PositionInWidget(),
 +                  target_view);
 +      return true;
 +    case WebInputEvent::Type::kGesturePinchEnd:
-+      FuryPinchEnd(target_view);
++      XiumBrowserPinchEnd(target_view);
 +      return true;
 +    default:
 +      // The touchpad's double-tap zoom: a phone double-taps with a finger,
@@ -265,7 +265,7 @@ index 9db810a30d..e5fe66b3fc 100644
 +  }
 +}
 +
-+void TouchEmulatorImpl::FuryPinchBy(float scale,
++void TouchEmulatorImpl::XiumBrowserPinchBy(float scale,
 +                                    const gfx::PointF& at,
 +                                    input::RenderWidgetHostViewInput* view) {
 +  // The scale detector starts only once the fingers' span has changed by
@@ -277,37 +277,37 @@ index 9db810a30d..e5fe66b3fc 100644
 +      ui::GetGestureProviderConfig(gesture_provider_config_type_)
 +          .scale_gesture_detector_config;
 +  const float min_half = detector.min_scaling_span / 2.f + 2.f;
-+  if (!fury_pinching_) {
-+    fury_pinch_centre_ = at;
-+    fury_pinch_half_ = std::max(60.f, min_half + 8.f);
-+    fury_pinching_ = true;
-+    FuryPinchFingers(WebInputEvent::Type::kTouchStart, 0, view);
-+    FuryPinchFingers(WebInputEvent::Type::kTouchStart, 1, view);
-+    fury_pinch_half_ += detector.span_slop / 2.f + 2.f;
-+    FuryPinchFingers(WebInputEvent::Type::kTouchMove, -1, view);
++  if (!xiumbrowser_pinching_) {
++    xiumbrowser_pinch_centre_ = at;
++    xiumbrowser_pinch_half_ = std::max(60.f, min_half + 8.f);
++    xiumbrowser_pinching_ = true;
++    XiumBrowserPinchFingers(WebInputEvent::Type::kTouchStart, 0, view);
++    XiumBrowserPinchFingers(WebInputEvent::Type::kTouchStart, 1, view);
++    xiumbrowser_pinch_half_ += detector.span_slop / 2.f + 2.f;
++    XiumBrowserPinchFingers(WebInputEvent::Type::kTouchMove, -1, view);
 +    if (scale == 1.f) {
 +      return;
 +    }
 +  }
-+  fury_pinch_half_ = std::clamp(fury_pinch_half_ * scale, min_half, 600.f);
-+  FuryPinchFingers(WebInputEvent::Type::kTouchMove, -1, view);
++  xiumbrowser_pinch_half_ = std::clamp(xiumbrowser_pinch_half_ * scale, min_half, 600.f);
++  XiumBrowserPinchFingers(WebInputEvent::Type::kTouchMove, -1, view);
 +}
 +
-+void TouchEmulatorImpl::FuryPinchEnd(input::RenderWidgetHostViewInput* view) {
-+  fury_pinch_lift_timer_.Stop();
-+  if (!fury_pinching_ || !view) {
-+    fury_pinching_ = false;
++void TouchEmulatorImpl::XiumBrowserPinchEnd(input::RenderWidgetHostViewInput* view) {
++  xiumbrowser_pinch_lift_timer_.Stop();
++  if (!xiumbrowser_pinching_ || !view) {
++    xiumbrowser_pinching_ = false;
 +    return;
 +  }
-+  FuryPinchFingers(WebInputEvent::Type::kTouchEnd, 1, view);
-+  FuryPinchFingers(WebInputEvent::Type::kTouchEnd, 0, view);
-+  fury_pinching_ = false;
++  XiumBrowserPinchFingers(WebInputEvent::Type::kTouchEnd, 1, view);
++  XiumBrowserPinchFingers(WebInputEvent::Type::kTouchEnd, 0, view);
++  xiumbrowser_pinching_ = false;
 +}
 +
 +// Two fingers either side of the pinch's centre, horizontally. `changed` is
 +// the finger that went down or up; -1 for a move of both. A finger already
 +// gone is not in the event, as on a real screen.
-+void TouchEmulatorImpl::FuryPinchFingers(WebInputEvent::Type type,
++void TouchEmulatorImpl::XiumBrowserPinchFingers(WebInputEvent::Type type,
 +                                         int changed,
 +                                         input::RenderWidgetHostViewInput* view) {
 +  WebTouchEvent touch(type, WebInputEvent::kNoModifiers, base::TimeTicks::Now());
@@ -318,16 +318,16 @@ index 9db810a30d..e5fe66b3fc 100644
 +  for (unsigned i = 0; i < touch.touches_length; ++i) {
 +    WebTouchPoint& p = touch.touches[i];
 +    p.id = static_cast<int>(i);
-+    const float dx = (i == 0 ? -1.f : 1.f) * fury_pinch_half_;
-+    const gfx::PointF at = fury_pinch_centre_ + gfx::Vector2dF(dx, 0) + fury_bias_;
++    const float dx = (i == 0 ? -1.f : 1.f) * xiumbrowser_pinch_half_;
++    const gfx::PointF at = xiumbrowser_pinch_centre_ + gfx::Vector2dF(dx, 0) + xiumbrowser_bias_;
 +    gfx::PointF in_root = view->TransformPointToRootCoordSpaceF(at);
 +    p.SetPositionInWidget(in_root);
 +    p.SetPositionInScreen(at);
-+    p.radius_x = fury_radius_base_;
-+    p.radius_y = fury_radius_base_;
++    p.radius_x = xiumbrowser_radius_base_;
++    p.radius_y = xiumbrowser_radius_base_;
 +    p.force = type == WebInputEvent::Type::kTouchEnd && static_cast<int>(i) == changed
 +                  ? 0.f
-+                  : fury_force_base_;
++                  : xiumbrowser_force_base_;
 +    p.pointer_type = blink::WebPointerProperties::PointerType::kTouch;
 +    if (type == WebInputEvent::Type::kTouchMove) {
 +      p.state = WebTouchPoint::State::kStateMoved;
@@ -343,7 +343,7 @@ index 9db810a30d..e5fe66b3fc 100644
 +}
 +
 +// Patch 0132: one step of the wheel's finger. See HandleMouseWheelEvent.
-+void TouchEmulatorImpl::FuryWheelFinger(const WebMouseWheelEvent& event) {
++void TouchEmulatorImpl::XiumBrowserWheelFinger(const WebMouseWheelEvent& event) {
 +  constexpr float kLiftAfter = 250.f;
 +  auto press = [&](WebInputEvent::Type type, const gfx::PointF& at) {
 +    WebMouseEvent m(type,
@@ -358,39 +358,39 @@ index 9db810a30d..e5fe66b3fc 100644
 +    // Not dropped as "too soon after the last move": every wheel step must
 +    // move the finger.
 +    last_mouse_event_was_move_ = false;
-+    HandleMouseEvent(m, fury_wheel_view_.get());
++    HandleMouseEvent(m, xiumbrowser_wheel_view_.get());
 +  };
-+  if (!fury_wheel_down_) {
-+    fury_wheel_origin_ = event.PositionInWidget();
-+    fury_wheel_offset_ = gfx::Vector2dF();
-+    press(WebInputEvent::Type::kMouseDown, fury_wheel_origin_);
-+    fury_wheel_down_ = true;
++  if (!xiumbrowser_wheel_down_) {
++    xiumbrowser_wheel_origin_ = event.PositionInWidget();
++    xiumbrowser_wheel_offset_ = gfx::Vector2dF();
++    press(WebInputEvent::Type::kMouseDown, xiumbrowser_wheel_origin_);
++    xiumbrowser_wheel_down_ = true;
 +  }
-+  fury_wheel_offset_ += gfx::Vector2dF(event.delta_x, event.delta_y);
-+  if (fury_wheel_offset_.Length() > kLiftAfter) {
-+    press(WebInputEvent::Type::kMouseUp, fury_wheel_origin_ + fury_wheel_offset_ - gfx::Vector2dF(event.delta_x, event.delta_y));
-+    press(WebInputEvent::Type::kMouseDown, fury_wheel_origin_);
-+    fury_wheel_offset_ = gfx::Vector2dF(event.delta_x, event.delta_y);
++  xiumbrowser_wheel_offset_ += gfx::Vector2dF(event.delta_x, event.delta_y);
++  if (xiumbrowser_wheel_offset_.Length() > kLiftAfter) {
++    press(WebInputEvent::Type::kMouseUp, xiumbrowser_wheel_origin_ + xiumbrowser_wheel_offset_ - gfx::Vector2dF(event.delta_x, event.delta_y));
++    press(WebInputEvent::Type::kMouseDown, xiumbrowser_wheel_origin_);
++    xiumbrowser_wheel_offset_ = gfx::Vector2dF(event.delta_x, event.delta_y);
 +  }
-+  press(WebInputEvent::Type::kMouseMove, fury_wheel_origin_ + fury_wheel_offset_);
-+  fury_wheel_lift_timer_.Start(
++  press(WebInputEvent::Type::kMouseMove, xiumbrowser_wheel_origin_ + xiumbrowser_wheel_offset_);
++  xiumbrowser_wheel_lift_timer_.Start(
 +      FROM_HERE, base::Milliseconds(150),
 +      base::BindOnce(
 +          [](TouchEmulatorImpl* self) {
-+            if (!self->fury_wheel_down_ || !self->fury_wheel_view_) {
-+              self->fury_wheel_down_ = false;
++            if (!self->xiumbrowser_wheel_down_ || !self->xiumbrowser_wheel_view_) {
++              self->xiumbrowser_wheel_down_ = false;
 +              return;
 +            }
 +            WebMouseEvent up(WebInputEvent::Type::kMouseUp, 0,
 +                             base::TimeTicks::Now());
 +            up.button = WebMouseEvent::Button::kLeft;
 +            up.click_count = 1;
-+            gfx::PointF at = self->fury_wheel_origin_ + self->fury_wheel_offset_;
++            gfx::PointF at = self->xiumbrowser_wheel_origin_ + self->xiumbrowser_wheel_offset_;
 +            up.SetPositionInWidget(at);
 +            up.SetPositionInScreen(at);
-+            self->fury_wheel_down_ = false;
++            self->xiumbrowser_wheel_down_ = false;
 +            self->last_mouse_event_was_move_ = false;
-+            self->HandleMouseEvent(up, self->fury_wheel_view_.get());
++            self->HandleMouseEvent(up, self->xiumbrowser_wheel_view_.get());
 +          },
 +          base::Unretained(this)));
 +}
@@ -402,10 +402,10 @@ index 9db810a30d..e5fe66b3fc 100644
  
  void TouchEmulatorImpl::OnViewDestroyed(
      input::RenderWidgetHostViewInput* destroyed_view) {
-+  if (destroyed_view == fury_wheel_view_) {
-+    fury_wheel_lift_timer_.Stop();
-+    fury_wheel_down_ = false;
-+    fury_wheel_view_ = nullptr;
++  if (destroyed_view == xiumbrowser_wheel_view_) {
++    xiumbrowser_wheel_lift_timer_.Stop();
++    xiumbrowser_wheel_down_ = false;
++    xiumbrowser_wheel_view_ = nullptr;
 +  }
    if (destroyed_view != last_emulated_start_target_)
      return;
@@ -418,21 +418,21 @@ index 9db810a30d..e5fe66b3fc 100644
 +
 +// SplitMix64, the derivation shared-rs uses for every per-profile stream: the
 +// same seed is the same finger on every launch.
-+uint64_t FurySplitMix(uint64_t& state) {
++uint64_t XiumBrowserSplitMix(uint64_t& state) {
 +  uint64_t z = (state += 0x9e3779b97f4a7c15ull);
 +  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
 +  z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
 +  return z ^ (z >> 31);
 +}
 +
-+double FuryUnit(uint64_t& state) {
-+  return static_cast<double>(FurySplitMix(state) >> 11) * (1.0 / 9007199254740992.0);
++double XiumBrowserUnit(uint64_t& state) {
++  return static_cast<double>(XiumBrowserSplitMix(state) >> 11) * (1.0 / 9007199254740992.0);
 +}
 +
 +// One standard normal draw, for the scatter of a single touch. Not seeded:
 +// two taps on the same button by the same person do not land on the same
 +// pixel.
-+double FuryGaussian() {
++double XiumBrowserGaussian() {
 +  const double u1 = std::max(base::RandDouble(), 1e-12);
 +  const double u2 = base::RandDouble();
 +  return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * std::numbers::pi * u2);
@@ -453,35 +453,35 @@ index 9db810a30d..e5fe66b3fc 100644
 +//
 +// Taps stay on small targets: Blink adjusts a tap with a contact area to the
 +// nearest clickable node (touch adjustment), as it does on Android.
-+void TouchEmulatorImpl::FuryInitFinger() {
-+  fury_finger_ready_ = true;
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++void TouchEmulatorImpl::XiumBrowserInitFinger() {
++  xiumbrowser_finger_ready_ = true;
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return;
 +  }
-+  fury_finger_ = true;
++  xiumbrowser_finger_ = true;
 +  uint64_t state =
 +      static_cast<uint64_t>(config->GetInt("mobile.touchSeed").value_or(0)) ^
 +      0x7f4a7c15f00dfeedull;
-+  fury_bias_ = gfx::Vector2dF(static_cast<float>((FuryUnit(state) - 0.5) * 4.0),
-+                              static_cast<float>(0.5 + FuryUnit(state) * 2.5));
-+  fury_radius_base_ = static_cast<float>(9.0 + FuryUnit(state) * 5.0);
-+  fury_force_base_ = static_cast<float>(0.25 + FuryUnit(state) * 0.4);
++  xiumbrowser_bias_ = gfx::Vector2dF(static_cast<float>((XiumBrowserUnit(state) - 0.5) * 4.0),
++                              static_cast<float>(0.5 + XiumBrowserUnit(state) * 2.5));
++  xiumbrowser_radius_base_ = static_cast<float>(9.0 + XiumBrowserUnit(state) * 5.0);
++  xiumbrowser_force_base_ = static_cast<float>(0.25 + XiumBrowserUnit(state) * 0.4);
 +}
 +
-+void TouchEmulatorImpl::FuryNewContact() {
++void TouchEmulatorImpl::XiumBrowserNewContact() {
 +  auto scatter = [] {
-+    return static_cast<float>(std::clamp(FuryGaussian() * 1.5, -4.0, 4.0));
++    return static_cast<float>(std::clamp(XiumBrowserGaussian() * 1.5, -4.0, 4.0));
 +  };
-+  fury_jitter_ = gfx::Vector2dF(scatter(), scatter());
-+  fury_radius_x_ =
-+      fury_radius_base_ * static_cast<float>(0.85 + base::RandDouble() * 0.3);
-+  fury_radius_y_ =
-+      fury_radius_x_ * static_cast<float>(0.85 + base::RandDouble() * 0.3);
-+  fury_force_ = std::clamp(
-+      fury_force_base_ + static_cast<float>((base::RandDouble() - 0.5) * 0.16),
++  xiumbrowser_jitter_ = gfx::Vector2dF(scatter(), scatter());
++  xiumbrowser_radius_x_ =
++      xiumbrowser_radius_base_ * static_cast<float>(0.85 + base::RandDouble() * 0.3);
++  xiumbrowser_radius_y_ =
++      xiumbrowser_radius_x_ * static_cast<float>(0.85 + base::RandDouble() * 0.3);
++  xiumbrowser_force_ = std::clamp(
++      xiumbrowser_force_base_ + static_cast<float>((base::RandDouble() - 0.5) * 0.16),
 +      0.05f, 1.f);
-+  fury_rotation_ = static_cast<float>(base::RandDouble() * 90.0);
++  xiumbrowser_rotation_ = static_cast<float>(base::RandDouble() * 90.0);
 +}
 +
  void TouchEmulatorImpl::FillTouchEventAndPoint(const WebMouseEvent& mouse_event,
@@ -492,26 +492,26 @@ index 9db810a30d..e5fe66b3fc 100644
    point.tilt_y = 0;
    point.pointer_type = blink::WebPointerProperties::PointerType::kTouch;
 +
-+  // Patch 0132: a finger, not the cursor's pixel. See FuryInitFinger.
-+  if (!fury_finger_ready_) {
-+    FuryInitFinger();
++  // Patch 0132: a finger, not the cursor's pixel. See XiumBrowserInitFinger.
++  if (!xiumbrowser_finger_ready_) {
++    XiumBrowserInitFinger();
 +  }
-+  if (fury_finger_) {
++  if (xiumbrowser_finger_) {
 +    if (eventType == WebInputEvent::Type::kTouchStart) {
-+      FuryNewContact();
++      XiumBrowserNewContact();
 +    } else if (eventType == WebInputEvent::Type::kTouchMove) {
-+      fury_force_ = std::clamp(
-+          fury_force_ + static_cast<float>((base::RandDouble() - 0.5) * 0.04),
++      xiumbrowser_force_ = std::clamp(
++          xiumbrowser_force_ + static_cast<float>((base::RandDouble() - 0.5) * 0.04),
 +          0.05f, 1.f);
 +    }
-+    const gfx::Vector2dF off = fury_bias_ + fury_jitter_;
++    const gfx::Vector2dF off = xiumbrowser_bias_ + xiumbrowser_jitter_;
 +    point.SetPositionInWidget(pos_in_root + off);
 +    point.SetPositionInScreen(mouse_event.PositionInScreen().x() + off.x(),
 +                              mouse_event.PositionInScreen().y() + off.y());
-+    point.radius_x = fury_radius_x_;
-+    point.radius_y = fury_radius_y_;
-+    point.rotation_angle = fury_rotation_;
-+    point.force = eventType == WebInputEvent::Type::kTouchEnd ? 0.f : fury_force_;
++    point.radius_x = xiumbrowser_radius_x_;
++    point.radius_y = xiumbrowser_radius_y_;
++    point.rotation_angle = xiumbrowser_rotation_;
++    point.force = eventType == WebInputEvent::Type::kTouchEnd ? 0.f : xiumbrowser_force_;
 +  }
  }
  
@@ -544,39 +544,39 @@ index a295b34992..32054f75ad 100644
    // Called when ack for injected touch has been received.
    void OnInjectedTouchCompleted();
  
-+  // Patch 0132: the finger's habits on a phone persona. See FuryInitFinger.
-+  void FuryInitFinger();
-+  void FuryNewContact();
-+  bool fury_finger_ready_ = false;
-+  bool fury_finger_ = false;
-+  gfx::Vector2dF fury_bias_;
-+  float fury_radius_base_ = 0.f;
-+  float fury_force_base_ = 0.f;
-+  gfx::Vector2dF fury_jitter_;
-+  float fury_radius_x_ = 0.f;
-+  float fury_radius_y_ = 0.f;
-+  float fury_force_ = 0.f;
-+  float fury_rotation_ = 0.f;
++  // Patch 0132: the finger's habits on a phone persona. See XiumBrowserInitFinger.
++  void XiumBrowserInitFinger();
++  void XiumBrowserNewContact();
++  bool xiumbrowser_finger_ready_ = false;
++  bool xiumbrowser_finger_ = false;
++  gfx::Vector2dF xiumbrowser_bias_;
++  float xiumbrowser_radius_base_ = 0.f;
++  float xiumbrowser_force_base_ = 0.f;
++  gfx::Vector2dF xiumbrowser_jitter_;
++  float xiumbrowser_radius_x_ = 0.f;
++  float xiumbrowser_radius_y_ = 0.f;
++  float xiumbrowser_force_ = 0.f;
++  float xiumbrowser_rotation_ = 0.f;
 +
 +  // Patch 0132: a pinch as two fingers on a phone persona.
-+  void FuryPinchFingers(blink::WebInputEvent::Type type,
++  void XiumBrowserPinchFingers(blink::WebInputEvent::Type type,
 +                        int changed,
 +                        input::RenderWidgetHostViewInput* view);
-+  void FuryPinchBy(float scale, const gfx::PointF& at,
++  void XiumBrowserPinchBy(float scale, const gfx::PointF& at,
 +                   input::RenderWidgetHostViewInput* view);
-+  void FuryPinchEnd(input::RenderWidgetHostViewInput* view);
-+  bool fury_pinching_ = false;
-+  gfx::PointF fury_pinch_centre_;
-+  float fury_pinch_half_ = 0.f;
-+  base::OneShotTimer fury_pinch_lift_timer_;
++  void XiumBrowserPinchEnd(input::RenderWidgetHostViewInput* view);
++  bool xiumbrowser_pinching_ = false;
++  gfx::PointF xiumbrowser_pinch_centre_;
++  float xiumbrowser_pinch_half_ = 0.f;
++  base::OneShotTimer xiumbrowser_pinch_lift_timer_;
 +
 +  // Patch 0132: the wheel as a finger on a phone persona.
-+  void FuryWheelFinger(const blink::WebMouseWheelEvent& event);
-+  raw_ptr<input::RenderWidgetHostViewInput> fury_wheel_view_ = nullptr;
-+  bool fury_wheel_down_ = false;
-+  gfx::PointF fury_wheel_origin_;
-+  gfx::Vector2dF fury_wheel_offset_;
-+  base::OneShotTimer fury_wheel_lift_timer_;
++  void XiumBrowserWheelFinger(const blink::WebMouseWheelEvent& event);
++  raw_ptr<input::RenderWidgetHostViewInput> xiumbrowser_wheel_view_ = nullptr;
++  bool xiumbrowser_wheel_down_ = false;
++  gfx::PointF xiumbrowser_wheel_origin_;
++  gfx::Vector2dF xiumbrowser_wheel_offset_;
++  base::OneShotTimer xiumbrowser_wheel_lift_timer_;
 +
    const raw_ptr<input::TouchEmulatorClient> client_;
  
@@ -589,7 +589,7 @@ index 043cc52282..bfdd28e523 100644
  
  void RenderWidgetHostImpl::ForwardGestureEvent(
      const WebGestureEvent& gesture_event) {
-+  // Fury patch 0132: a touchpad pinch on a phone persona is two fingers, on
++  // XiumBrowser patch 0132: a touchpad pinch on a phone persona is two fingers, on
 +  // the path that does not go through the input event router.
 +  if (gesture_event.IsTouchpadZoomEvent()) {
 +    if (auto* emulator = GetTouchEmulator(/*create_if_necessary=*/false);
@@ -608,7 +608,7 @@ index 6d6d0947fa..88a963d6f4 100644
  #include "content/browser/renderer_host/frame_token_message_queue.h"
  #include "content/browser/renderer_host/frame_tree_node.h"
  #include "content/browser/renderer_host/input/touch_emulator_impl.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "content/browser/renderer_host/media/media_stream_manager.h"
  #include "content/browser/renderer_host/navigation_entry_impl.h"
  #include "content/browser/renderer_host/navigation_request.h"
@@ -632,8 +632,8 @@ index 6d6d0947fa..88a963d6f4 100644
 +// operated with a mouse. The wheel still arrives as a wheel when no touch is
 +// active (TouchEmulatorImpl::HandleMouseWheelEvent); turning it into a finger
 +// drag is not done here.
-+void WebContentsImpl::FuryUpdateTouchFromMouse(const GURL& url) {
-+  const fury::FuryConfig* config = fury::FuryConfig::Get();
++void WebContentsImpl::XiumBrowserUpdateTouchFromMouse(const GURL& url) {
++  const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +  if (!config || !config->GetBool("mobile.enabled").value_or(false)) {
 +    return;
 +  }
@@ -668,7 +668,7 @@ index 6d6d0947fa..88a963d6f4 100644
 +
 +  // Patch 0132: a phone persona is driven by a finger (docs/18, step 4).
 +  if (is_primary_main_frame && !GetOuterWebContents()) {
-+    FuryUpdateTouchFromMouse(render_frame_host->GetLastCommittedURL());
++    XiumBrowserUpdateTouchFromMouse(render_frame_host->GetLastCommittedURL());
 +  }
  }
  
@@ -682,7 +682,7 @@ index c2c99afba1..40cd60302a 100644
    void DidNavigateAnyFramePreCommit(NavigationHandle* navigation_handle,
                                      bool navigation_is_within_page) override;
 +  // Patch 0132: the mouse as a finger on a phone persona.
-+  void FuryUpdateTouchFromMouse(const GURL& url);
++  void XiumBrowserUpdateTouchFromMouse(const GURL& url);
 +
    void DidNavigateMainFramePostCommit(
        RenderFrameHostImpl* render_frame_host,

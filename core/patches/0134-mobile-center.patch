@@ -6,7 +6,7 @@ index 07ff3566c1..0ace9d5e22 100644
      "//chrome/browser/ui/views/indigo",
      "//chrome/browser/ui/views/new_tab_footer",
      "//chrome/common:chrome_features",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/search",
      "//content/public/browser",
      "//ui/accessibility:ax_base",
@@ -18,7 +18,7 @@ index 5407bd717c..5f56fe8564 100644
  #include <utility>
  
  #include "base/i18n/rtl.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
  #include "chrome/browser/enterprise/data_protection/data_protection_overlay_view.h"
@@ -34,7 +34,7 @@ index 5407bd717c..5f56fe8564 100644
 +  // drawing, keeps every click and touch where it lands with no coordinate
 +  // mapping. Every page of the window gets the column, the browser's own
 +  // included: in a phone-sized window that is what a page is.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get();
 +      config && config->GetBool("mobile.enabled").value_or(false)) {
 +    const int phone = config->GetInt("screen.width").value_or(0);
 +    if (phone > 0 && phone < contents_view_bounds.width()) {

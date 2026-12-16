@@ -6,7 +6,7 @@ index 06570a6566..5bc4c24419 100644
  
  #include "third_party/blink/renderer/core/scroll/scrollbar_theme_aura.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/numerics/safe_conversions.h"
  #include "build/build_config.h"
@@ -32,7 +32,7 @@ index 06570a6566..5bc4c24419 100644
 +  //
 +  // Zero is left alone deliberately: a persona claiming macOS wants overlay
 +  // scrollbars, and this branch is how they are got.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      if (*width > 0) {
 +        if (FluentScrollbarsEnabled()) {
@@ -64,7 +64,7 @@ index 06570a6566..5bc4c24419 100644
 +  // Proportion() is applied, not bypassed. `scrollbar-width: thin` reports two
 +  // thirds in every real browser, and returning the configured width for both
 +  // values would let a page tell us apart by setting one property.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      if (*width >= 0) {
 +        return static_cast<int>(*width * Proportion(scrollbar_width) *
@@ -84,7 +84,7 @@ index 13b7f14ee4..2680244f37 100644
  
  #include "third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/numerics/safe_conversions.h"
  #include "third_party/blink/public/common/css/forced_colors.h"
@@ -96,7 +96,7 @@ index 13b7f14ee4..2680244f37 100644
 +  // Fluent derives from ScrollbarThemeAura and overrides this, so patching
 +  // Aura alone leaves Windows 11 — where Fluent is the default — reporting the
 +  // real machine's thickness. Both, or neither.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      if (*width >= 0) {
 +        return base::ClampRound(*width * Proportion(scrollbar_width) *
@@ -117,7 +117,7 @@ index 13b7f14ee4..2680244f37 100644
 +  //
 +  // UsesFluentOverlayScrollbars() is defined as this function, so it follows
 +  // without a second override.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      return *width == 0;
 +    }
@@ -133,7 +133,7 @@ index ddeefff4fd..1351e3ff75 100644
  
  #include "third_party/blink/renderer/core/scroll/scrollbar_theme_mac.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <variant>
  
@@ -150,7 +150,7 @@ index ddeefff4fd..1351e3ff75 100644
 +  //
 +  // Scaled by scale_from_dip exactly as track_box_width is below, so the value
 +  // a page measures in CSS pixels equals what was configured.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      if (*width >= 0) {
 +        // Two thirds for `scrollbar-width: thin`, because the platform being
@@ -187,7 +187,7 @@ index ddeefff4fd..1351e3ff75 100644
 +  // The two must stay in agreement: reporting a 15 px thickness while still
 +  // compositing an overlay would leave the measured value at 0 and contradict
 +  // the claim.
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
 +      return *width == 0;
 +    }

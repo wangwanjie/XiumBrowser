@@ -6,7 +6,7 @@ index 5c317f55c3..7d401a81eb 100644
    ]
  
    deps = [
-+    "//components/fury",
++    "//components/xiumbrowser",
      ":bookmarks",
      "//chrome/browser:browser_process",
      "//chrome/browser/commerce",
@@ -19,7 +19,7 @@ index f2f70c1664..08b499533b 100644
  #include "chrome/browser/bookmarks/bookmark_html_writer.h"
  
 +#include "base/command_line.h"
-+#include "components/fury/fury_switches.h"
++#include "components/xiumbrowser/xiumbrowser_switches.h"
 +
  #include <stddef.h>
  #include <stdint.h>
@@ -31,7 +31,7 @@ index f2f70c1664..08b499533b 100644
 +  // Patch 0303. The single function both export callers reach — the settings UI
 +  // and the bookmarkManagerPrivate extension API — so one refusal covers both.
 +  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-+          fury::switches::kLockDataExport)) {
++          xiumbrowser::switches::kLockDataExport)) {
 +    std::move(callback).Run(Result::kCouldNotCreateFile);
 +    return;
 +  }
@@ -47,7 +47,7 @@ index aa70420081..ec14028bbb 100644
      "//components/enterprise/browser/identifiers",
      "//components/enterprise/browser/promotion",
      "//components/favicon/content",
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//components/guest_view/buildflags",
      "//components/guest_view/common",
      "//components/infobars/content",
@@ -60,7 +60,7 @@ index c18bba09c2..a134259b11 100644
  #include "chrome/browser/extensions/api/passwords_private/passwords_private_delegate_impl.h"
  
 +#include "base/command_line.h"
-+#include "components/fury/fury_switches.h"
++#include "components/xiumbrowser/xiumbrowser_switches.h"
 +
  #include <memory>
  #include <optional>
@@ -74,7 +74,7 @@ index c18bba09c2..a134259b11 100644
 +  // a batch, only slower, and this path is reachable from chrome://settings
 +  // whether or not chrome://password-manager is disabled.
 +  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-+          fury::switches::kLockDataExport)) {
++          xiumbrowser::switches::kLockDataExport)) {
 +    std::move(callback).Run(std::nullopt);
 +    return;
 +  }
@@ -90,7 +90,7 @@ index 99a2373115..4e7eb1e27e 100644
      "password_import_controller.cc",
    ]
    deps = [
-+    "//components/fury",
++    "//components/xiumbrowser",
      ":settings",
      "//chrome/app:branded_strings",
      "//chrome/browser:primitives",
@@ -110,7 +110,7 @@ index db12febfa3..ba5a4b901e 100644
  #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
  #include "chrome/common/chrome_paths.h"
  #include "chrome/grit/branded_strings.h"
-+#include "components/fury/fury_switches.h"
++#include "components/xiumbrowser/xiumbrowser_switches.h"
  #include "components/password_manager/core/browser/export/password_manager_exporter.h"
  #include "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
  #include "components/strings/grit/components_strings.h"
@@ -127,32 +127,32 @@ index db12febfa3..ba5a4b901e 100644
 +  // Lived in PasswordManagerPorter::Export until 153, where upstream split the
 +  // porter into an export and an import controller.
 +  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
-+          fury::switches::kLockDataExport)) {
++          xiumbrowser::switches::kLockDataExport)) {
 +    return false;
 +  }
 +
    if (exporter_ && exporter_->GetProgressStatus() ==
                         password_manager::ExportProgressStatus::kInProgress) {
      return false;
-diff --git a/components/fury/fury_switches.cc b/components/fury/fury_switches.cc
+diff --git a/components/xiumbrowser/xiumbrowser_switches.cc b/components/xiumbrowser/xiumbrowser_switches.cc
 index c42d598a2c..32ac0fc6d0 100644
---- a/components/fury/fury_switches.cc
-+++ b/components/fury/fury_switches.cc
-@@ -15,6 +15,7 @@ const char kFingerprintHandle[] = "fury-fp-handle";
+--- a/components/xiumbrowser/xiumbrowser_switches.cc
++++ b/components/xiumbrowser/xiumbrowser_switches.cc
+@@ -15,6 +15,7 @@ const char kFingerprintHandle[] = "xiumbrowser-fp-handle";
  // so verify-0302.py launches with the Rust spelling and asserts the browser
  // refuses — a drifted name would otherwise fail silently and forever.
- const char kLockDevTools[] = "fury-lock-devtools";
-+const char kLockDataExport[] = "fury-lock-data-export";
+ const char kLockDevTools[] = "xiumbrowser-lock-devtools";
++const char kLockDataExport[] = "xiumbrowser-lock-data-export";
  
  }  // namespace switches
- }  // namespace fury
-diff --git a/components/fury/fury_switches.h b/components/fury/fury_switches.h
+ }  // namespace xiumbrowser
+diff --git a/components/xiumbrowser/xiumbrowser_switches.h b/components/xiumbrowser/xiumbrowser_switches.h
 index 11ff6d3386..9400652a6a 100644
---- a/components/fury/fury_switches.h
-+++ b/components/fury/fury_switches.h
-@@ -56,6 +56,15 @@ COMPONENT_EXPORT(FURY) extern const char kFingerprintHandle[];
+--- a/components/xiumbrowser/xiumbrowser_switches.h
++++ b/components/xiumbrowser/xiumbrowser_switches.h
+@@ -56,6 +56,15 @@ COMPONENT_EXPORT(XIUMBROWSER) extern const char kFingerprintHandle[];
  // machine.
- COMPONENT_EXPORT(FURY) extern const char kLockDevTools[];
+ COMPONENT_EXPORT(XIUMBROWSER) extern const char kLockDevTools[];
  
 +// Browser process only. Refuses the paths that take a profile's secrets out of
 +// it in bulk: the password CSV export, the per-password plaintext reveal, and
@@ -161,8 +161,8 @@ index 11ff6d3386..9400652a6a 100644
 +// Same channel and the same limits as kLockDevTools above. Not a claim about a
 +// machine — a restriction on a person — so it does not travel in the persona
 +// config that every renderer can see.
-+COMPONENT_EXPORT(FURY) extern const char kLockDataExport[];
++COMPONENT_EXPORT(XIUMBROWSER) extern const char kLockDataExport[];
 +
  }  // namespace switches
- }  // namespace fury
+ }  // namespace xiumbrowser
  

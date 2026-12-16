@@ -6,7 +6,7 @@ index 0ace9d5e22..92a28dfaae 100644
        "//components/prefs",
      ]
      deps = [
-+      "//components/fury",
++      "//components/xiumbrowser",
        "//chrome/browser:browser_process",
        "//chrome/browser:shell_integration",
        "//chrome/browser/profiles",
@@ -18,7 +18,7 @@ index 00445dbee1..89ddd0c451 100644
  
  #include "chrome/browser/ui/views/frame/browser_window_property_manager_win.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include "base/command_line.h"
  #include "base/functional/bind.h"
@@ -27,26 +27,26 @@ index 00445dbee1..89ddd0c451 100644
                                              &pinned_name, &icon_path);
      command_line_string = command_line.GetCommandLineString();
    }
-+  // Fury patch 0904: the taskbar names the profile, and the window cannot be
++  // XiumBrowser patch 0904: the taskbar names the profile, and the window cannot be
 +  // pinned.
 +  //
 +  // A pinned browser window relaunches through its relaunch command, which
-+  // is this executable with no Fury config: a profile directory opened with
++  // is this executable with no XiumBrowser config: a profile directory opened with
 +  // no persona and no proxy, from the operator's own address. So a window
-+  // of a Fury profile is never pinnable, whatever else is set, and the name
++  // of a XiumBrowser profile is never pinnable, whatever else is set, and the name
 +  // Windows shows for the group is the profile's (RelaunchDisplayNameResource
 +  // is only read beside a RelaunchCommand, so one is given; with pinning
 +  // prevented it is never run).
-+  const fury::FuryConfig* fury_config = fury::FuryConfig::Get();
-+  std::optional<std::string> fury_name =
-+      fury_config ? fury_config->GetString("window.profileName") : std::nullopt;
-+  if (fury_config) {
++  const xiumbrowser::XiumBrowserConfig* xiumbrowser_config = xiumbrowser::XiumBrowserConfig::Get();
++  std::optional<std::string> xiumbrowser_name =
++      xiumbrowser_config ? xiumbrowser_config->GetString("window.profileName") : std::nullopt;
++  if (xiumbrowser_config) {
 +    ui::win::PreventWindowFromPinning(hwnd_);
 +  }
-+  if (fury_name && !fury_name->empty() &&
++  if (xiumbrowser_name && !xiumbrowser_name->empty() &&
 +      (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
 +       browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP)) {
-+    pinned_name = base::UTF8ToWide(*fury_name);
++    pinned_name = base::UTF8ToWide(*xiumbrowser_name);
 +    if (command_line_string.empty()) {
 +      command_line_string =
 +          base::CommandLine::ForCurrentProcess()->GetCommandLineString();
@@ -63,7 +63,7 @@ index 07caea7717..4a20fca28c 100644
    ]
  
    deps = [
-+    "//components/fury",
++    "//components/xiumbrowser",
      "//chrome/app:generated_resources",
      "//chrome/browser/picture_in_picture",
      "//chrome/browser/sessions",
@@ -75,7 +75,7 @@ index 2e7435be55..41f8462ce3 100644
  
  #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
  
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <string>
  
@@ -85,13 +85,13 @@ index 2e7435be55..41f8462ce3 100644
  #if BUILDFLAG(IS_MAC)
    // On Mac, we don't want to suffix the page title with the application name.
 +  //
-+  // Fury patch 0904: but the profile's name, yes. Mission Control, the Window
++  // XiumBrowser patch 0904: but the profile's name, yes. Mission Control, the Window
 +  // menu and Cmd-` show this title, and five windows of one site read the
 +  // same in all of them (a tester's five Ads Managers, 21.11.2026).
 +  if ((browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
 +       browser_->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) &&
 +      include_app_name) {
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      std::optional<std::string> name = config->GetString("window.profileName");
 +      if (name && !name->empty()) {
 +        return title + u" - " + base::UTF8ToUTF16(*name);
@@ -105,14 +105,14 @@ index 2e7435be55..41f8462ce3 100644
                                         ->create_params()
                                         .app_name);
    }
-+  // Fury patch 0904: the profile's name where Chromium puts its own, so a
++  // XiumBrowser patch 0904: the profile's name where Chromium puts its own, so a
 +  // window says which account it is on the taskbar, in its thumbnail and in
-+  // Alt+Tab ("Inbox - kg-seo 1", not "Inbox - Fury"). Every profile is the
++  // Alt+Tab ("Inbox - kg-seo 1", not "Inbox - XiumBrowser"). Every profile is the
 +  // same core, so the product name told five windows apart by nothing.
 +  if ((browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
 +       browser_->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) &&
 +      include_app_name) {
-+    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++    if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +      std::optional<std::string> name = config->GetString("window.profileName");
 +      if (name && !name->empty()) {
 +        return title + u" - " + base::UTF8ToUTF16(*name);

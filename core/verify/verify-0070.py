@@ -64,7 +64,7 @@ ADDR = re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2
 
 
 def gather(config, label):
-    d = tempfile.mkdtemp(prefix="fury-0070-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-0070-")
     args = [CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
             "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
             "--window-position=-4000,-4000", "--window-size=600,400"]
@@ -75,7 +75,7 @@ def gather(config, label):
             json.dump(config, f)
         fd = os.open(cfg, os.O_RDONLY)
         os.set_inheritable(fd, True)
-        args.append("--fury-fp-fd=3")
+        args.append("--xiumbrowser-fp-fd=3")
     pre = (lambda: os.dup2(fd, 3)) if fd is not None else None
     p = subprocess.Popen(args, preexec_fn=pre, close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -151,7 +151,7 @@ check(not (v.get("types") or {}).get("srflx"),
 # Default/Preferences — gathers types={} and reaches iceGatheringState
 # "complete". Zero candidates. The same Chrome with no preference gathers
 # {host: 1, srflx: 1}, and with "default_public_interface_only" gathers
-# {srflx: 1}. So the empty state is not something Fury invents: it is what the
+# {srflx: 1}. So the empty state is not something XiumBrowser invents: it is what the
 # enterprise policy that exists precisely to stop WebRTC IP leaks does on real
 # corporate machines, and matching it is the whole point.
 check((v.get("types") or {}) == {} and v.get("state") == "complete",

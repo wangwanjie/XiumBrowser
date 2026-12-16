@@ -67,7 +67,7 @@ URL = f"http://127.0.0.1:{server.server_address[1]}/"
 
 
 def measure(config):
-    d = tempfile.mkdtemp(prefix="fury-0134-")
+    d = tempfile.mkdtemp(prefix="xiumbrowser-0134-")
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)
@@ -75,7 +75,7 @@ def measure(config):
     os.set_inheritable(fd, True)
     p = subprocess.Popen([CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
                           "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-                          "--fury-fp-fd=3"],
+                          "--xiumbrowser-fp-fd=3"],
                          preexec_fn=lambda: os.dup2(fd, 3), close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(fd)

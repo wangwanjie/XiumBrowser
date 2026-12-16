@@ -29,7 +29,7 @@ from harness import Claims, launch  # noqa: E402
 
 CORE = sys.argv[1]
 
-INVENTED = "fury-nonexistent-feature"
+INVENTED = "xiumbrowser-nonexistent-feature"
 
 READ = """
 (async () => {

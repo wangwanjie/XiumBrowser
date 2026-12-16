@@ -40,7 +40,7 @@ from harness import Claims, launch  # noqa: E402
 CORE = sys.argv[1]
 
 # Under 2^31, and that is load-bearing rather than arbitrary: the core reads
-# seeds through FuryConfig::GetInt, which is a SIGNED 32-bit int. A larger value
+# seeds through XiumBrowserConfig::GetInt, which is a SIGNED 32-bit int. A larger value
 # is not clamped — it is dropped, the seed lookup answers "not configured", and
 # the surface goes entirely unnoised while nothing reports a problem. See the
 # mask in shared-rs/src/persona.rs::sub_seed, which is what keeps real profiles
@@ -55,7 +55,7 @@ READ = """
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:37px;top:53px;font:16px serif;white-space:nowrap';
   const a = document.createElement('span');
-  a.textContent = 'Fury \\u2014 geometry 0033 \\u2014 mmmmiiiillll';
+  a.textContent = 'XiumBrowser \\u2014 geometry 0033 \\u2014 mmmmiiiillll';
   const b = document.createElement('span');
   b.textContent = 'xyzzy';
   host.append(a, b);

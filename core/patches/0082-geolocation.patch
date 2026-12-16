@@ -5,8 +5,8 @@ index 0ebab7f3f2..1263bb9d7a 100644
 @@ -2703,6 +2703,7 @@ source_set("browser") {
      "//components/facilitated_payments/core/features",
      "//components/feature_engagement",
-     "//components/fury",
-+    "//components/fury/location",
+     "//components/xiumbrowser",
++    "//components/xiumbrowser/location",
      "//components/history/content/browser",
      "//components/history_clusters/core",
      "//components/input",
@@ -18,7 +18,7 @@ index 565bd580ba..e8d20573d3 100644
  #include "chrome/common/webui_url_constants.h"
  #include "chrome/common/webui_url_utils.h"
  #include "chrome/installer/util/google_update_settings.h"
-+#include "components/fury/location/fury_location_provider.h"
++#include "components/xiumbrowser/location/xiumbrowser_location_provider.h"
  #include "components/actor/core/actor_features.h"
  #include "components/autofill/core/common/autofill_features.h"
  #include "components/autofill/core/common/autofill_switches.h"
@@ -33,7 +33,7 @@ index 565bd580ba..e8d20573d3 100644
 +  // page that was never allowed still gets nothing, and upstream of the caching
 +  // and delivery, so watchPosition and a denial behave exactly as Chromium
 +  // makes them behave.
-+  return fury::FuryLocationProvider::MaybeCreate();
++  return xiumbrowser::XiumBrowserLocationProvider::MaybeCreate();
 +}
 +
  std::string ChromeContentBrowserClient::GetGeolocationApiKey() {
@@ -50,7 +50,7 @@ index 565bd580ba..e8d20573d3 100644
 +  // provider is consulted at all. GeolocationProviderImpl::OnClientsChanged
 +  // returns early while the system status is anything but kAllowed
 +  // (geolocation_provider_impl.cc:297-300), so on a Mac that has never granted
-+  // Fury access to Location Services, every getCurrentPosition times out and
++  // XiumBrowser access to Location Services, every getCurrentPosition times out and
 +  // the custom provider is never asked for anything. Measured exactly that:
 +  // position "Timeout expired" with a perfectly good position sitting in the
 +  // config.
@@ -69,7 +69,7 @@ index 565bd580ba..e8d20573d3 100644
 +  // because a custom provider forces kCustomOnly. Suppress the manager without
 +  // supplying a provider and the browser crashes the first time a page asks
 +  // where it is.
-+  if (fury::FuryLocationProvider::ConfiguredFix()) {
++  if (xiumbrowser::XiumBrowserLocationProvider::ConfiguredFix()) {
 +    return nullptr;
 +  }
    return device::GeolocationSystemPermissionManager::GetInstance();
@@ -83,7 +83,7 @@ index f363c71769..8f94f1efb8 100644
    GetSystemSharedURLLoaderFactory() override;
    network::mojom::NetworkContext* GetSystemNetworkContext() override;
    std::string GetGeolocationApiKey() override;
-+  // Fury: the position a profile reports follows its proxy exit, the same way
++  // XiumBrowser: the position a profile reports follows its proxy exit, the same way
 +  // its clock and its locale do. Returns nullptr when no position is
 +  // configured, which leaves the platform provider in place.
 +  std::unique_ptr<device::LocationProvider> OverrideSystemLocationProvider()
@@ -91,11 +91,11 @@ index f363c71769..8f94f1efb8 100644
  
  #if BUILDFLAG(OS_LEVEL_GEOLOCATION_PERMISSION_SUPPORTED)
    device::GeolocationSystemPermissionManager*
-diff --git a/components/fury/location/BUILD.gn b/components/fury/location/BUILD.gn
+diff --git a/components/xiumbrowser/location/BUILD.gn b/components/xiumbrowser/location/BUILD.gn
 new file mode 100644
 index 0000000000..c096e75063
 --- /dev/null
-+++ b/components/fury/location/BUILD.gn
++++ b/components/xiumbrowser/location/BUILD.gn
 @@ -0,0 +1,23 @@
 +# Copyright 2026 The Fury Authors
 +# Use of this source code is governed by a BSD-style license that can be
@@ -104,42 +104,42 @@ index 0000000000..c096e75063
 +# The position a profile reports.
 +#
 +# Its own target and its own directory, like key_provider next door and for the
-+# same reason: //components/fury is linked into Blink, and nothing a renderer
++# same reason: //components/xiumbrowser is linked into Blink, and nothing a renderer
 +# links should be able to reach the browser-side device stack. Only
 +# //chrome/browser depends on this.
 +source_set("location") {
 +  sources = [
-+    "fury_location_provider.cc",
-+    "fury_location_provider.h",
++    "xiumbrowser_location_provider.cc",
++    "xiumbrowser_location_provider.h",
 +  ]
 +
 +  deps = [
 +    "//base",
-+    "//components/fury",
++    "//components/xiumbrowser",
 +    "//services/device/public/cpp/geolocation",
 +    "//services/device/public/mojom",
 +  ]
 +}
-diff --git a/components/fury/location/fury_location_provider.cc b/components/fury/location/fury_location_provider.cc
+diff --git a/components/xiumbrowser/location/xiumbrowser_location_provider.cc b/components/xiumbrowser/location/xiumbrowser_location_provider.cc
 new file mode 100644
 index 0000000000..c49ca91107
 --- /dev/null
-+++ b/components/fury/location/fury_location_provider.cc
++++ b/components/xiumbrowser/location/xiumbrowser_location_provider.cc
 @@ -0,0 +1,150 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "components/fury/location/fury_location_provider.h"
++#include "components/xiumbrowser/location/xiumbrowser_location_provider.h"
 +
 +#include <utility>
 +
 +#include "base/functional/bind.h"
 +#include "base/logging.h"
 +#include "base/time/time.h"
-+#include "components/fury/fury_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
 +
-+namespace fury {
++namespace xiumbrowser {
 +
 +namespace {
 +
@@ -148,7 +148,7 @@ index 0000000000..c49ca91107
 +// worth sending. Used when the config does not say, which is the ordinary case.
 +//
 +// Deliberately coarse, and coarse in a way that agrees with where the number
-+// came from. Fury resolves the position from the proxy exit, so it knows a city
++// came from. XiumBrowser resolves the position from the proxy exit, so it knows a city
 +// and not a doorway; claiming ten metres would be claiming hardware and a scan
 +// that this machine never performed, and would sit oddly beside coordinates
 +// that are visibly a city centre. Twenty kilometres says "I worked this out
@@ -162,8 +162,8 @@ index 0000000000..c49ca91107
 +}  // namespace
 +
 +// static
-+std::optional<FuryLocationProvider::Fix> FuryLocationProvider::ConfiguredFix() {
-+  const FuryConfig* config = FuryConfig::Get();
++std::optional<XiumBrowserLocationProvider::Fix> XiumBrowserLocationProvider::ConfiguredFix() {
++  const XiumBrowserConfig* config = XiumBrowserConfig::Get();
 +  if (!config) {
 +    return std::nullopt;
 +  }
@@ -177,7 +177,7 @@ index 0000000000..c49ca91107
 +  }
 +  if (*latitude < -90.0 || *latitude > 90.0 || *longitude < -180.0 ||
 +      *longitude > 180.0) {
-+    LOG(ERROR) << "fury: geolocation out of range, ignoring";
++    LOG(ERROR) << "xiumbrowser: geolocation out of range, ignoring";
 +    return std::nullopt;
 +  }
 +
@@ -191,20 +191,20 @@ index 0000000000..c49ca91107
 +}
 +
 +// static
-+std::unique_ptr<device::LocationProvider> FuryLocationProvider::MaybeCreate() {
++std::unique_ptr<device::LocationProvider> XiumBrowserLocationProvider::MaybeCreate() {
 +  std::optional<Fix> fix = ConfiguredFix();
 +  if (!fix) {
 +    return nullptr;
 +  }
 +  return std::unique_ptr<device::LocationProvider>(
-+      new FuryLocationProvider(*fix));
++      new XiumBrowserLocationProvider(*fix));
 +}
 +
-+FuryLocationProvider::FuryLocationProvider(Fix fix) : fix_(fix) {}
++XiumBrowserLocationProvider::XiumBrowserLocationProvider(Fix fix) : fix_(fix) {}
 +
-+FuryLocationProvider::~FuryLocationProvider() = default;
++XiumBrowserLocationProvider::~XiumBrowserLocationProvider() = default;
 +
-+void FuryLocationProvider::FillDiagnostics(
++void XiumBrowserLocationProvider::FillDiagnostics(
 +    device::mojom::GeolocationDiagnostics& diagnostics) {
 +  diagnostics.provider_state =
 +      running_ ? device::mojom::GeolocationDiagnostics::ProviderState::
@@ -212,12 +212,12 @@ index 0000000000..c49ca91107
 +               : device::mojom::GeolocationDiagnostics::ProviderState::kStopped;
 +}
 +
-+void FuryLocationProvider::SetUpdateCallback(
++void XiumBrowserLocationProvider::SetUpdateCallback(
 +    const LocationProviderUpdateCallback& callback) {
 +  callback_ = callback;
 +}
 +
-+void FuryLocationProvider::StartProvider(bool high_accuracy) {
++void XiumBrowserLocationProvider::StartProvider(bool high_accuracy) {
 +  running_ = true;
 +  // high_accuracy is ignored on purpose. A desktop has one source of position
 +  // and it does not get better when asked nicely; a provider that returned a
@@ -227,25 +227,25 @@ index 0000000000..c49ca91107
 +  // May be called again to change the accuracy setting, so this has to be safe
 +  // to call on an already-running timer. base::RepeatingTimer::Start resets it.
 +  timer_.Start(FROM_HERE, kUpdateInterval,
-+               base::BindRepeating(&FuryLocationProvider::Emit,
++               base::BindRepeating(&XiumBrowserLocationProvider::Emit,
 +                                   base::Unretained(this)));
 +}
 +
-+void FuryLocationProvider::StopProvider() {
++void XiumBrowserLocationProvider::StopProvider() {
 +  timer_.Stop();
 +  running_ = false;
 +}
 +
-+const device::mojom::GeopositionResult* FuryLocationProvider::GetPosition() {
++const device::mojom::GeopositionResult* XiumBrowserLocationProvider::GetPosition() {
 +  return position_.get();
 +}
 +
-+void FuryLocationProvider::OnPermissionGranted() {
++void XiumBrowserLocationProvider::OnPermissionGranted() {
 +  permission_granted_ = true;
 +  Emit();
 +}
 +
-+void FuryLocationProvider::Emit() {
++void XiumBrowserLocationProvider::Emit() {
 +  if (!running_) {
 +    return;
 +  }
@@ -275,19 +275,19 @@ index 0000000000..c49ca91107
 +  }
 +}
 +
-+}  // namespace fury
-diff --git a/components/fury/location/fury_location_provider.h b/components/fury/location/fury_location_provider.h
++}  // namespace xiumbrowser
+diff --git a/components/xiumbrowser/location/xiumbrowser_location_provider.h b/components/xiumbrowser/location/xiumbrowser_location_provider.h
 new file mode 100644
 index 0000000000..c0ac0b8f50
 --- /dev/null
-+++ b/components/fury/location/fury_location_provider.h
++++ b/components/xiumbrowser/location/xiumbrowser_location_provider.h
 @@ -0,0 +1,144 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef COMPONENTS_FURY_LOCATION_FURY_LOCATION_PROVIDER_H_
-+#define COMPONENTS_FURY_LOCATION_FURY_LOCATION_PROVIDER_H_
++#ifndef COMPONENTS_XIUMBROWSER_LOCATION_XIUMBROWSER_LOCATION_PROVIDER_H_
++#define COMPONENTS_XIUMBROWSER_LOCATION_XIUMBROWSER_LOCATION_PROVIDER_H_
 +
 +#include <memory>
 +#include <optional>
@@ -296,7 +296,7 @@ index 0000000000..c0ac0b8f50
 +#include "services/device/public/cpp/geolocation/location_provider.h"
 +#include "services/device/public/mojom/geoposition.mojom.h"
 +
-+namespace fury {
++namespace xiumbrowser {
 +
 +// Answers navigator.geolocation with where the profile's proxy comes out.
 +//
@@ -320,7 +320,7 @@ index 0000000000..c0ac0b8f50
 +// defaults, which is what a desktop without GPS reports. A machine that
 +// answered with a heading and a speed would be claiming to be moving, and a
 +// browser that is moving is a browser on a phone.
-+class FuryLocationProvider : public device::LocationProvider {
++class XiumBrowserLocationProvider : public device::LocationProvider {
 + public:
 +  // A position the config asks for and this class is willing to report.
 +  struct Fix {
@@ -347,13 +347,13 @@ index 0000000000..c0ac0b8f50
 +  // check lives in here rather than at the call site.
 +  static std::optional<Fix> ConfiguredFix();
 +
-+  ~FuryLocationProvider() override;
++  ~XiumBrowserLocationProvider() override;
 +
-+  FuryLocationProvider(const FuryLocationProvider&) = delete;
-+  FuryLocationProvider& operator=(const FuryLocationProvider&) = delete;
++  XiumBrowserLocationProvider(const XiumBrowserLocationProvider&) = delete;
++  XiumBrowserLocationProvider& operator=(const XiumBrowserLocationProvider&) = delete;
 +
 + private:
-+  explicit FuryLocationProvider(Fix fix);
++  explicit XiumBrowserLocationProvider(Fix fix);
 +
 +  // device::LocationProvider:
 +  void FillDiagnostics(device::mojom::GeolocationDiagnostics& diagnostics) override;
@@ -423,6 +423,6 @@ index 0000000000..c0ac0b8f50
 +  bool permission_granted_ = false;
 +};
 +
-+}  // namespace fury
++}  // namespace xiumbrowser
 +
-+#endif  // COMPONENTS_FURY_LOCATION_FURY_LOCATION_PROVIDER_H_
++#endif  // COMPONENTS_XIUMBROWSER_LOCATION_XIUMBROWSER_LOCATION_PROVIDER_H_

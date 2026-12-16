@@ -8,15 +8,15 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
 +#include <cmath>
  
  #include "base/time/time.h"
- #include "components/fury/fury_config.h"
+ #include "components/xiumbrowser/xiumbrowser_config.h"
 @@ -28,6 +29,46 @@
  
  namespace {
  
 +// Optional, measured values for the profile's exit. Invalid or missing fields
 +// retain Chromium's own estimates; zero and false are valid overrides.
-+std::optional<WebEffectiveConnectionType> FuryEffectiveType() {
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++std::optional<WebEffectiveConnectionType> XiumBrowserEffectiveType() {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::string> value =
 +            config->GetString("netinfo.effectiveType")) {
 +      if (*value == "slow-2g")
@@ -32,8 +32,8 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
 +  return std::nullopt;
 +}
 +
-+std::optional<uint32_t> FuryRtt() {
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++std::optional<uint32_t> XiumBrowserRtt() {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> value = config->GetInt("netinfo.rtt")) {
 +      if (*value >= 0 && *value <= 3000 && *value % 50 == 0)
 +        return static_cast<uint32_t>(*value);
@@ -42,8 +42,8 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
 +  return std::nullopt;
 +}
 +
-+std::optional<double> FuryDownlink() {
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++std::optional<double> XiumBrowserDownlink() {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> value = config->GetDouble("netinfo.downlink")) {
 +      if (*value >= 0 && *value <= 10 &&
 +          std::abs(*value * 20 - std::round(*value * 20)) < 1e-6)
@@ -60,7 +60,7 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
  }
  
  V8EffectiveConnectionType NetworkInformation::effectiveType() {
-+  if (auto value = FuryEffectiveType()) {
++  if (auto value = XiumBrowserEffectiveType()) {
 +    return V8EffectiveConnectionType(EffectiveConnectionTypeToEnum(*value));
 +  }
 +
@@ -71,7 +71,7 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
  }
  
  uint32_t NetworkInformation::rtt() {
-+  if (auto value = FuryRtt())
++  if (auto value = XiumBrowserRtt())
 +    return *value;
 +
    MaybeShowWebHoldbackConsoleMsg();
@@ -81,7 +81,7 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
  }
  
  double NetworkInformation::downlink() {
-+  if (auto value = FuryDownlink())
++  if (auto value = XiumBrowserDownlink())
 +    return *value;
 +
    MaybeShowWebHoldbackConsoleMsg();
@@ -91,7 +91,7 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
  }
  
  bool NetworkInformation::saveData() const {
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<bool> value = config->GetBool("netinfo.saveData")) {
 +      return *value;
 +    }
@@ -107,13 +107,13 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
 +
 +  // Compare the values the page can read, not hidden host estimates. Otherwise
 +  // a fixed profile tuple still emits change events when only the host moves.
-+  if (auto value = FuryEffectiveType())
++  if (auto value = XiumBrowserEffectiveType())
 +    effective_type = *value;
-+  if (auto value = FuryRtt())
++  if (auto value = XiumBrowserRtt())
 +    new_http_rtt_msec = *value;
-+  if (auto value = FuryDownlink())
++  if (auto value = XiumBrowserDownlink())
 +    new_downlink_mbps = *value;
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (auto value = config->GetBool("netinfo.saveData"))
 +      save_data = *value;
 +  }
@@ -124,13 +124,13 @@ diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b
    http_rtt_msec_ = GetNetworkStateNotifier().RoundRtt(Host(), http_rtt);
    downlink_mbps_ = GetNetworkStateNotifier().RoundMbps(Host(), downlink_mbps);
  
-+  if (auto value = FuryEffectiveType())
++  if (auto value = XiumBrowserEffectiveType())
 +    effective_type_ = *value;
-+  if (auto value = FuryRtt())
++  if (auto value = XiumBrowserRtt())
 +    http_rtt_msec_ = *value;
-+  if (auto value = FuryDownlink())
++  if (auto value = XiumBrowserDownlink())
 +    downlink_mbps_ = *value;
-+  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
++  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (auto value = config->GetBool("netinfo.saveData"))
 +      save_data_ = *value;
 +  }

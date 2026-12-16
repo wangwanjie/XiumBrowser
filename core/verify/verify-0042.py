@@ -60,7 +60,7 @@ SPEAK = """
 new Promise(resolve => {
   const v = speechSynthesis.getVoices().find(v => v.name === 'Google US English');
   if (!v) return resolve('no voice');
-  const u = new SpeechSynthesisUtterance('fury');
+  const u = new SpeechSynthesisUtterance('xiumbrowser');
   u.voice = v;
   u.onend = () => resolve('end');
   u.onerror = e => resolve('error:' + e.error);

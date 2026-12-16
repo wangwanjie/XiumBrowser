@@ -3,18 +3,18 @@
 # Copyright 2026 Bogdan Shapovalov and the Fury authors
 """The branding, which has to be visible to the operator and invisible to a site.
 
-0900 renames the product: the bundle is Fury.app, the helpers are Fury Helper,
-the About page says Fury. That is the half everyone thinks of.
+0900 renames the product: the bundle is XiumBrowser.app, the helpers are XiumBrowser Helper,
+the About page says XiumBrowser. That is the half everyone thinks of.
 
 The half that matters is the other one — none of it may reach a page. A profile
-whose `navigator.userAgent` says Fury, or whose Sec-CH-UA brand list carries it,
+whose `navigator.userAgent` says XiumBrowser, or whose Sec-CH-UA brand list carries it,
 has told every site it visits which browser it is, and there are perhaps a few
 hundred of them in the world. The rename must stop at the process boundary.
 
 So this checks both directions:
 
   * the built bundle really is renamed, on disk and in Info.plist, and the
-    helpers with it — a mixed set (Fury.app spawning Chromium Helper) is a
+    helpers with it — a mixed set (XiumBrowser.app spawning Chromium Helper) is a
     packaging bug an operator would meet at first launch.
   * `navigator.userAgent`, `navigator.appName`, `appCodeName`, `vendor`,
     `userAgentData.brands` and `chrome.runtime` carry NO trace of it, in the
@@ -67,8 +67,8 @@ def main():
     outdir = os.path.dirname(app)
     print(f"  bundle: {app}")
 
-    claims.check(os.path.basename(app) == "Fury.app",
-                 f"the bundle is Fury.app (got {os.path.basename(app)!r})")
+    claims.check(os.path.basename(app) == "XiumBrowser.app",
+                 f"the bundle is XiumBrowser.app (got {os.path.basename(app)!r})")
 
     plist_path = os.path.join(app, "Contents", "Info.plist")
     with open(plist_path, "rb") as f:
@@ -76,13 +76,13 @@ def main():
     print(f"  Info.plist: name={plist.get('CFBundleName')!r} "
           f"exe={plist.get('CFBundleExecutable')!r} "
           f"id={plist.get('CFBundleIdentifier')!r}")
-    claims.check(plist.get("CFBundleName") == "Fury"
-                 and plist.get("CFBundleExecutable") == "Fury",
+    claims.check(plist.get("CFBundleName") == "XiumBrowser"
+                 and plist.get("CFBundleExecutable") == "XiumBrowser",
                  f"and Info.plist agrees, so the Dock and About box do too "
                  f"({plist.get('CFBundleName')!r}, "
                  f"{plist.get('CFBundleExecutable')!r})")
     claims.check("chromium" not in plist.get("CFBundleIdentifier", "").lower(),
-                 f"the bundle identifier was renamed too — a Fury.app with "
+                 f"the bundle identifier was renamed too — a XiumBrowser.app with "
                  f"org.chromium.Chromium inside shares macOS state with a real "
                  f"Chromium install (got {plist.get('CFBundleIdentifier')!r})")
 
@@ -95,8 +95,8 @@ def main():
     helpers = sorted({n for d in where for n in os.listdir(d)
                       if n.endswith("Helper.app") or "Helper (" in n})
     print(f"  helpers: {helpers}")
-    claims.check(helpers and all(h.startswith("Fury Helper") for h in helpers),
-                 f"every helper is renamed with it — Fury.app spawning "
+    claims.check(helpers and all(h.startswith("XiumBrowser Helper") for h in helpers),
+                 f"every helper is renamed with it — XiumBrowser.app spawning "
                  f"'Chromium Helper' is what an operator meets at first launch "
                  f"({helpers})")
 
@@ -108,9 +108,9 @@ def main():
 
         for context in ("main", "worker"):
             blob = json.dumps(got[context]).lower()
-            claims.check("fury" not in blob,
+            claims.check("xiumbrowser" not in blob,
                          f"nothing a page reads in the {context} context "
-                         f"contains the product name — a UA saying Fury names "
+                         f"contains the product name — a UA saying XiumBrowser names "
                          f"one of a few hundred browsers in the world")
 
         claims.check(got["main"]["appName"] == "Netscape"
@@ -130,9 +130,9 @@ def main():
         version = s.js("navigator.userAgent.match(/Chrome\\/([\\d.]+)/)[1]")
         print(f"  reported Chrome version: {version}")
         claims.control(
-            os.path.basename(app) == "Fury.app"
+            os.path.basename(app) == "XiumBrowser.app"
             and "Chrome/" in got["main"]["ua"]
-            and "Fury" not in got["main"]["ua"],
+            and "XiumBrowser" not in got["main"]["ua"],
             f"the binary IS renamed on disk and still says Chrome/{version} to "
             f"a page — the two halves are in opposite directions, and both are "
             f"required",
