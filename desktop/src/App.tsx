@@ -486,7 +486,7 @@ export function App() {
       placement={view === "profiles" ? inspectorPlacement(bodySize.width, windowWidth) : inspectorPlacement(0, windowWidth)}
       batches={center.batches} system={sys.entries} sys={sys} shell={shell} updates={updates} setError={setError}
       onRecheck={refreshAll} onRetry={(id) => void center.retryFailed(id)} onResume={(id) => void center.resume(id)}
-      onCancel={center.cancel} onDismiss={center.dismiss} onClose={() => setActivityOpen(false)}
+      onCancel={center.cancel} onDismiss={center.dismiss} onReconcile={(id) => void center.reconcile(id)} onClose={() => setActivityOpen(false)}
       onLocate={(key) => { setView("profiles"); setInspectedKey(key); setActivityOpen(false); }}
     />
   ) : null;
@@ -993,14 +993,8 @@ export function App() {
             canChoose={canChooseOrigin}
             initialTab={editTab}
             onClose={() => { setEditing(undefined); setEditTab(undefined); }}
-            onSaved={async () => {
-              setEditing(undefined);
-              setEditTab(undefined);
-              await load();
-              await refreshProfiles();
-              // 编辑可能新建了代理或换了设备：目录随写入失效
-              refreshCatalog();
-            }}
+            // 编辑可能新建了代理或换了设备：目录随写入失效
+            onSaved={async () => { setEditing(undefined); setEditTab(undefined); await load(); await refreshProfiles(); refreshCatalog(); }}
           />
         )}
 
@@ -1009,7 +1003,7 @@ export function App() {
             cloneOf={bulk}
             projectId={active?.id ?? null}
             origin={newOrigin}
-            canChoose={canChooseOrigin}
+            canChoose={canChooseOrigin} activity={center}
             onClose={() => setBulk(undefined)}
             onDone={async () => {
               selection.clear();
@@ -1020,7 +1014,7 @@ export function App() {
         )}
         {csv && (
           <CsvImport
-            projectId={active?.origin === "local" ? active.id : null}
+            projectId={active?.origin === "local" ? active.id : null} activity={center}
             onDone={() => void refreshProfiles()}
             onClose={() => setCsv(false)}
           />
@@ -1028,7 +1022,7 @@ export function App() {
 
         {gologin && (
           <AntidetectImport
-            projectId={active?.origin === "local" ? active.id : null}
+            projectId={active?.origin === "local" ? active.id : null} activity={center}
             onDone={() => void refreshProfiles()}
             onClose={() => setGologin(false)}
           />

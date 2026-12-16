@@ -3724,8 +3724,11 @@ pub async fn create_profiles(
     template: serde_json::Value,
     origin: Option<String>,
     extensions: Option<Vec<serde_json::Value>>,
+    // 只建一个且名称原样（批量创建只重试失败项时用，见桌面端 createProfileExact）。
+    name_exact: Option<bool>,
 ) -> R<serde_json::Value> {
     let extensions = extensions.unwrap_or_default();
+    let exact = name_exact == Some(true) && count == 1;
     if !(1..=500).contains(&count) {
         return Err(ApiErr::local(
             "Between 1 and 500. Five hundred profiles is already more than a person can \
@@ -3750,12 +3753,17 @@ pub async fn create_profiles(
                 "name_pattern": name_pattern,
                 "template": template,
                 "extensions": extensions,
+                "name_exact": exact,
             }),
         )
         .await?);
     }
 
-    let pattern = naming(&name_pattern, template.get("name").and_then(|v| v.as_str()));
+    let pattern = if exact && !name_pattern.trim().is_empty() {
+        name_pattern.trim().to_string()
+    } else {
+        naming(&name_pattern, template.get("name").and_then(|v| v.as_str()))
+    };
     // Absent means spread them across this computer's OS's machines by how
     // common each is — see `catalogue::pick_weighted_on`. Picked here rather than on the
     // server because the server has no reason to hold that policy.

@@ -2,7 +2,12 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { useEffect, useState } from "react";
-import { api, type BatchExtensionResult, type CatalogueEntry, type LocalProxy, type Profile, type ProfileTemplate, type TemplateExtension } from "../api";
+import { api, createProfileExact, type BatchExtensionResult, type CatalogueEntry, type LocalProxy, type Profile, type ProfileTemplate, type TemplateExtension } from "../api";
+import { failureKind } from "../editor/saveFlow";
+import type { Activity } from "../hooks/useActivity";
+import type { ItemOutcome } from "../workspace/batches";
+import { bulkOutcomes, cloneName, templateName as nameFromPattern, verdictsByName } from "../workspace/imports";
+import { BatchResult } from "./editor/BatchResult";
 import { useI18n } from "../i18n";
 import { countryPrefix } from "../flag";
 import { SUGGESTED } from "../status";
@@ -35,6 +40,7 @@ export function BulkProfiles({
   projectId,
   origin,
   canChoose,
+  activity,
   onClose,
   onDone,
 }: {
@@ -48,6 +54,8 @@ export function BulkProfiles({
   origin: "local" | "team";
   /** No project open and a server connected: the person picks the world. */
   canChoose: boolean;
+  /** 活动中心：批量创建作为一个批次，逐项结果、只重试失败项与核对都在那里（docs/27 A14）。 */
+  activity: Activity;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -82,6 +90,7 @@ export function BulkProfiles({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [made, setMade] = useState<Made | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(null);
   // Loaded here rather than passed in: the list is only needed while this
   // dialog is open, and threading it through the screen behind would make
   // every profile view refetch proxies it never shows.
@@ -139,8 +148,104 @@ export function BulkProfiles({
   const valid = inRange && missing === null;
   // {n} is substituted by the agent, so the preview has to do the same
   // substitution or it would promise a name nobody gets.
-  const preview = (i: number) =>
-    (pattern.includes("{n}") ? pattern : `${pattern} {n}`).replace("{n}", String(i));
+  const preview = (i: number) => (cloning ? cloneName(pattern, cloneOf.name, i, n) : nameFromPattern(pattern, i));
+
+  /** 开始批量创建。第一轮仍是一次调用（agent 一次循环建完、装好模板扩展），返回映射到逐项；
+   *  调用整体超时则全部记为「结果未知」，先核对。之后「只重试失败项」逐项创建，名称与第一次预期一致。 */
+  const start = async () => {
+    const where0 = cloning ? cloneOf.origin : where;
+    const count = n;
+    const names = new Map<string, string>();
+    for (let i = 1; i <= count; i++) {
+      names.set(`n-${i}`, preview(i));
+    }
+    const template = {
+      id: "",
+      project_id: projectId,
+      name: "",
+      notes,
+      status: status.trim(),
+      tags: split(tags),
+      // Empty means "spread them over the catalogue by how common each
+      // machine is" — see the agent.
+      persona_id: "",
+      fp_seed: 0,
+      proxy: proxyId ? (proxies.find((p) => p.id === proxyId) ?? null) : null,
+      // Absent means the profile follows its exit.
+      timezone: timezone.trim() || null,
+      languages: split(languages).length > 0 ? split(languages) : null,
+      start_urls: split(startUrls),
+      last_opened_at: null,
+    };
+    const exts = extensions;
+    const pat = pattern;
+    // 开始前目标位置已有的环境：核对时只认新出现的。
+    const before = new Set((await api.profiles(undefined, where0).catch(() => [] as Profile[])).map((p) => p.id));
+    const claimed = new Set<string>();
+    let first: Promise<Map<number, ItemOutcome>> | null = null;
+    const firstRound = new Set(names.keys());
+    const bulk = () => {
+      first ??= (async () => {
+        try {
+          const r = cloning ? await api.cloneProfile(cloneOf.id, count, pat, cloneOf.origin) : await api.createProfiles(count, pat, template, where0, exts);
+          setMade(r);
+          return bulkOutcomes(count, r);
+        } catch (e) {
+          // 整体失败：超时等结果未知则逐项核对；明确拒绝则全部失败（之后可重试）。
+          const unknown = failureKind(e) === "unknown";
+          const out = new Map<number, ItemOutcome>();
+          for (let i = 1; i <= count; i++) {
+            out.set(i, { ok: false, error: say(e), unknown });
+          }
+          return out;
+        }
+      })();
+      return first;
+    };
+    const exec = async (key: string): Promise<ItemOutcome> => {
+      const i = Number(key.slice(2));
+      if (firstRound.has(key)) {
+        firstRound.delete(key);
+        return (await bulk()).get(i)!;
+      }
+      // 重试：只建这一个，名称原样。
+      try {
+        const r = cloning
+          ? await api.cloneProfile(cloneOf.id, 1, names.get(key)!, cloneOf.origin)
+          : await createProfileExact(names.get(key)!, template, where0, exts);
+        const failed = r.failed?.[0];
+        return failed ? { ok: false, error: failed.error } : { ok: true };
+      } catch (e) {
+        return { ok: false, error: say(e), unknown: failureKind(e) === "unknown" };
+      }
+    };
+    const reconcile = async (keys: string[]) => {
+      const list = await api.profiles(undefined, where0);
+      // 已完成项对应的记录先认领掉，避免同名时被重复计算。
+      for (const p of list) {
+        if (!before.has(p.id) && [...names.entries()].some(([k, name]) => name === p.name && !keys.includes(k))) {
+          claimed.add(p.id);
+        }
+      }
+      return verdictsByName(new Map(keys.map((k) => [k, names.get(k)!])), list, before, claimed, { found: t("imp.found"), absent: t("imp.absent") });
+    };
+    const projectName = projectId ? (await api.projects().catch(() => [])).find((p) => p.id === projectId)?.name : null;
+    const place = where0 === "local" ? t("pd.whereLocal") : where0 === "team" ? t("pd.whereTeam") : t("pe5.whereShared");
+    await activity.start(
+      "create",
+      [...names.entries()].map(([key, label]) => ({ key, label })),
+      exec,
+      // 第一轮所有项同时「派发」（同一次调用）；重试逐项进行。
+      { concurrency: count, pauseOnError: false },
+      undefined,
+      {
+        meta: { source: cloning ? t("bp.cloneTitle", { name: cloneOf.name }) : templateName ? t("imp.fromTemplate", { name: templateName }) : t("bp.title"), target: projectName ? `${place} · ${projectName}` : place },
+        reconcile,
+        after: onDone,
+        onCreated: setBatchId,
+      },
+    );
+  };
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -153,8 +258,8 @@ export function BulkProfiles({
           {/* "Why are there two different windows for a profile?" (a user,
               10.10.2026): the batch window says what it is for, and that the
               single one is the button on the left. */}
-          {!made && !cloning && <p className="hint" style={{ marginTop: 0 }}>{t("bp.what")}</p>}
-          {!made && (
+          {!batchId && !cloning && <p className="hint" style={{ marginTop: 0 }}>{t("bp.what")}</p>}
+          {!batchId && (
             <>
               {!cloning && (templates.length > 0 || saving) && (
                 <div className="field">
@@ -445,9 +550,9 @@ export function BulkProfiles({
             </>
           )}
 
-          {made && (
+          {batchId && <BatchResult activity={activity} batchId={batchId} />}
+          {batchId && made && (
             <>
-              <p>{t("bp.made", { n: made.created.length })}</p>
               {(made.extensions ?? []).map((r) => {
                 const name = r.extension?.name || r.spec.name;
                 const skipped = (r.skipped ?? []).map((x) => skipReason(t, x.reason));
@@ -464,18 +569,6 @@ export function BulkProfiles({
                   </div>
                 );
               })}
-              {(made.failed?.length ?? 0) > 0 && (
-                <div className="settingsGroup">
-                  <h2>{t("bp.failed", { n: made.failed?.length ?? 0 })}</h2>
-                  <ul className="hint" style={{ paddingLeft: "1.2em", lineHeight: 1.7 }}>
-                    {(made.failed ?? []).map((f) => (
-                      <li key={f.n}>
-                        {preview(f.n)}: {f.error}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </>
           )}
 
@@ -484,7 +577,7 @@ export function BulkProfiles({
 
         <div className="modalFoot">
           <div className="spacer" />
-          {made ? (
+          {batchId ? (
             <button
               className="primary"
               onClick={() => {
@@ -504,34 +597,7 @@ export function BulkProfiles({
                   setBusy(true);
                   setError(null);
                   try {
-                    if (cloning) {
-                      setMade(await api.cloneProfile(cloneOf.id, n, pattern, cloneOf.origin));
-                    } else {
-                      setMade(
-                        await api.createProfiles(n, pattern, {
-                          id: "",
-                          project_id: projectId,
-                          name: "",
-                          notes,
-                          status: status.trim(),
-                          tags: split(tags),
-                          // Empty means "spread them over the catalogue by how
-                          // common each machine is" — see the agent.
-                          persona_id: "",
-                          fp_seed: 0,
-                          proxy: proxyId
-                            ? (proxies.find((p) => p.id === proxyId) ?? null)
-                            : null,
-                          // Absent means the profile follows its exit, which is
-                          // the better default and the one the rest of the app
-                          // now uses.
-                          timezone: timezone.trim() || null,
-                          languages: split(languages).length > 0 ? split(languages) : null,
-                          start_urls: split(startUrls),
-                          last_opened_at: null,
-                        }, where, extensions),
-                      );
-                    }
+                    await start();
                   } catch (e) {
                     setError(say(e));
                   } finally {

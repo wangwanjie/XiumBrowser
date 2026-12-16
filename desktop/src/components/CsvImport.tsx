@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useMemo, useRef, useState } from "react";
-import { api, type LocalProxy } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type LocalProxy, type Profile } from "../api";
 import { useI18n } from "../i18n";
-import { hostOs } from "./ProfileDialog";
+import { hostOs } from "../editor/device";
+import { TIME_ZONES } from "../editor/device";
+import { failureKind } from "../editor/saveFlow";
+import type { Activity } from "../hooks/useActivity";
+import { analyzeCsv, planCounts, rowsToImport, verdictsByName, type CsvRowPlan } from "../workspace/imports";
+import { BatchResult } from "./editor/BatchResult";
 import {
   ACCOUNT_FIELDS,
   ACCOUNT_LINE,
@@ -47,18 +52,34 @@ const ALL_FIELDS: Field[] = [
  *  warning; this one says so rather than half-working. */
 export function CsvImport({
   projectId,
+  activity,
   onDone,
   onClose,
 }: {
   projectId: string | null;
+  /** 活动中心：导入作为一个批次执行，逐行结果、重试与核对都在那里（docs/27 A14）。 */
+  activity: Activity;
   onDone: (created: number) => void;
   onClose: () => void;
 }) {
   const { t, say } = useI18n();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [result, setResult] = useState<{ created: number; failed: { row: number; error: string }[] } | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(null);
+  // 预览时检查重复与机型：目标位置已有的环境名、已知机型。取不到时不做这两项检查。
+  const [existing, setExisting] = useState<Profile[]>([]);
+  const [personaIds, setPersonaIds] = useState<ReadonlySet<string> | null>(null);
+  const [projectName, setProjectName] = useState<string | null>(null);
+  const [includeDuplicates, setIncludeDuplicates] = useState(false);
+  useEffect(() => {
+    void api.profiles(undefined, "local").then(setExisting).catch(() => setExisting([]));
+    void api.personas().then((p) => setPersonaIds(new Set(p.map((x) => x.id)))).catch(() => setPersonaIds(null));
+    if (projectId) {
+      void api.projects().then((list) => setProjectName(list.find((p) => p.id === projectId)?.name ?? null)).catch(() => {});
+    }
+  }, [projectId]);
+  // 目标位置：本机，且在当前项目里（或不属于任何项目）。
+  const target = projectName ? `${t("pd.whereLocal")} · ${projectName}` : t("pd.whereLocal");
   const [overrides, setOverrides] = useState<Record<number, Field | null>>({});
   const [site, setSite] = useState("https://www.facebook.com");
   const [proxyLines, setProxyLines] = useState("");
@@ -80,6 +101,28 @@ export function CsvImport({
 
   const accounts = !!parsed && parsed.fields.some((f) => f && ACCOUNT_FIELDS.includes(f));
   const extraProxies = useMemo(() => proxyLines.split(/\r?\n/).map((l) => l.trim()).filter(Boolean), [proxyLines]);
+
+  // 逐行检查：有效、错误（源行、字段、原因）、重复（同文件同名或同账号、与目标位置已有环境同名）。
+  const plans = useMemo<CsvRowPlan[]>(() => {
+    if (!parsed) {
+      return [];
+    }
+    const here = existing.filter((p) => (projectId ? p.project_id === projectId : true)).map((p) => p.name);
+    return analyzeCsv(parsed.data, {
+      hasHeader: parsed.hasHeader,
+      fields: parsed.fields,
+      accounts,
+      existingNames: here,
+      personas: personaIds,
+      timeZones: TIME_ZONES.length > 0 ? new Set([...TIME_ZONES, "UTC"]) : null,
+      unnamed: (n) => t("csv.unnamed", { n }),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed, accounts, existing, personaIds, projectId]);
+  const counts = planCounts(plans);
+  const chosen = rowsToImport(plans, includeDuplicates);
+  const issueText = (p: CsvRowPlan) =>
+    p.issues.map((i) => `${i.field ? `${t(`csv.f.${i.field}` as never)}: ` : ""}${t(i.reason as never, i.vars)}`).join("; ");
 
   const get = (row: string[], f: Field) => {
     const i = parsed?.fields.indexOf(f) ?? -1;
@@ -155,23 +198,24 @@ export function CsvImport({
   };
 
   const run = async () => {
-    if (!parsed) return;
+    if (!parsed || chosen.length === 0) {
+      return;
+    }
     setBusy(true);
     setError(null);
-    setResult(null);
     try {
-      const [proxies, personas] = await Promise.all([api.proxies(), api.personas()]);
+      const [proxies, personas, before] = await Promise.all([api.proxies(), api.personas(), api.profiles(undefined, "local")]);
       const byName = new Map<string, LocalProxy>(proxies.map((p) => [p.name.trim().toLowerCase(), p]));
       const byAddr = new Map<string, LocalProxy>(proxies.map((p) => [`${p.host}:${p.port}`, p]));
 
       // Proxy lines that are neither a known name nor a known address are
       // created first, once each, through the same parser the paste dialog
-      // uses. The result maps line number back to the id.
+      // uses. Only for the rows being imported: a skipped row creates nothing.
       // One proxy per account, in order. Never handed round: two accounts behind
       // one exit is what gets both of them closed, so rows past the end of the
       // list go without one and say so.
       const proxyCell = (r: string[], i: number) => get(r, "proxy") || (accounts ? extraProxies[i] ?? "" : "");
-      const wanted = [...new Set(parsed.data.map(proxyCell).filter(Boolean))];
+      const wanted = [...new Set(chosen.map((p) => proxyCell(parsed.data[p.index], p.index)).filter(Boolean))];
       const unknown = wanted.filter((w) => !byName.has(w.toLowerCase()));
       const lineToId = new Map<string, string>();
       const lineError = new Map<string, string>();
@@ -181,64 +225,71 @@ export function CsvImport({
           const line = unknown[s.line - 1];
           // The same address under a different spelling is the proxy already
           // here: use it, and drop the copy the import just made.
-          const existing = byAddr.get(`${s.host}:${s.port}`);
-          if (existing) await api.deleteProxy(s.id, "local").catch(() => {});
-          lineToId.set(line, existing?.id ?? s.id);
+          const existingProxy = byAddr.get(`${s.host}:${s.port}`);
+          if (existingProxy) {
+            await api.deleteProxy(s.id, "local").catch(() => {});
+          }
+          lineToId.set(line, existingProxy?.id ?? s.id);
         }
-        for (const r of imported.rejected) lineError.set(unknown[r.line - 1], r.error);
+        for (const r of imported.rejected) {
+          lineError.set(unknown[r.line - 1], r.error);
+        }
       }
       const proxyIdFor = (cell: string): { id: string | null; error?: string } => {
-        if (!cell) return { id: null };
+        if (!cell) {
+          return { id: null };
+        }
         const named = byName.get(cell.toLowerCase());
-        if (named) return { id: named.id };
-        if (lineToId.has(cell)) return { id: lineToId.get(cell)! };
+        if (named) {
+          return { id: named.id };
+        }
+        if (lineToId.has(cell)) {
+          return { id: lineToId.get(cell)! };
+        }
         return { id: null, error: lineError.get(cell) ?? t("csv.badProxy") };
       };
 
-      // Weighted pick over the catalogue for rows that name no persona —
-      // the same spread the batch dialog uses, done here because the rows
-      // differ from one another and the agent's batch call takes one template.
-      //
-      // Of this computer's OS, as the batch dialog's are: a machine of another
-      // OS is not hidden by the patches (agent: pick_weighted_on). This drew from
-      // the whole catalogue until 0.5.0, and with phones in it would have made a
-      // phone of a spreadsheet row.
-      const known = new Set(personas.map((p) => p.id));
+      // Weighted pick over this computer's OS's machines for rows that name no
+      // persona — the same spread the batch dialog uses (agent: pick_weighted_on).
       const host = hostOs();
-      const same = personas.filter((p) => p.os === host);
+      const same = personas.filter((p) => p.os.startsWith(host ?? "\u0000"));
       const pool = same.length > 0 ? same : personas;
       const total = pool.reduce((s, p) => s + p.weight, 0);
       const pick = (): string => {
         let r = Math.random() * total;
         for (const p of pool) {
           r -= p.weight;
-          if (r <= 0) return p.id;
+          if (r <= 0) {
+            return p.id;
+          }
         }
         return pool[pool.length - 1]?.id ?? "";
       };
 
-      let created = 0;
-      const failed: { row: number; error: string }[] = [];
-      setProgress({ done: 0, total: parsed.data.length });
-      for (let i = 0; i < parsed.data.length; i++) {
-        const row = parsed.data[i];
-        const rowNo = i + (parsed.hasHeader ? 2 : 1);
+      // 每行一项：键是源行号，标签带名称。完成的行记下新环境的 ID，核对时不会被重复认领。
+      const byKey = new Map(plans.map((p) => [`row-${p.row}`, p]));
+      const beforeIds = new Set(before.map((p) => p.id));
+      const created = new Set<string>();
+      const exec = async (key: string) => {
+        const plan = byKey.get(key)!;
+        const row = parsed.data[plan.index];
+        const px = proxyIdFor(proxyCell(row, plan.index));
+        if (px.error) {
+          return { ok: false as const, error: `${t("csv.f.proxy")}: ${px.error}` };
+        }
+        const personaCell = get(row, "persona");
+        const languages = splitMulti(get(row, "languages"));
+        const startUrls = splitMulti(get(row, "start_urls"));
+        let saved: { id: string };
         try {
-          const px = proxyIdFor(proxyCell(row, i));
-          if (px.error) throw new Error(px.error);
-          const personaCell = get(row, "persona");
-          const persona_id = personaCell && known.has(personaCell) ? personaCell : pick();
-          const languages = splitMulti(get(row, "languages"));
-          const login = get(row, "login");
-          const startUrls = splitMulti(get(row, "start_urls"));
-          const saved = await api.saveProfile({
+          saved = await api.saveProfile({
             id: "",
             project_id: projectId,
-            name: get(row, "name") || login || t("csv.unnamed", { n: rowNo }),
+            name: plan.name,
             notes: get(row, "notes"),
             status: get(row, "status"),
             tags: splitMulti(get(row, "tags")),
-            persona_id,
+            persona_id: personaCell || pick(),
             fp_seed: 0,
             proxy_id: px.id,
             timezone: get(row, "timezone") || null,
@@ -246,17 +297,42 @@ export function CsvImport({
             start_urls: startUrls.length > 0 || !accounts ? startUrls : [site.trim()].filter(Boolean),
             blocklists: [],
           }, "local");
-          created++;
-          if (accounts) {
-            for (const warning of await saveAccount(row, saved.id, px.id)) failed.push({ row: rowNo, error: warning });
-          }
         } catch (e) {
-          failed.push({ row: rowNo, error: say(e) });
+          // 超时等结果未知：不当作失败重试（可能已经建好），先核对。
+          return failureKind(e) === "unknown" ? { ok: false as const, unknown: true, error: say(e) } : { ok: false as const, error: say(e) };
         }
-        setProgress({ done: i + 1, total: parsed.data.length });
-      }
-      setResult({ created, failed });
-      onDone(created);
+        created.add(saved.id);
+        // 账号与 Cookie 的问题属于账号，不影响环境已建好：作为这一行的说明。
+        const warnings = accounts ? await saveAccount(row, saved.id, px.id).catch((e) => [say(e)]) : [];
+        return warnings.length > 0 ? { ok: true as const, note: warnings.join("; ") } : { ok: true as const };
+      };
+      const reconcile = async (keys: string[]) => {
+        const list = await api.profiles(undefined, "local");
+        const expected = new Map(keys.map((k) => [k, byKey.get(k)!.name]));
+        return verdictsByName(expected, list, beforeIds, created, {
+          found: accounts ? t("imp.foundNoAccount") : t("imp.found"),
+          absent: t("imp.absent"),
+        });
+      };
+      const take = new Set(chosen.map((p) => p.row));
+      await activity.start(
+        "import",
+        plans.map((p) => ({ key: `row-${p.row}`, label: t("imp.rowLabel", { row: p.row, name: p.name }) })),
+        exec,
+        { concurrency: 1, pauseOnError: false },
+        undefined,
+        {
+          meta: { source: "CSV", target },
+          // 没有导入的行（错误行、默认跳过的重复行）带原因写进结果。
+          skipped: plans.filter((p) => !take.has(p.row)).map((p) => ({ key: `row-${p.row}`, reason: issueText(p) })),
+          reconcile,
+          after: () => onDone(0),
+          onCreated: (id) => {
+            setBatchId(id);
+            setBusy(false);
+          },
+        },
+      );
     } catch (e) {
       setError(say(e));
     } finally {
@@ -268,7 +344,7 @@ export function CsvImport({
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal" style={{ height: "auto", maxHeight: "90vh", width: 760 }} role="dialog" aria-modal="true">
+      <div className="modal importDialog" style={{ height: "auto", maxHeight: "90vh", width: "min(760px, 96vw)" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("csv.title")}</h2>
         </div>
@@ -280,6 +356,7 @@ export function CsvImport({
             <div>
               <textarea
                 id="csv-text"
+                readOnly={!!batchId}
                 rows={8}
                 value={text}
                 spellCheck={false}
@@ -391,29 +468,65 @@ export function CsvImport({
               )}
             </>
           )}
-          {progress && busy && <p className="hint">{t("csv.progress", { done: progress.done, total: progress.total })}</p>}
-          {result && (
-            <div className="notice" style={{ display: "block" }}>
-              {t("csv.done", { n: result.created })}
-              {result.failed.length > 0 && (
-                <ul className="small" style={{ margin: "var(--s-2) 0 0", paddingLeft: 18 }}>
-                  {result.failed.slice(0, 20).map((f) => (
-                    <li key={f.row}>{t("csv.rowFailed", { row: f.row, error: f.error })}</li>
-                  ))}
-                  {result.failed.length > 20 && <li>…{result.failed.length - 20}</li>}
-                </ul>
-              )}
+          {parsed && !batchId && plans.length > 0 && (
+            <div className="field">
+              <label>{t("imp.check")}</label>
+              <div data-import-plan data-valid={counts.valid} data-invalid={counts.invalid} data-duplicate={counts.duplicate}>
+                <p className="importTarget">{t("imp.target", { target })}</p>
+                <div className="importSummary">
+                  <span>{t("imp.valid", { n: counts.valid })}</span>
+                  <span className={counts.invalid > 0 ? "error" : "muted"}>{t("imp.invalid", { n: counts.invalid })}</span>
+                  <span className={counts.duplicate > 0 ? "warnText" : "muted"}>{t("imp.duplicate", { n: counts.duplicate })}</span>
+                </div>
+                {counts.invalid > 0 && (
+                  <>
+                    <p className="hint">{t("imp.invalidHint")}</p>
+                    <ul className="importIssues" data-issues="invalid">
+                      {plans.filter((p) => p.kind === "invalid").map((p) => (
+                        <li key={p.row}>
+                          <span className="rowNo">{t("imp.row", { row: p.row })}</span>
+                          <span className="error">{issueText(p)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {counts.duplicate > 0 && (
+                  <>
+                    <ul className="importIssues" data-issues="duplicate">
+                      {plans.filter((p) => p.kind === "duplicate").map((p) => (
+                        <li key={p.row}>
+                          <span className="rowNo">{t("imp.row", { row: p.row })}</span>
+                          <span className="warnText">
+                            <bdi>{p.name}</bdi> · {issueText(p)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <label className="row" style={{ marginTop: "var(--s-2)" }}>
+                      <input
+                        type="checkbox"
+                        style={{ width: 14, height: 14, accentColor: "var(--accent)" }}
+                        checked={includeDuplicates}
+                        onChange={(e) => setIncludeDuplicates(e.target.checked)}
+                      />
+                      <span className="small">{t("imp.includeDuplicates")}</span>
+                    </label>
+                  </>
+                )}
+              </div>
             </div>
           )}
+          {batchId && <BatchResult activity={activity} batchId={batchId} />}
           {error && <p className="error">{error}</p>}
         </div>
         <div className="modalFoot">
           <span className="muted small">{t("csv.seeds")}</span>
           <div className="spacer" />
-          <button className="ghost" disabled={busy} onClick={onClose}>{result ? t("ui.close") : t("ui.cancel")}</button>
-          {!result && (
-            <button className="primary" disabled={busy || !parsed || parsed.data.length === 0} onClick={() => void run()}>
-              {busy ? t("bp.working") : t("csv.go", { n: parsed?.data.length ?? 0 })}
+          <button className="ghost" disabled={busy} onClick={onClose}>{batchId ? t("ui.close") : t("ui.cancel")}</button>
+          {!batchId && (
+            <button className="primary" data-act="import" disabled={busy || !parsed || chosen.length === 0} onClick={() => void run()}>
+              {busy ? t("bp.working") : t("csv.go", { n: chosen.length })}
             </button>
           )}
         </div>

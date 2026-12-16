@@ -1651,3 +1651,16 @@ export const api = {
   automationsExportB64: (automationId: string): Promise<string> =>
     cmd("automations_export_b64", { automationId }),
 };
+
+// ---- R5 批量创建（docs/27 A14） -------------------------------------------
+
+/** 按模板只建一个、名称原样（不再追加序号）。批量创建「只重试失败项」用：第 7 项重试后仍叫
+ *  「Shop 7」，与第一次预期的名称一致，核对也按这个名称找。本机走 agent 的 `name_exact`，
+ *  团队由桌面壳按原样命名。 */
+export const createProfileExact = (
+  name: string,
+  template: unknown,
+  origin?: Origin,
+  extensions?: TemplateExtension[],
+): Promise<{ created: unknown[]; failed: { n: number; error: string }[]; extensions?: BatchExtensionResult[] }> =>
+  cmd("create_profiles", { count: 1, namePattern: name, template, origin: origin ?? null, extensions: extensions ?? null, nameExact: true });
