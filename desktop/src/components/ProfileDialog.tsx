@@ -6,10 +6,12 @@ import { useI18n } from "../i18n";
 import { spreadPastedProxy } from "../proxyLine";
 import { proxyUrl, wgEndpoint } from "../proxyUrl";
 import { redactText, secretsOf } from "../redact";
+import { draftFingerprint, resultLabel, type ProxyTarget, type Translate } from "../proxyDiagnostics";
+import { useDraftCheck } from "../hooks/useDraftCheck";
 import { WireGuardConf } from "./WireGuardConf";
 import { MihomoNodeField } from "./MihomoNodeField";
 import { SUGGESTED } from "../status";
-import { api, type DomainList, type LocalProxy, type MachineOverrides, type MihomoNode, type Persona, type Preview, type Profile, type Project } from "../api";
+import { api, type DomainList, type LocalProxy, type MachineOverrides, type MihomoNode, type Persona, type Preview, type Profile, type Project, type ProxyCheck } from "../api";
 import { Logins } from "./Logins";
 import { countryPrefix } from "../flag";
 import { ProfileExtensions } from "./ProfileExtensions";
@@ -244,11 +246,14 @@ export function ProfileDialog({
   const [pxPass, setPxPass] = useState("");
   const [pxRotate, setPxRotate] = useState("");
   const [pxChecker, setPxChecker] = useState("");
-  const [pxCheck, setPxCheck] = useState<{
-    ok: boolean; error?: string; ip?: string; country?: string;
-    city?: string; timezone?: string; ms?: number; error_code?: string | null; error_detail?: string | null;
-    checker_timezone?: string | null;
-  } | null>(null);
+  // 内联代理的检测结果随草稿失效（docs/27b §1.4）：模式、来源、协议、地址、端口、认证、
+  // 节点内容、检测服务任何一项变化，代次加一，从检测推断出的时区、国家、出口立即不再参与
+  // 预览和保存；迟到的旧结果被丢弃。用户在「时区」栏手动固定的值不受影响。
+  const pxDraft = useDraftCheck<ProxyCheck>(
+    draftFingerprint([proxyMode, target, pxKind, pxHost.trim(), pxPort, pxUser, pxPass, pxConf, pxNode?.node ?? "", pxChecker.trim()]),
+    (e) => ({ ok: false, error: say(e) }),
+  );
+  const pxCheck = pxDraft.entry?.result ?? null;
 
   const [name, setName] = useState(editing?.name ?? "");
   const [tags, setTags] = useState((editing?.tags ?? []).join(", "));
@@ -782,20 +787,15 @@ export function ProfileDialog({
                           </>}
                           <button
                             style={{ whiteSpace: "nowrap" }}
-                            disabled={busy || !pxComplete}
-                            onClick={async () => {
-                              setBusy(true);
-                              setPxCheck(null);
-                              try {
-                                // The inline fields, which carry a typed password — so the URL is
-                                // complete and there is no stored proxy to open.
-                                setPxCheck(await api.checkProxy(pxUrl(), pxChecker));
-                              } finally {
-                                setBusy(false);
-                              }
+                            disabled={busy || !pxComplete || pxDraft.checking}
+                            onClick={() => {
+                              // 内联字段总是草稿：URL 自带输入的口令，没有已保存节点可读。
+                              // 目标在点击时冻结；返回时草稿已变就丢弃结果。
+                              const draftTarget: ProxyTarget = { intent: "draft", origin: target === "team" ? "team" : "local", url: pxUrl() };
+                              void pxDraft.run("draft", () => api.checkProxy(draftTarget, pxChecker));
                             }}
                           >
-                            {busy ? t("px.checking") : t("px.checkButton")}
+                            {pxDraft.checking ? t("px.checking") : t("px.checkButton")}
                           </button>
                         </div>
                         {needsProxy && !pxComplete && (
@@ -815,6 +815,7 @@ export function ProfileDialog({
                                   say({ code: pxCheck.error_code ? `pxc.${pxCheck.error_code}` : null, message: pxCheck.error, vars: { why: pxCheck.error_detail ?? "" } }),
                                   pxSecrets,
                                 )}
+                            {pxDraft.entry && <div className="small muted">{resultLabel(t as unknown as Translate, pxDraft.entry)}</div>}
                           </div>
                         )}
                         {/* The exit's zone is what the profile has to agree

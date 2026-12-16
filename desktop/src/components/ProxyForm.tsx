@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { useRef, useState } from "react";
-import { api, type LocalProxy, type MihomoNode } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, type LocalProxy, type MihomoNode, type ProxyCheck } from "../api";
 import { Icon } from "./Icon";
 import { NetworkReport } from "./NetworkReport";
 import { useI18n } from "../i18n";
 import { spreadPastedProxy } from "../proxyLine";
 import { proxyUrl, wgEndpoint } from "../proxyUrl";
-import { redactText, secretsOf, urlCarriesSecret } from "../redact";
+import { redactText, secretsOf, summaryFromFields, urlCarriesSecret } from "../redact";
+import {
+  blockedReasonKey,
+  draftFingerprint,
+  planCheck,
+  resultLabel,
+  type HeadingSource,
+  type ProxyTarget,
+  type Translate,
+} from "../proxyDiagnostics";
+import { useDraftCheck } from "../hooks/useDraftCheck";
 import { WireGuardConf } from "./WireGuardConf";
 import { MihomoNodeField } from "./MihomoNodeField";
 
@@ -42,11 +52,14 @@ export function proxyLock(
  *  wrong moment. */
 export function ProxyForm({
   editing,
+  origin,
   myEmail = null,
   onClose,
   onSaved,
 }: {
   editing: LocalProxy | null;
+  /** 这张表单属于哪个来源；缺省时团队节点（sealed）视为团队，其余视为本机。 */
+  origin?: "local" | "team";
   myEmail?: string | null;
   onClose: () => void;
   onSaved: (id: string) => void;
@@ -90,12 +103,11 @@ export function ProxyForm({
   const [pass, setPass] = useState(editing?.password ?? "");
   const [rotate, setRotate] = useState(editing?.rotate_url ?? "");
   const [checker, setChecker] = useState(editing?.checker_url ?? "");
-  const [check, setCheck] = useState<{
-    ok: boolean; error?: string; ip?: string; country?: string;
-    city?: string; timezone?: string; ms?: number; suggested_kind?: string | null;
-    error_code?: string | null; error_detail?: string | null; checker_country?: string | null; checker_timezone?: string | null;
-  } | null>(null);
-  const [diagnosing, setDiagnosing] = useState(false);
+  const world: "local" | "team" = origin ?? (editing?.sealed ? "team" : "local");
+  /** 打开的诊断窗口：目标与标题在点击时冻结。 */
+  const [diagnosing, setDiagnosing] = useState<{ target: ProxyTarget; label: HeadingSource; secrets: string[] } | null>(null);
+  /** 「换成建议的协议再测」：等新协议落到下一次渲染后再发起，避免带着旧代次。 */
+  const [recheck, setRecheck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,15 +119,42 @@ export function ProxyForm({
   /** 表单里的全部秘密：显示检测结果、诊断报告和保存错误前都要隐去（docs/27b §1.1）。 */
   const secrets = secretsOf({ password: pass, conf, node: node?.node ?? storedNode, rotateUrl: rotate, checkerUrl: checker });
 
-  const runCheck = async (k = kind) => {
-    setBusy(true);
-    setCheck(null);
-    try {
-      setCheck(await api.checkProxy(url(k), checker, editing?.id ?? null));
-    } finally {
-      setBusy(false);
+  // 草稿指纹：协议、地址、端口、认证、节点内容、检测服务、来源。任何一项变了，旧的
+  // 检测结果立即失效，在途请求返回后也会被丢弃（docs/27b §1.4）。
+  const fingerprint = draftFingerprint([world, kind, host.trim(), port, user, secret(kind), checker.trim()]);
+  const draftCheck = useDraftCheck<ProxyCheck>(fingerprint, (e) => ({ ok: false, error: say(e) }));
+  const check = draftCheck.entry?.result ?? null;
+  // 这次点击测什么：与已保存节点一致时测已保存节点，否则测当前草稿；团队草稿改了地址
+  // 却仍沿用已保存凭据时禁止发送（docs/27b §1.3）。
+  const plan = planCheck(
+    { origin: world, kind, host, port, user, secret: secret(kind), checker, url: url() },
+    editing
+      ? {
+        origin: world, id: editing.id, kind: editing.kind, host: editing.host, port: editing.port,
+        username: editing.username, secret: editing.password, checker: editing.checker_url, sealed: !!editing.sealed,
+      }
+      : null,
+  );
+  const blockedKey = plan.intent === "blocked" ? blockedReasonKey(plan.reason) : null;
+  const label: HeadingSource = plan.intent === "saved" && editing
+    ? { kind: "saved", name: editing.name, summary: summaryFromFields(editing.kind, editing.host, editing.port) }
+    : { kind: "draft", summary: summaryFromFields(kind, host, port) };
+
+  const runCheck = async () => {
+    if (plan.intent === "blocked") {
+      return;
     }
+    const target = plan.target;
+    await draftCheck.run(plan.intent, () => api.checkProxy(target, checker));
   };
+
+  useEffect(() => {
+    if (recheck) {
+      setRecheck(false);
+      void runCheck();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recheck]);
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -175,26 +214,33 @@ export function ProxyForm({
                 <input style={{ width: 92 }} value={port} readOnly={locked !== null} placeholder="1080" inputMode="numeric"
                   onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} />
                 </>}
-                <button style={{ whiteSpace: "nowrap" }} disabled={busy || !complete}
+                {/* 文案随意图变化：编辑时说明测的是已保存节点还是当前草稿。 */}
+                <button style={{ whiteSpace: "nowrap" }} disabled={busy || !complete || draftCheck.checking || plan.intent === "blocked"}
                   onClick={() => runCheck()}>
-                  {busy ? t("px.checking") : t("px.checkButton")}
+                  {draftCheck.checking
+                    ? t("px.checking")
+                    : !editing ? t("px.checkButton") : plan.intent === "saved" ? t("px.checkSaved") : t("px.checkDraft")}
                 </button>
-                <button style={{ whiteSpace: "nowrap" }} className="ghost" disabled={busy || !complete}
-                  onClick={() => setDiagnosing(true)}>
+                <button style={{ whiteSpace: "nowrap" }} className="ghost" disabled={busy || !complete || plan.intent === "blocked"}
+                  onClick={() => {
+                    if (plan.intent !== "blocked") {
+                      setDiagnosing({ target: plan.target, label, secrets });
+                    }
+                  }}>
                   {t("net.diagnose")}
                 </button>
               </div>
+              {blockedKey && <p className="hint warn" role="status">{t(blockedKey as never)}</p>}
               {diagnosing && (
                 <NetworkReport
-                  url={url()}
-                  proxy={editing ? { id: editing.id, name: editing.name, kind: editing.kind, display: `${editing.host}:${editing.port}`, country: editing.last_country } : null}
-                  draft={!editing}
-                  secrets={secrets}
+                  target={diagnosing.target}
+                  label={diagnosing.label}
+                  secrets={diagnosing.secrets}
                   checkerUrl={checker}
-                  onClose={() => setDiagnosing(false)}
+                  onClose={() => setDiagnosing(null)}
                 />
               )}
-              {check && (
+              {check && draftCheck.entry && (
                 <div className={check.ok ? "verdict good" : "verdict bad"} style={{ marginTop: "var(--s-2)" }}>
                   {check.ok
                     ? [check.ip, check.country, check.city, check.timezone].filter(Boolean).join(" · ")
@@ -209,6 +255,7 @@ export function ProxyForm({
                       {t("px.checkerZone", { tz: check.checker_timezone })}
                     </div>
                   )}
+                  <div className="small muted">{resultLabel(t as unknown as Translate, draftCheck.entry)}</div>
                 </div>
               )}
               {/* A provider hands out `host:port:user:pass`, which says nothing
@@ -221,12 +268,12 @@ export function ProxyForm({
                 <div className="hint" style={{ marginTop: "var(--s-1)" }}>
                   {t("px.wrongKind", { kind: check.suggested_kind, was: kind })}
                   <button className="ghost" style={{ marginLeft: "var(--s-2)", whiteSpace: "nowrap" }}
-                    disabled={busy}
+                    disabled={busy || draftCheck.checking}
                     onClick={() => {
                       const k = check.suggested_kind as string;
                       setKind(k);
                       setSniffed(null);
-                      runCheck(k);
+                      setRecheck(true);
                     }}>
                     {t("px.switchKind", { kind: check.suggested_kind })}
                   </button>

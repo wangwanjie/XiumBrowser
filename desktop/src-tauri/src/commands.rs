@@ -2999,77 +2999,233 @@ async fn stored_proxy_credentials(
     Ok((sealed, creds))
 }
 
-/// The proxy as a URL the agent can dial. In local mode that is what the
-/// interface sent; on a team server the credentials are sealed, so they are
-/// fetched and opened here — the interface never sees a password.
-async fn resolve_proxy_url(
+/// 检测 / 诊断请求的目标（docs/27b §1.2–1.3）。
+///
+/// 以前一个请求同时带「输入的 URL」和「已保存的 ID」，团队分支按 ID 重新取配置、
+/// 本机分支把 ID 交给 Agent 并记入本机记录，来源缺失时还按壳的模式猜。现在拆成两种
+/// 互斥意图，前端（proxyDiagnostics.ts `validateTarget`）与这里各校验一次：
+///
+/// - `saved`：已保存节点，必须带 `origin` 与 `id`，不能带 URL。本机节点由 Agent 读取并
+///   更新它的最近结果；团队节点在这里按权限取得凭据（服务器记一次揭示），交给 Agent
+///   时不带 ID，本机记录零写入。
+/// - `draft`：表单里的当前草稿，必须带 `origin` 与 `url`，不能带 `id`，结果只留在编辑器。
+///   团队草稿可以用 `keep_credentials_of` 借用已保存凭据，但前提是协议、主机、端口与
+///   已保存节点完全一致：旧凭据只发往获授权的原目标。
+///
+/// `shared` 来源没有可用的检测授权接口，明确拒绝，不再落到团队凭据读取路径。
+#[derive(Debug, PartialEq)]
+enum ProxyTarget {
+    Saved { local: bool, id: String },
+    Draft { local: bool, url: String, keep_credentials_of: Option<String> },
+}
+
+fn invalid_target(why: &str) -> ApiErr {
+    ApiErr::coded(
+        "err.proxyTargetInvalid",
+        format!("This check request is malformed ({why}), so nothing was sent."),
+    )
+}
+
+/// 解析并校验请求目标；任何混用或缺项都在发出前拒绝。
+fn parse_proxy_target(v: &serde_json::Value) -> R<ProxyTarget> {
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty());
+    let local = match text("origin") {
+        Some("local") => true,
+        Some("team") => false,
+        Some("shared") => {
+            return Err(ApiErr::coded(
+                "err.proxySharedCheck",
+                "A borrowed profile's proxy cannot be checked from here yet.",
+            ));
+        }
+        _ => return Err(invalid_target("no origin")),
+    };
+    match text("intent") {
+        Some("saved") => {
+            if text("url").is_some() || text("keep_credentials_of").is_some() {
+                return Err(invalid_target("a saved proxy with draft fields"));
+            }
+            let id = text("id").ok_or_else(|| invalid_target("no id"))?;
+            Ok(ProxyTarget::Saved { local, id: id.to_string() })
+        }
+        Some("draft") => {
+            if text("id").is_some() {
+                return Err(invalid_target("a draft with a saved id"));
+            }
+            let url = text("url").ok_or_else(|| invalid_target("no url"))?;
+            let keep = text("keep_credentials_of").map(str::to_string);
+            if keep.is_some() {
+                // 借用已保存凭据只对团队节点有意义（本机表单本来就拿得到口令），
+                // 且草稿 URL 不能再自带认证段，避免两份凭据混在一起。
+                if local {
+                    return Err(invalid_target("keeping credentials of a local proxy"));
+                }
+                if split_proxy_url(url).map(|(_, auth, _, _)| auth) != Some(false) {
+                    return Err(invalid_target("a draft that keeps saved credentials carries its own"));
+                }
+            }
+            Ok(ProxyTarget::Draft { local, url: url.to_string(), keep_credentials_of: keep })
+        }
+        _ => Err(invalid_target("no intent")),
+    }
+}
+
+/// `kind://[auth@]host:port` 拆成（协议、是否带认证、主机、端口）；不像代理地址时返回 None。
+fn split_proxy_url(url: &str) -> Option<(&str, bool, &str, u16)> {
+    let (kind, rest) = url.split_once("://")?;
+    let (auth, host_port) = match rest.rsplit_once('@') {
+        Some((_, hp)) => (true, hp),
+        None => (false, rest),
+    };
+    let (host, port) = host_port.rsplit_once(':')?;
+    let port = port.parse::<u16>().ok().filter(|p| *p > 0)?;
+    if host.is_empty() {
+        return None;
+    }
+    Some((kind, auth, host, port))
+}
+
+/// 草稿地址与已保存节点是否为同一目标（协议、主机、端口逐项相同，主机不区分大小写）。
+fn same_target(draft_url: &str, kind: &str, host: &str, port: i64) -> bool {
+    match split_proxy_url(draft_url) {
+        Some((k, _, h, p)) => k == kind && h.eq_ignore_ascii_case(host) && i64::from(p) == port,
+        None => false,
+    }
+}
+
+/// 交给 Agent 的检测参数：可拨号的 URL，以及仅在「本机已保存节点」时才有的记录 ID。
+///
+/// 本机已保存节点不在这里取口令：URL 留空、带上 ID 和 `origin: local`，由 Agent 从自己的
+/// 存储读取，结果也只记到那一条上。其余情况一律不带 ID。
+async fn agent_params(
     state: &State<'_, AppState>,
-    url: String,
-    proxy_id: Option<String>,
-    origin: Option<&str>,
-) -> R<String> {
-    let url = match proxy_id.filter(|_| !local_for(state, origin)) {
-        None => url,
-        Some(id) => {
-            let org_key = state.org_key().ok_or_else(|| {
-                ApiErr::coded(
-                    "err.noOrgKeySeal",
-                    "This machine does not hold the organisation key, so it cannot open this \
-                     proxy's credentials to check it.",
-                )
-            })?;
-
-            let (sealed, creds) = stored_proxy_credentials(state, &org_key, &id).await?;
-
+    target: ProxyTarget,
+    checker_url: Option<String>,
+) -> R<serde_json::Value> {
+    let open_team = |id: String| async move {
+        let org_key = state.org_key().ok_or_else(|| {
+            ApiErr::coded(
+                "err.noOrgKeySeal",
+                "This machine does not hold the organisation key, so it cannot open this \
+                 proxy's credentials to check it.",
+            )
+        })?;
+        stored_proxy_credentials(state, &org_key, &id).await
+    };
+    let (url, id) = match target {
+        ProxyTarget::Saved { local: true, id } => (String::new(), Some(id)),
+        ProxyTarget::Saved { local: false, id } => {
+            let (sealed, creds) = open_team(id).await?;
             let s = |k: &str| sealed.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
             let port = sealed.get("port").and_then(|v| v.as_i64()).unwrap_or(0);
-            proxy_url(&s("kind"), &s("host"), port, creds.username, creds.password)
+            (proxy_url(&s("kind"), &s("host"), port, creds.username, creds.password), None)
+        }
+        ProxyTarget::Draft { url, keep_credentials_of: None, .. } => (url, None),
+        ProxyTarget::Draft { url, keep_credentials_of: Some(id), .. } => {
+            let (sealed, creds) = open_team(id).await?;
+            let s = |k: &str| sealed.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let port = sealed.get("port").and_then(|v| v.as_i64()).unwrap_or(0);
+            // 地址变了就不把旧凭据发出去（docs/27b §1.3）。
+            if !same_target(&url, &s("kind"), &s("host"), port) {
+                return Err(ApiErr::coded(
+                    "err.proxyDraftAddressChanged",
+                    "The address changed, so the saved login is not sent to it. Type the login \
+                     and password for the new address, or save the change first.",
+                ));
+            }
+            (proxy_url(&s("kind"), &s("host"), port, creds.username, creds.password), None)
         }
     };
-    Ok(url)
+    Ok(serde_json::json!({
+        "url": url,
+        "checker_url": checker_url,
+        "id": id,
+        // Agent 只在 origin 为 local 时按 ID 读取和记录（ipc.rs `local_record`）。
+        "origin": if id.is_some() { "local" } else { "none" },
+    }))
 }
 
 #[tauri::command]
 pub async fn check_proxy(
     state: State<'_, AppState>,
-    url: String,
+    target: serde_json::Value,
     checker_url: Option<String>,
-    // proxy_id is set when checking a proxy already stored on a server: the
-    // interface has no password to build a URL from, so the credentials are
-    // fetched and opened here instead.
-    proxy_id: Option<String>,
-    origin: Option<String>,
 ) -> R<serde_json::Value> {
-    let local = local_for(&state, origin.as_deref());
-    let stored_id = proxy_id.clone().filter(|_| local);
-    let url = resolve_proxy_url(&state, url, proxy_id, origin.as_deref()).await?;
+    let target = parse_proxy_target(&target)?;
     // The check itself always runs on this machine, in both modes: it is the
     // machine whose exit the answer describes.
-    Ok(crate::agent::call(
-        "proxies.check",
-        // The id, when there is one, so the agent can remember what it learned
-        // and a launch that follows this exit does not ask again.
-        serde_json::json!({ "url": url, "checker_url": checker_url, "id": stored_id }),
-    )
-    .await?)
+    let params = agent_params(&state, target, checker_url).await?;
+    Ok(crate::agent::call("proxies.check", params).await?)
 }
 
 /// The check step by step, with the first failure named — see
-/// agent/src/diagnose.rs. Same URL resolution as `check_proxy`.
+/// agent/src/diagnose.rs. Same target rules as `check_proxy`.
 #[tauri::command]
 pub async fn diagnose_proxy(
     state: State<'_, AppState>,
-    url: String,
+    target: serde_json::Value,
     checker_url: Option<String>,
-    proxy_id: Option<String>,
 ) -> R<serde_json::Value> {
-    let stored_id = proxy_id.clone();
-    let url = resolve_proxy_url(&state, url, proxy_id, None).await?;
-    Ok(crate::agent::call(
-        "proxies.diagnose",
-        serde_json::json!({ "url": url, "checker_url": checker_url, "id": stored_id }),
-    )
-    .await?)
+    let target = parse_proxy_target(&target)?;
+    let params = agent_params(&state, target, checker_url).await?;
+    Ok(crate::agent::call("proxies.diagnose", params).await?)
+}
+
+#[cfg(test)]
+mod proxy_target_tests {
+    use super::{parse_proxy_target, same_target, ProxyTarget};
+    use serde_json::json;
+
+    fn code(v: serde_json::Value) -> Option<String> {
+        parse_proxy_target(&v).err().and_then(|e| e.code)
+    }
+
+    #[test]
+    fn a_saved_proxy_names_its_origin_and_id() {
+        assert_eq!(
+            parse_proxy_target(&json!({ "intent": "saved", "origin": "team", "id": "px-1" })).unwrap(),
+            ProxyTarget::Saved { local: false, id: "px-1".into() },
+        );
+        assert_eq!(
+            parse_proxy_target(&json!({ "intent": "saved", "origin": "local", "id": "px-1" })).unwrap(),
+            ProxyTarget::Saved { local: true, id: "px-1".into() },
+        );
+    }
+
+    #[test]
+    fn intents_do_not_mix_and_origin_is_never_guessed() {
+        let bad = "err.proxyTargetInvalid";
+        // 已保存节点带草稿 URL、草稿带已保存 ID：互斥。
+        assert_eq!(code(json!({ "intent": "saved", "origin": "local", "id": "a", "url": "socks5://h:1" })).as_deref(), Some(bad));
+        assert_eq!(code(json!({ "intent": "draft", "origin": "local", "id": "a", "url": "socks5://h:1" })).as_deref(), Some(bad));
+        // 来源缺失不再按壳的模式猜。
+        assert_eq!(code(json!({ "intent": "saved", "id": "a" })).as_deref(), Some(bad));
+        assert_eq!(code(json!({ "intent": "draft", "url": "socks5://h:1" })).as_deref(), Some(bad));
+        assert_eq!(code(json!({ "origin": "local", "id": "a" })).as_deref(), Some(bad));
+        assert_eq!(code(json!({ "intent": "saved", "origin": "local" })).as_deref(), Some(bad));
+        // 共享来源明确拒绝。
+        assert_eq!(code(json!({ "intent": "saved", "origin": "shared", "id": "a" })).as_deref(), Some("err.proxySharedCheck"));
+    }
+
+    #[test]
+    fn a_draft_keeps_saved_credentials_only_on_a_team_and_without_its_own() {
+        let bad = Some("err.proxyTargetInvalid");
+        assert_eq!(
+            parse_proxy_target(&json!({ "intent": "draft", "origin": "team", "url": "socks5://h.example:1080", "keep_credentials_of": "px-1" })).unwrap(),
+            ProxyTarget::Draft { local: false, url: "socks5://h.example:1080".into(), keep_credentials_of: Some("px-1".into()) },
+        );
+        assert_eq!(code(json!({ "intent": "draft", "origin": "local", "url": "socks5://h:1", "keep_credentials_of": "px-1" })).as_deref(), bad);
+        assert_eq!(code(json!({ "intent": "draft", "origin": "team", "url": "socks5://u:p@h:1", "keep_credentials_of": "px-1" })).as_deref(), bad);
+    }
+
+    #[test]
+    fn saved_credentials_only_go_to_the_saved_address() {
+        assert!(same_target("socks5://exit.example:1080", "socks5", "EXIT.example", 1080));
+        assert!(!same_target("socks5://other.example:1080", "socks5", "exit.example", 1080));
+        assert!(!same_target("socks5://exit.example:1081", "socks5", "exit.example", 1080));
+        assert!(!same_target("http://exit.example:1080", "socks5", "exit.example", 1080));
+        assert!(!same_target("not a url", "socks5", "exit.example", 1080));
+    }
 }
 
 #[tauri::command]
