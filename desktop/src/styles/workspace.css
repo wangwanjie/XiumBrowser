@@ -1076,3 +1076,30 @@ button.rowMore,
   flex: 1;
   min-height: 0;
 }
+
+.summaryLine .state {
+  display: inline;
+}
+
+.summaryLine .state::before {
+  display: inline-block;
+  margin-inline-end: 4px;
+  vertical-align: middle;
+}
+
+/* 导航与主区固定在各自的网格列：窄窗口展开导航时它脱离文档流（覆盖层），
+ * 主区仍留在第二列，不会滑进导航让出的位置。 */
+.app > .sidebar {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.app > .main {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* 底栏始终贴在主区底部，页面内容少时也不上浮。 */
+.main > .statusFooter {
+  margin-top: auto;
+}

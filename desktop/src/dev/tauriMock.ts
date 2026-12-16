@@ -37,7 +37,8 @@ function makeRows(n: number): Profile[] {
       status: team ? "testing" : "warming",
       persona_id: "mac-chrome",
       fp_seed: 1,
-      proxy: { id: `x${i}`, name: `测试网络 ${i}`, kind: "http", display: `192.0.2.${i}:8080`, has_rotation: false, country: null, last_ip: null, last_timezone: null },
+      // 每 5 行有一行带已检测的出口（国家与文档用 IP），用于检查 RTL 下地址保持从左到右。
+      proxy: { id: `x${i}`, name: `测试网络 ${i}`, kind: "http", display: `192.0.2.${i}:8080`, has_rotation: false, country: i % 5 === 2 ? "DE" : null, last_ip: i % 5 === 2 ? `198.51.100.${i % 250}` : null, last_timezone: null },
       timezone: null,
       languages: null,
       lock: i === 1 && team

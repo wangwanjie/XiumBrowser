@@ -699,9 +699,11 @@ const ProfileRow = memo(function ProfileRow({
   const project = p.project_name ?? t("col.noProject");
 
   // 名称第二行：按列预算决定放标签、项目或摘要。
+  // 最窄一档没有状态列：第二行显示来源与使用状态（docs/27a 列预算 <580）。
   const nameLine2 = plan.summaryLine ? (
-    <span className="line2 muted small ellipsis">
-      {source} · {project}
+    <span className="line2 small ellipsis summaryLine" title={`${source} · ${project}`}>
+      <span className="muted">{source} · </span>
+      {presence}
     </span>
   ) : plan.projectInName || plan.showTags ? (
     <span className="line2 muted small ellipsis">
