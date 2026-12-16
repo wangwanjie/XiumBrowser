@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "test": "node --import ./tests/resolve-ts.mjs --test tests/*.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
