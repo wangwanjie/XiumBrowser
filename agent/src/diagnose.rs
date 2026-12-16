@@ -286,13 +286,18 @@ fn describe(u: &Upstream) -> String {
         Upstream::WireGuard(..) => "WireGuard tunnel".to_string(),
         Upstream::Mihomo(m) => format!("Mihomo {} node {}:{}", m.node().kind(), m.node().server(), m.node().port()),
         Upstream::Direct => "no proxy: this machine's own address".to_string(),
+        // 线路不经 URL 解析进入这里（整线检测走 routes.rs）；保留描述以防将来复用。
+        Upstream::Route(plan) => format!(
+            "route https proxy {}:{} → https proxy {}:{}",
+            plan.entry.host, plan.entry.port, plan.exit.host, plan.exit.port
+        ),
     }
 }
 
 fn host_port(u: &Upstream) -> Option<(&str, u16)> {
     match u {
         Upstream::Http { host, port, .. } | Upstream::Socks5 { host, port, .. } => Some((host.as_str(), *port)),
-        Upstream::WireGuard(..) | Upstream::Mihomo(..) | Upstream::Direct => None,
+        Upstream::WireGuard(..) | Upstream::Mihomo(..) | Upstream::Direct | Upstream::Route(..) => None,
     }
 }
 
@@ -346,6 +351,8 @@ fn classify_relay(e: &RelayError, target: &str) -> (&'static str, String) {
         ),
         RelayError::BadRequest => ("protocol", "the proxy did not speak the protocol its address claims — http:// for a SOCKS proxy or the other way round".to_string()),
         RelayError::Io(io) => ("protocol", format!("the proxy answered something unexpected: {io}")),
+        // 线路的阶段错误由 routes.rs 逐阶段呈现；这里只给一个总称。
+        RelayError::Route { .. } => ("route", e.to_string()),
     }
 }
 

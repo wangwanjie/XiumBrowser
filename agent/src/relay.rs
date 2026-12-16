@@ -118,6 +118,110 @@ pub enum Upstream {
     /// go to it unresolved, as to any SOCKS5 upstream, and it hands them to
     /// the node.
     Mihomo(std::sync::Arc<crate::mihomo::Shared>),
+
+    /// 双跳线路（docs/27b §3，R9 实验）：固定顺序「入口 → 出口」，两跳都是支持证书
+    /// 校验的 HTTPS 代理。先与入口建立 TLS、经入口 CONNECT 到出口，再在这条隧道里与
+    /// 出口建立第二层 TLS、经出口 CONNECT 到目标。
+    ///
+    /// 任何一步失败都终止本次连接，返回带阶段的 [`RelayError::Route`]；不直连、不跳过
+    /// 某一跳、不换出口、不降级为明文。可接受的协议组合由 `routes::CAPABILITIES` 决定，
+    /// 这里只认 [`RoutePlan`] 里已经校验过的形状。
+    Route(std::sync::Arc<RoutePlan>),
+}
+
+/// 双跳线路中的一跳：HTTPS 代理的地址与登录。
+///
+/// `Debug` 交给 [`Credentials`] 自己的实现，口令始终显示为省略号。
+#[derive(Debug, Clone)]
+pub struct HttpsHop {
+    pub host: String,
+    pub port: u16,
+    pub auth: Option<Credentials>,
+}
+
+/// 一份经过校验的双跳网络计划：启动、整线检测、诊断与出口查询共用同一份。
+///
+/// 只能由 [`RoutePlan::https_pair`] 构造，构造时已确定两跳都是 HTTPS；
+/// TLS 根证书与单跳 https:// 代理相同（系统信任的根），不提供跳过校验的开关。
+pub struct RoutePlan {
+    pub entry: HttpsHop,
+    pub exit: HttpsHop,
+    tls: Arc<tokio_rustls::rustls::ClientConfig>,
+}
+
+impl std::fmt::Debug for RoutePlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 只列地址与登录名（口令由 Credentials 的 Debug 屏蔽），不打印 TLS 配置。
+        f.debug_struct("RoutePlan").field("entry", &self.entry).field("exit", &self.exit).finish()
+    }
+}
+
+impl RoutePlan {
+    /// 两个 HTTPS 代理组成的线路；入口与出口的地址不能相同（同节点自引用）。
+    pub fn https_pair(entry: HttpsHop, exit: HttpsHop) -> Result<Self, &'static str> {
+        if entry.host.eq_ignore_ascii_case(&exit.host) && entry.port == exit.port {
+            return Err("the entry and the exit are the same proxy");
+        }
+        Ok(Self { entry, exit, tls: route_tls_config() })
+    }
+}
+
+/// 双跳线路连接的阶段，按实际发生顺序排列。序列化成稳定代码供界面翻译。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteStage {
+    /// 与入口建立 TCP 连接。
+    EntryConnect,
+    /// 与入口的 TLS 握手（校验入口证书）。
+    EntryTls,
+    /// 经入口 CONNECT 到出口（入口认证在这一步）。
+    EntryTunnel,
+    /// 在入口隧道内与出口的 TLS 握手（校验出口证书）。
+    ExitTls,
+    /// 经出口 CONNECT 到目标（出口认证在这一步）。
+    ExitTunnel,
+}
+
+impl RouteStage {
+    pub const ALL: [RouteStage; 5] = [
+        RouteStage::EntryConnect,
+        RouteStage::EntryTls,
+        RouteStage::EntryTunnel,
+        RouteStage::ExitTls,
+        RouteStage::ExitTunnel,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            RouteStage::EntryConnect => "entry_connect",
+            RouteStage::EntryTls => "entry_tls",
+            RouteStage::EntryTunnel => "entry_tunnel",
+            RouteStage::ExitTls => "exit_tls",
+            RouteStage::ExitTunnel => "exit_tunnel",
+        }
+    }
+}
+
+/// 某一阶段失败的性质，用来区分「节点故障」与「验证未完成」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteFault {
+    /// 地址不通（拒绝连接、无法解析、网络不可达）。
+    Unreachable,
+    /// 在限定时间内没有完成这一步。
+    Timeout,
+    /// 证书未通过校验（不受信任、名称不符、过期等）。
+    Certificate,
+    /// TLS 的其他失败。
+    Tls,
+    /// 对端不像它地址所声称的协议（例如明文 HTTP 代理被当作 https://）。
+    WrongProtocol,
+    /// 代理拒绝了登录（407）。
+    AuthRejected,
+    /// 代理接受了我们，但拒绝向下一跳或目标建立隧道。
+    Refused,
+    /// 其他 I/O 失败（连接中途断开等）。
+    Io,
 }
 
 /// How long to wait for the proxy's TCP handshake.
@@ -192,6 +296,9 @@ pub enum RelayError {
     /// TLS with the proxy failed for any other reason.
     #[error("TLS with the proxy failed: {0}")]
     ProxyTls(String),
+    /// 双跳线路某一阶段失败。`detail` 来自内层错误，只含地址与原因，不含凭据。
+    #[error("route stage {} failed ({fault:?}): {detail}", stage.code())]
+    Route { stage: RouteStage, fault: RouteFault, detail: String },
     #[error("malformed request from browser")]
     BadRequest,
     #[error(transparent)]
@@ -289,6 +396,13 @@ impl Relay {
             // The node's server is in its config, not a secret, but the kind
             // is what tells the operator which of their proxies this is.
             Upstream::Mihomo(m) => return format!("mihomo {}", m.node().kind()),
+            // 线路按顺序写出两跳的地址，不含登录。
+            Upstream::Route(plan) => {
+                return format!(
+                    "route https://{}:{} → https://{}:{}",
+                    plan.entry.host, plan.entry.port, plan.exit.host, plan.exit.port
+                );
+            }
             // Named on the start page in the plainest words available, because
             // this is the one mode where the answer to "where does this come
             // out" is "here", and an operator who forgot they ticked it should
@@ -575,6 +689,11 @@ impl Relay {
                 }
                 Ok(Conn::Tcp(connect_resolved(host, port, &addrs).await?))
             }
+            // 双跳线路：逐阶段建立，任一阶段失败即返回带阶段的错误，由调用方回 502。
+            Upstream::Route(plan) => {
+                let s = dial_route(plan, host, port, self.tunnel_timeout, &mut |_, _| {}).await?;
+                Ok(Conn::Chain(Box::new(s)))
+            }
             Upstream::WireGuard(stack, os) => {
                 // Resolved INSIDE the tunnel. Doing it out here would hand this
                 // machine's resolver the name of every site the profile is
@@ -837,7 +956,12 @@ pub enum Conn {
     /// An `https://` proxy: the CONNECT tunnel inside a TLS session with it.
     Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>),
     Tunnel(tokio::io::DuplexStream),
+    /// 双跳线路：出口的 TLS 会话套在入口的 TLS 会话里。
+    Chain(Box<ChainStream>),
 }
+
+/// 双跳线路建立后的流：外层是与入口的 TLS，内层是经入口隧道与出口的 TLS。
+pub type ChainStream = tokio_rustls::client::TlsStream<tokio_rustls::client::TlsStream<TcpStream>>;
 
 impl tokio::io::AsyncRead for Conn {
     fn poll_read(
@@ -849,6 +973,7 @@ impl tokio::io::AsyncRead for Conn {
             Conn::Tcp(s) => std::pin::Pin::new(s).poll_read(cx, buf),
             Conn::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_read(cx, buf),
             Conn::Tunnel(s) => std::pin::Pin::new(s).poll_read(cx, buf),
+            Conn::Chain(s) => std::pin::Pin::new(s.as_mut()).poll_read(cx, buf),
         }
     }
 }
@@ -863,6 +988,7 @@ impl tokio::io::AsyncWrite for Conn {
             Conn::Tcp(s) => std::pin::Pin::new(s).poll_write(cx, buf),
             Conn::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_write(cx, buf),
             Conn::Tunnel(s) => std::pin::Pin::new(s).poll_write(cx, buf),
+            Conn::Chain(s) => std::pin::Pin::new(s.as_mut()).poll_write(cx, buf),
         }
     }
     fn poll_flush(
@@ -873,6 +999,7 @@ impl tokio::io::AsyncWrite for Conn {
             Conn::Tcp(s) => std::pin::Pin::new(s).poll_flush(cx),
             Conn::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_flush(cx),
             Conn::Tunnel(s) => std::pin::Pin::new(s).poll_flush(cx),
+            Conn::Chain(s) => std::pin::Pin::new(s.as_mut()).poll_flush(cx),
         }
     }
     fn poll_shutdown(
@@ -883,6 +1010,7 @@ impl tokio::io::AsyncWrite for Conn {
             Conn::Tcp(s) => std::pin::Pin::new(s).poll_shutdown(cx),
             Conn::Tls(s) => std::pin::Pin::new(s.as_mut()).poll_shutdown(cx),
             Conn::Tunnel(s) => std::pin::Pin::new(s).poll_shutdown(cx),
+            Conn::Chain(s) => std::pin::Pin::new(s.as_mut()).poll_shutdown(cx),
         }
     }
 }
@@ -1199,11 +1327,11 @@ async fn tls_to_proxy(
 }
 
 /// The roots as a parameter, for the tests' own CA.
-async fn tls_to_proxy_with(
-    s: TcpStream,
+async fn tls_to_proxy_with<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    s: S,
     host: &str,
     config: Arc<tokio_rustls::rustls::ClientConfig>,
-) -> Result<tokio_rustls::client::TlsStream<TcpStream>, RelayError> {
+) -> Result<tokio_rustls::client::TlsStream<S>, RelayError> {
     use tokio_rustls::rustls::pki_types::ServerName;
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     let name = ServerName::try_from(bare.to_string())
@@ -1237,6 +1365,155 @@ fn tls_failure(e: &io::Error) -> RelayError {
                 .to_string(),
         },
         None => RelayError::ProxyTls(e.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 双跳线路（R9 实验）
+// ---------------------------------------------------------------------------
+
+/// 线路两跳共用的 TLS 配置：与单跳 https:// 代理同一份系统根证书。
+///
+/// 测试构建换成只信任仓库内测试 CA 的配置，好让进程内的两个测试 HTTPS 代理通过
+/// 校验；单跳代理的测试仍用系统根证书（它们验证的正是测试 CA 不被信任）。
+fn route_tls_config() -> Arc<tokio_rustls::rustls::ClientConfig> {
+    #[cfg(test)]
+    {
+        test_ca_client_config()
+    }
+    #[cfg(not(test))]
+    {
+        proxy_tls_config()
+    }
+}
+
+/// 只信任 `testdata/proxy-tls/ca.pem` 的客户端配置（测试专用）。
+#[cfg(test)]
+pub(crate) fn test_ca_client_config() -> Arc<tokio_rustls::rustls::ClientConfig> {
+    use tokio_rustls::rustls::pki_types::{pem::PemObject, CertificateDer};
+    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(include_bytes!("../testdata/proxy-tls/ca.pem")).unwrap())
+        .unwrap();
+    let mut c = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    c.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Arc::new(c)
+}
+
+/// 把某一阶段的内层错误归到 [`RouteFault`]，细节只保留错误自身的文字（不含凭据）。
+fn route_error(stage: RouteStage, e: RelayError) -> RelayError {
+    let fault = match &e {
+        RelayError::UpstreamUnreachable(io) if io.kind() == io::ErrorKind::TimedOut => RouteFault::Timeout,
+        RelayError::UpstreamUnreachable(_) => RouteFault::Unreachable,
+        RelayError::AuthRejected | RelayError::NoLoginAccepted => RouteFault::AuthRejected,
+        RelayError::ProxyCertificate(_) => RouteFault::Certificate,
+        RelayError::ProxyTls(_) => RouteFault::Tls,
+        RelayError::WrongProtocol { .. } => RouteFault::WrongProtocol,
+        RelayError::ConnectRejected { .. } => RouteFault::Refused,
+        RelayError::Io(io) if io.kind() == io::ErrorKind::TimedOut => RouteFault::Timeout,
+        RelayError::Io(_) | RelayError::BadRequest => RouteFault::Io,
+        // 内层不会再出现线路错误；保守地原样保留。
+        RelayError::Route { .. } => return e,
+    };
+    RelayError::Route { stage, fault, detail: e.to_string() }
+}
+
+/// 某一阶段限时；超时就是这一阶段的 `Timeout`，不再借用「协议不对」之类的推断。
+async fn route_step<T>(
+    stage: RouteStage,
+    limit: std::time::Duration,
+    f: impl std::future::Future<Output = Result<T, RelayError>>,
+) -> Result<T, RelayError> {
+    match tokio::time::timeout(limit, f).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(route_error(stage, e)),
+        Err(_) => Err(RelayError::Route {
+            stage,
+            fault: RouteFault::Timeout,
+            detail: format!("{} did not finish within {} s", stage.code(), limit.as_secs()),
+        }),
+    }
+}
+
+/// 按固定顺序建立双跳连接，每完成一个阶段回调一次（阶段、耗时）。
+///
+/// 顺序：TCP 到入口 → 与入口 TLS（校验入口证书）→ 经入口 CONNECT 出口（带入口登录）
+/// → 在隧道内与出口 TLS（校验出口证书）→ 经出口 CONNECT 目标（带出口登录）。
+/// 任何一步失败立即返回，后续阶段不执行；这里没有任何回退分支。
+async fn dial_route(
+    plan: &RoutePlan,
+    host: &str,
+    port: u16,
+    tunnel: std::time::Duration,
+    on_stage: &mut (dyn FnMut(RouteStage, std::time::Duration) + Send),
+) -> Result<ChainStream, RelayError> {
+    let entry = &plan.entry;
+    let exit = &plan.exit;
+
+    let started = std::time::Instant::now();
+    let tcp = route_step(RouteStage::EntryConnect, CONNECT_TIMEOUT, async {
+        TcpStream::connect((entry.host.as_str(), entry.port))
+            .await
+            .map_err(RelayError::UpstreamUnreachable)
+    })
+    .await?;
+    on_stage(RouteStage::EntryConnect, started.elapsed());
+
+    let started = std::time::Instant::now();
+    let mut outer = route_step(
+        RouteStage::EntryTls,
+        HANDSHAKE_TIMEOUT,
+        tls_to_proxy_with(tcp, &entry.host, Arc::clone(&plan.tls)),
+    )
+    .await?;
+    on_stage(RouteStage::EntryTls, started.elapsed());
+
+    let started = std::time::Instant::now();
+    route_step(
+        RouteStage::EntryTunnel,
+        tunnel,
+        http_connect(&mut outer, &exit.host, exit.port, entry.auth.as_ref()),
+    )
+    .await?;
+    on_stage(RouteStage::EntryTunnel, started.elapsed());
+
+    let started = std::time::Instant::now();
+    let mut inner = route_step(
+        RouteStage::ExitTls,
+        HANDSHAKE_TIMEOUT,
+        tls_to_proxy_with(outer, &exit.host, Arc::clone(&plan.tls)),
+    )
+    .await?;
+    on_stage(RouteStage::ExitTls, started.elapsed());
+
+    let started = std::time::Instant::now();
+    route_step(RouteStage::ExitTunnel, tunnel, http_connect(&mut inner, host, port, exit.auth.as_ref())).await?;
+    on_stage(RouteStage::ExitTunnel, started.elapsed());
+    Ok(inner)
+}
+
+/// 整线检测用：经线路向 `host:port` 建立一次连接，返回已完成阶段的耗时，以及失败时
+/// 的阶段错误。连接建立后立即关闭，不发送任何数据。
+pub async fn trace_route(
+    plan: &RoutePlan,
+    host: &str,
+    port: u16,
+) -> (Vec<(RouteStage, std::time::Duration)>, Option<RelayError>) {
+    let mut done = Vec::new();
+    // 检测比浏览器等得短：与 `explain` 相同，CONNECT 的等待用握手时限。
+    let result = dial_route(plan, host, port, HANDSHAKE_TIMEOUT, &mut |stage, took| done.push((stage, took))).await;
+    match result {
+        Ok(mut s) => {
+            let _ = s.shutdown().await;
+            (done, None)
+        }
+        Err(e) => (done, Some(e)),
     }
 }
 
@@ -2664,5 +2941,232 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 502"), "{answer:?}");
         assert_eq!(seen.lock().unwrap().len(), 1, "a page's request reached the app");
         task.abort();
+    }
+}
+
+/// R9 双跳线路：连接顺序、认证归属、逐阶段失败与资源回收（docs/27b N09、N10、N14）。
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::route_testkit as kit;
+    use std::sync::atomic::Ordering;
+
+    /// 虚构登录，只用于本测试。
+    const ENTRY_LOGIN: (&str, &str) = ("entry-user", "XB-R9-ENTRY-SECRET");
+    const EXIT_LOGIN: (&str, &str) = ("exit-user", "XB-R9-EXIT-SECRET");
+
+    fn hop(host: &str, port: u16, login: (&str, &str)) -> HttpsHop {
+        HttpsHop {
+            host: host.into(),
+            port,
+            auth: Some(Credentials { username: login.0.into(), password: login.1.into() }),
+        }
+    }
+
+    fn plan(entry: HttpsHop, exit: HttpsHop) -> Arc<RoutePlan> {
+        Arc::new(RoutePlan::https_pair(entry, exit).unwrap())
+    }
+
+    async fn connect_through(port: u16, target: &str) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes()).await.unwrap();
+        s
+    }
+
+    async fn status_line(s: &mut TcpStream) -> String {
+        let (head, _) = read_request_head(s).await.unwrap();
+        head.lines().next().unwrap_or_default().to_string()
+    }
+
+    /// 合法双跳：浏览器的 CONNECT 依次经过入口、出口到达目标，两端日志按顺序各一条，
+    /// 各自只收到属于自己的登录；字节能双向穿过隧道。
+    #[tokio::test]
+    async fn two_hops_carry_a_tunnel_in_order_with_each_hop_its_own_login() {
+        let log = kit::log();
+        let site = kit::echo().await;
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[("site.example.test", site.port)]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ENTRY_LOGIN), hop("localhost", exit.port, EXIT_LOGIN));
+
+        let (port, task) = Relay::new(Upstream::Route(route)).serve(0).await.unwrap();
+        let mut s = connect_through(port, "site.example.test:443").await;
+        assert_eq!(status_line(&mut s).await, "HTTP/1.1 200 Connection Established");
+        s.write_all(b"ping").await.unwrap();
+        let mut back = [0u8; 4];
+        s.read_exact(&mut back).await.unwrap();
+        assert_eq!(&back, b"ping");
+
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                format!("entry: CONNECT localhost:{} auth=ok", exit.port),
+                "exit: CONNECT site.example.test:443 auth=ok".to_string(),
+            ]
+        );
+        assert_eq!(site.hits.load(Ordering::SeqCst), 1);
+
+        // 资源回收：关闭客户端、停止中继后，两端代理上的连接都结束，中继端口不再接受连接。
+        drop(s);
+        task.abort();
+        let _ = task.await;
+        assert_eq!(kit::settle(&entry.active, 0).await, 0, "entry still holds a connection");
+        assert_eq!(kit::settle(&exit.active, 0).await, 0, "exit still holds a connection");
+        assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the relay port is still open");
+    }
+
+    /// 入口不可达：停在第一阶段，出口与目标都没有被访问，浏览器得到 502（不直连）。
+    #[tokio::test]
+    async fn an_unreachable_entry_stops_at_the_first_stage_and_fails_closed() {
+        let log = kit::log();
+        let site = kit::echo().await;
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[("site.example.test", site.port)]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        // 拿一个刚释放的端口当作「没有人监听」的入口。
+        let dead = {
+            let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let route = plan(hop("127.0.0.1", dead, ENTRY_LOGIN), hop("localhost", exit.port, EXIT_LOGIN));
+        let (done, err) = trace_route(&route, "site.example.test", 443).await;
+        assert!(done.is_empty());
+        match err {
+            Some(RelayError::Route { stage: RouteStage::EntryConnect, fault: RouteFault::Unreachable, .. }) => {}
+            other => panic!("expected entry_connect/unreachable, got {other:?}"),
+        }
+
+        let (port, task) = Relay::new(Upstream::Route(route)).serve(0).await.unwrap();
+        let mut s = connect_through(port, "site.example.test:443").await;
+        assert_eq!(status_line(&mut s).await, "HTTP/1.1 502 Bad Gateway");
+        task.abort();
+        assert!(log.lock().unwrap().is_empty(), "the exit was reached without the entry");
+        assert_eq!(site.hits.load(Ordering::SeqCst), 0, "the site was reached some other way");
+    }
+
+    /// 入口认证失败：归到入口隧道阶段；出口没有收到任何请求。
+    #[tokio::test]
+    async fn a_wrong_entry_login_is_the_entry_s_fault_and_the_exit_is_never_asked() {
+        let log = kit::log();
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ("entry-user", "wrong")), hop("localhost", exit.port, EXIT_LOGIN));
+        let (done, err) = trace_route(&route, "site.example.test", 443).await;
+        assert_eq!(done.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![RouteStage::EntryConnect, RouteStage::EntryTls]);
+        match err {
+            Some(RelayError::Route { stage: RouteStage::EntryTunnel, fault: RouteFault::AuthRejected, .. }) => {}
+            other => panic!("expected entry_tunnel/auth, got {other:?}"),
+        }
+        assert_eq!(*log.lock().unwrap(), vec![format!("entry: CONNECT localhost:{} auth=bad", exit.port)]);
+    }
+
+    /// 出口认证失败：入口已通过，归到出口隧道阶段；入口只看到一次去往出口的 CONNECT。
+    #[tokio::test]
+    async fn a_wrong_exit_login_is_the_exit_s_fault() {
+        let log = kit::log();
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ENTRY_LOGIN), hop("localhost", exit.port, ("exit-user", "wrong")));
+        let (done, err) = trace_route(&route, "site.example.test", 443).await;
+        assert_eq!(done.len(), 4, "{done:?}");
+        let Some(RelayError::Route { stage: RouteStage::ExitTunnel, fault: RouteFault::AuthRejected, detail }) = err else {
+            panic!("expected exit_tunnel/auth, got {err:?}");
+        };
+        // 错误文字不带任何一端的口令。
+        assert!(!detail.contains("XB-R9") && !detail.contains("wrong"), "{detail}");
+        assert_eq!(
+            *log.lock().unwrap(),
+            vec![
+                format!("entry: CONNECT localhost:{} auth=ok", exit.port),
+                "exit: CONNECT site.example.test:443 auth=bad".to_string(),
+            ]
+        );
+    }
+
+    /// 出口证书异常（名称不符）：停在出口 TLS 阶段，出口的登录没有发出。
+    #[tokio::test]
+    async fn an_exit_certificate_that_does_not_match_stops_before_the_exit_login() {
+        let log = kit::log();
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        // 入口把 exit.example.test 映射到出口；出口证书只覆盖 localhost / 127.0.0.1。
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[("exit.example.test", exit.port)]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ENTRY_LOGIN), hop("exit.example.test", exit.port, EXIT_LOGIN));
+        let (_, err) = trace_route(&route, "site.example.test", 443).await;
+        match err {
+            Some(RelayError::Route { stage: RouteStage::ExitTls, fault: RouteFault::Certificate, .. }) => {}
+            other => panic!("expected exit_tls/certificate, got {other:?}"),
+        }
+        let seen = log.lock().unwrap().clone();
+        assert_eq!(seen[0], format!("entry: CONNECT exit.example.test:{} auth=ok", exit.port));
+        assert!(!seen.iter().any(|l| l.starts_with("exit: CONNECT")), "the exit got a CONNECT: {seen:?}");
+    }
+
+    /// 入口不信任：入口证书不受信任时登录同样不发出（用系统根证书构造的计划）。
+    #[tokio::test]
+    async fn an_untrusted_entry_certificate_is_refused_before_its_login() {
+        let log = kit::log();
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = RoutePlan {
+            entry: hop("127.0.0.1", entry.port, ENTRY_LOGIN),
+            exit: hop("localhost", 9, EXIT_LOGIN),
+            tls: proxy_tls_config(),
+        };
+        let (_, err) = trace_route(&route, "site.example.test", 443).await;
+        match err {
+            Some(RelayError::Route { stage: RouteStage::EntryTls, fault: RouteFault::Certificate, .. }) => {}
+            other => panic!("expected entry_tls/certificate, got {other:?}"),
+        }
+        assert!(log.lock().unwrap().iter().all(|l| !l.contains("CONNECT")));
+    }
+
+    /// 出口收下 CONNECT 后一直不回答：在出口隧道阶段超时，而不是挂住。
+    #[tokio::test]
+    async fn a_silent_exit_times_out_at_its_own_stage() {
+        let log = kit::log();
+        let exit = kit::https_proxy("exit", EXIT_LOGIN, kit::hosts(&[]), kit::Behaviour::Hang, Arc::clone(&log)).await;
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ENTRY_LOGIN), hop("localhost", exit.port, EXIT_LOGIN));
+        let started = std::time::Instant::now();
+        let err = dial_route(&route, "site.example.test", 443, std::time::Duration::from_millis(300), &mut |_, _| {})
+            .await
+            .err();
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        match err {
+            Some(RelayError::Route { stage: RouteStage::ExitTunnel, fault: RouteFault::Timeout, .. }) => {}
+            other => panic!("expected exit_tunnel/timeout, got {other:?}"),
+        }
+    }
+
+    /// 入口拒绝连到出口（502）：归到入口隧道阶段的「拒绝」，出口没有被访问。
+    #[tokio::test]
+    async fn an_entry_that_will_not_reach_the_exit_is_named() {
+        let log = kit::log();
+        let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::RefuseOnward, Arc::clone(&log)).await;
+        let route = plan(hop("127.0.0.1", entry.port, ENTRY_LOGIN), hop("localhost", 9, EXIT_LOGIN));
+        let (_, err) = trace_route(&route, "site.example.test", 443).await;
+        match err {
+            Some(RelayError::Route { stage: RouteStage::EntryTunnel, fault: RouteFault::Refused, .. }) => {}
+            other => panic!("expected entry_tunnel/refused, got {other:?}"),
+        }
+    }
+
+    /// 同一节点不能既是入口又是出口。
+    #[test]
+    fn a_route_through_one_proxy_twice_is_refused() {
+        assert!(RoutePlan::https_pair(hop("gw.example.test", 443, ENTRY_LOGIN), hop("GW.example.test", 443, EXIT_LOGIN)).is_err());
+    }
+
+    /// 计划与错误的调试输出不带口令。
+    #[test]
+    fn a_route_plan_never_prints_a_password() {
+        let p = RoutePlan::https_pair(hop("a.example.test", 1, ENTRY_LOGIN), hop("b.example.test", 2, EXIT_LOGIN)).unwrap();
+        let printed = format!("{:?}", Upstream::Route(Arc::new(p)));
+        assert!(!printed.contains("XB-R9"), "{printed}");
+        assert!(printed.contains("entry-user"));
+    }
+
+    /// 启动页写出两跳的地址，不写登录。
+    #[test]
+    fn the_start_page_names_both_hops_without_logins() {
+        let p = RoutePlan::https_pair(hop("a.example.test", 1, ENTRY_LOGIN), hop("b.example.test", 2, EXIT_LOGIN)).unwrap();
+        let label = Relay::new(Upstream::Route(Arc::new(p))).upstream_label();
+        assert_eq!(label, "route https://a.example.test:1 → https://b.example.test:2");
     }
 }
