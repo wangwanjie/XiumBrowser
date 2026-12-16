@@ -119,3 +119,25 @@
   border: 1px solid var(--line);
   border-radius: var(--r-sm);
 }
+
+/* 检查器并排时表格变窄：地址单行省略，行尾动作不换行。 */
+.pxaGrid td.mono {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pxaGrid td.actions > div {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+/* 正在检查器里查看的行（与环境表一致）。 */
+.pxaGrid tr.inspected > td:first-child {
+  box-shadow: inset 3px 0 0 var(--action-bg);
+}
+
+:root[dir="rtl"] .pxaGrid tr.inspected > td:first-child {
+  box-shadow: inset -3px 0 0 var(--action-bg);
+}
