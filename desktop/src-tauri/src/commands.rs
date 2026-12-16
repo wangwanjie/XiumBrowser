@@ -3730,11 +3730,18 @@ pub async fn local_api_set(enabled: bool, port: Option<u16>) -> R<serde_json::Va
 /// a base64 list, share links). Nothing is saved: the dialog saves the ones
 /// picked through `save_proxy`, the same way for this machine and a team.
 /// See agent/src/mihomo_nodes.rs.
+///
+/// `group_id`：「更新订阅」时重新拉取本机某个分组保存的订阅地址。
+/// 地址由 agent 从库里取出，不经过界面。
 #[tauri::command]
-pub async fn mihomo_read(url: Option<String>, text: Option<String>) -> R<serde_json::Value> {
+pub async fn mihomo_read(url: Option<String>, text: Option<String>, group_id: Option<String>) -> R<serde_json::Value> {
     Ok(crate::agent::call(
         "proxies.mihomoRead",
-        serde_json::json!({ "url": url.unwrap_or_default(), "text": text.unwrap_or_default() }),
+        serde_json::json!({
+            "url": url.unwrap_or_default(),
+            "text": text.unwrap_or_default(),
+            "group_id": group_id.unwrap_or_default(),
+        }),
     )
     .await?)
 }

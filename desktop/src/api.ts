@@ -699,6 +699,16 @@ export interface LocalProxy {
   rotate_url: string | null;
   /** Where to ask what the exit looks like; null uses the default. */
   checker_url: string | null;
+  /** 所属分组的稳定标识（订阅导入 / 粘贴导入时生成）。缺省或 null 为未分组：
+   *  手动添加的代理、旧数据、旧服务端。写入时缺省 / null 表示保持原值，空串表示清除。 */
+  group_id?: string | null;
+  /** 分组显示名，可改名。写入约定同 `group_id`。 */
+  group_name?: string | null;
+  /** 只写：订阅地址（带 token）。本机代理由 agent 密封存放，列表里永远不返回；
+   *  团队代理不上服务端。 */
+  source_url?: string | null;
+  /** 只读：订阅地址的主机名，仅本机代理有。有它才能直接「更新订阅」。 */
+  source_host?: string | null;
 }
 
 export interface Me {
@@ -1434,9 +1444,10 @@ export const api = {
     cmd<LocalApiStatus>("local_api_set", { enabled, port: port ?? null }),
   /** Mihomo nodes (VLESS, Trojan, Shadowsocks, VMess, Hysteria2, TUIC) from a
    *  subscription address or pasted text. Reads only; see
-   *  agent/src/mihomo_nodes.rs. `skipped` says which lines were not nodes. */
-  mihomoRead: (source: { url?: string; text?: string }): Promise<MihomoRead> =>
-    cmd<MihomoRead>("mihomo_read", { url: source.url ?? null, text: source.text ?? null }),
+   *  agent/src/mihomo_nodes.rs. `skipped` says which lines were not nodes.
+   *  `groupId`：重新拉取本机某个分组保存的订阅地址（地址只在 agent 里，不经过界面）。 */
+  mihomoRead: (source: { url?: string; text?: string; groupId?: string }): Promise<MihomoRead> =>
+    cmd<MihomoRead>("mihomo_read", { url: source.url ?? null, text: source.text ?? null, groupId: source.groupId ?? null }),
 
   /** A pasted supplier block. Every line is reported back with its number. */
   importProxies: (

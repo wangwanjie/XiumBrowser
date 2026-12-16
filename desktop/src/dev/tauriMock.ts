@@ -57,12 +57,80 @@ const rows: Profile[] = scenario === "empty" ? [] : makeRows(scenario === "151" 
 const shared: Profile[] = scenario === "shared-empty" || scenario === "shared-fail" ? [] : [
   { ...makeRows(2)[1], id: "s-1", origin: "shared", name: "借用店铺-A", project_name: "lender@example.test", permissions: ["view", "launch"] as Profile["permissions"], lock: null, running: false },
 ];
-const proxies: LocalProxy[] = [];
+// 代理样本：两个订阅里有同名节点（HK-01、JP-01），一组粘贴导入，两个手动添加的代理。
+// x1–x4 被上面的环境引用，用来看「使用数」和删除影响。
+function mihomo(id: string, name: string, server: string, group: [string, string, string | null] | null): LocalProxy {
+  return {
+    id, name, kind: "mihomo", host: server, port: 443, username: null,
+    password: JSON.stringify({ name, server, port: 443 }),
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null,
+    ...(group ? { group_id: group[0], group_name: group[1], source_host: group[2] } : {}),
+  };
+}
+const SUB_A: [string, string, string] = ["g-sub-a", "机场 A", "sub-a.example.test"];
+const SUB_B: [string, string, string] = ["g-sub-b", "机场 B", "sub-b.example.test"];
+const PASTED: [string, string, null] = ["g-paste", "粘贴导入 2026-12-16 10:20", null];
+const proxies: LocalProxy[] = scenario === "empty" ? [] : [
+  mihomo("x1", "HK-01", "hk1.sub-a.example.test", SUB_A),
+  mihomo("a-hk2", "HK-02", "hk2.sub-a.example.test", SUB_A),
+  mihomo("x2", "JP-01", "jp1.sub-a.example.test", SUB_A),
+  mihomo("a-us1", "US-01", "us1.sub-a.example.test", SUB_A),
+  mihomo("x3", "HK-01", "hk.sub-b.example.test", SUB_B),
+  mihomo("b-jp1", "JP-01", "jp.sub-b.example.test", SUB_B),
+  mihomo("b-sg1", "SG-01", "sg.sub-b.example.test", SUB_B),
+  mihomo("p-hk1", "HK-01", "198.51.100.21", PASTED),
+  mihomo("p-kr1", "KR-01", "198.51.100.22", PASTED),
+  { id: "x4", name: "办公室出口", kind: "socks5", host: "192.0.2.10", port: 1080, username: "office", password: "demo",
+    last_country: "DE", last_ip: "192.0.2.10", rotate_url: null, checker_url: null },
+  { id: "m-res", name: "住宅 IP 德国", kind: "http", host: "192.0.2.11", port: 8080, username: null, password: null,
+    last_country: null, last_ip: null, rotate_url: null, checker_url: null },
+];
+
+/** 写入约定与 agent 相同：缺省 / null 保持原值，空串清除；订阅地址只记主机名。 */
+function saveProxy(input: Partial<LocalProxy>): { id: string } {
+  const old = proxies.find((p) => p.id === input.id);
+  const pick = (v: string | null | undefined, prev: string | null | undefined) =>
+    v === undefined || v === null ? (prev ?? null) : v === "" ? null : v;
+  const host = input.source_url ? new URL(input.source_url).hostname : input.source_url === "" ? null : old?.source_host ?? null;
+  const next: LocalProxy = {
+    ...(old ?? {}),
+    ...(input as LocalProxy),
+    id: old?.id ?? `new-${Math.random().toString(36).slice(2, 8)}`,
+    group_id: pick(input.group_id, old?.group_id),
+    group_name: pick(input.group_name, old?.group_name),
+    source_host: host,
+  };
+  delete next.source_url;
+  if (old) {
+    proxies[proxies.indexOf(old)] = next;
+  } else {
+    proxies.push(next);
+  }
+  return { id: next.id };
+}
+
+/** 订阅内容：机场 A 再次拉取时 HK-02 换了服务器、US-01 消失、新增 TW-01。 */
+function mihomoRead(args: Record<string, unknown>): unknown {
+  const node = (name: string, server: string) => ({ name, kind: "vless", server, port: 443, node: JSON.stringify({ name, server, port: 443 }) });
+  if (args.groupId === "g-sub-a" || String(args.url ?? "").includes("sub-a")) {
+    return {
+      nodes: [node("HK-01", "hk1.sub-a.example.test"), node("HK-02", "hk2-new.sub-a.example.test"), node("JP-01", "jp1.sub-a.example.test"), node("TW-01", "tw1.sub-a.example.test")],
+      skipped: [],
+    };
+  }
+  if (args.groupId) {
+    throw { status: 0, message: "this group has no subscription address saved on this computer", body: null };
+  }
+  return {
+    nodes: [node("HK-01", "hk.sub-c.example.test"), node("JP-01", "jp.sub-c.example.test"), node("DE-01", "de.sub-c.example.test")],
+    skipped: ["line 4: not a node"],
+  };
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const calls: Record<string, number> = {};
 // 暴露给验收脚本：统计调用次数、在确认期间改动锁。
-Object.assign(window, { __mockCalls: calls, __mockRows: rows });
+Object.assign(window, { __mockCalls: calls, __mockRows: rows, __mockProxies: proxies });
 
 async function handle(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   calls[cmd] = (calls[cmd] ?? 0) + 1;
@@ -87,9 +155,26 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       }
       return shared;
     case "personas":
-      return [{ id: "mac-chrome", name: "Mac Chrome" }];
+      // 字段补齐到 Persona 的形状，环境编辑对话框才能打开（按 os 过滤机器）。
+      return [{ id: "mac-chrome", name: "Mac Chrome", os: "macOS 15", gpu: "Apple M2", screen: "1512x982", weight: 1, source: null }];
     case "proxies":
-      return proxies;
+      return proxies.map((p) => ({ ...p }));
+    case "save_proxy":
+      await sleep(60);
+      return saveProxy(args.proxy as Partial<LocalProxy>);
+    case "delete_proxy": {
+      await sleep(60);
+      const i = proxies.findIndex((p) => p.id === args.id);
+      if (i >= 0) {
+        proxies.splice(i, 1);
+      }
+      return null;
+    }
+    case "mihomo_read":
+      await sleep(300);
+      return mihomoRead(args);
+    case "vault_status":
+      return { available: true, unreadable: [] };
     case "launch": {
       await sleep(800);
       const p = [...rows, ...shared].find((r) => r.id === args.profileId);
