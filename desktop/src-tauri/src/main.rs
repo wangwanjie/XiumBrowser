@@ -293,6 +293,7 @@ fn main() {
             commands::export_dir,
             commands::import_project,
             commands::trash,
+            commands::trash_by_source,
             commands::restore_profile,
             commands::purge_profile,
             commands::rename_project,

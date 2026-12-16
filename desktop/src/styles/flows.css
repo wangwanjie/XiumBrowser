@@ -219,3 +219,40 @@
   margin-inline-end: auto;
   color: var(--warning-text);
 }
+
+/* ── 回收站危险区（Trash） ── */
+.dangerZone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block-start: var(--s-4);
+  padding: var(--s-3);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--r);
+  background: var(--danger-bg);
+}
+
+.dangerZone h3 {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--fs-section);
+}
+
+.dangerZone p {
+  margin: 0;
+}
+
+.dangerZone .row {
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.updateBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-block: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+}

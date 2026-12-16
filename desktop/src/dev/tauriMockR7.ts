@@ -33,6 +33,9 @@ const autoOn = query.has("auto");
 const updfail = query.get("updfail");
 /** `assist=1`：AI 助手两个客户端与团队开关（A18）。 */
 const assist = query.has("assist");
+/** `trash=1`：回收站两侧各两项（A19）；`trashFail=team|local`：该侧读取失败（可用 `__mockR7Trash.fail` 运行时改）。 */
+const trashOn = query.has("trash");
+const trashCtl = { fail: query.get("trashFail") as "team" | "local" | null };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const refuse = (status: number, message: string, code?: string) => ({ status, body: null, message, code: code ?? null });
@@ -396,10 +399,72 @@ async function assistCommand(cmd: string, args: Record<string, unknown>, base: H
   }
 }
 
-/** 把 R7 场景包在原处理外面；没有任何 R7 参数时原样返回 `base`。 */
+// ── 回收站（A19） ──
+const trashRows = [
+  { id: "l-1", origin: "local", name: "旧环境-A", project_id: "p-local", project_name: "本地调试" },
+  { id: "l-2", origin: "local", name: "旧环境-B", project_id: null, project_name: null },
+  { id: "t-1", origin: "team", name: "团队旧环境-C", project_id: "p-team", project_name: "产品验收" },
+  { id: "t-2", origin: "team", name: "团队旧环境-D", project_id: "p-gone", project_name: "已删除的项目" },
+].map((r) => ({ ...r, tags: [], status: "", persona_id: "mac-chrome", fp_seed: 1, proxy: null, timezone: null, languages: null, lock: null, permissions: [], running: false, shared_with: 0, last_opened_at: "2026-12-16T09:00:00Z" }));
+Object.assign(window, { __mockR7Trash: trashCtl });
+async function trashCommand(cmd: string, args: Record<string, unknown>, base: Handler): Promise<unknown> {
+  switch (cmd) {
+    case "trash_by_source": {
+      await sleep(150);
+      const local = trashCtl.fail === "local" ? [] : trashRows.filter((r) => r.origin === "local");
+      const team = trashCtl.fail === "team" ? [] : trashRows.filter((r) => r.origin === "team");
+      return {
+        rows: [...local, ...team].map((r) => ({ ...r })),
+        local_error: trashCtl.fail === "local" ? "the local agent is not running" : null,
+        team_checked: true,
+        team_error: trashCtl.fail === "team" ? "Request failed (503)." : null,
+      };
+    }
+    case "trash":
+      return trashRows.map((r) => ({ ...r }));
+    case "restore_profile": {
+      await sleep(150);
+      if (args.id === "t-2") {
+        throw refuse(400, "the project this profile was in has been deleted. Restore the project first");
+      }
+      const i = trashRows.findIndex((r) => r.id === args.id && r.origin === (args.origin ?? r.origin));
+      if (i >= 0) {
+        trashRows.splice(i, 1);
+      }
+      return null;
+    }
+    case "purge_profile": {
+      await sleep(150);
+      // 团队一项没有删除权限：服务器拒绝，留在回收站。
+      if (args.id === "t-2") {
+        throw { status: 403, body: { error: "denied", missing_permission: "delete_profile" }, message: "denied" };
+      }
+      const i = trashRows.findIndex((r) => r.id === args.id);
+      if (i >= 0) {
+        trashRows.splice(i, 1);
+      }
+      return null;
+    }
+    default:
+      return base(cmd, args);
+  }
+}
+
+/** 新命令 trash_by_source 在原模拟层里没有：按原 trash 的结果补上（两侧都读到），其余命令原样交出。 */
+function withTrashFallback(next: Handler): Handler {
+  return async (cmd, args) => {
+    if (cmd === "trash_by_source") {
+      const shell = (await next("shell_state", {})) as { mode?: string };
+      return { rows: await next("trash", {}), local_error: null, team_checked: shell.mode !== "local", team_error: null };
+    }
+    return next(cmd, args);
+  };
+}
+
+/** 把 R7 场景包在原处理外面；没有任何 R7 参数时只补上新命令 trash_by_source（按旧 trash 结果给出两侧都成功）。 */
 export function withR7(base: Handler): Handler {
-  if (!auth && !role && !xfer && noManage.size === 0 && noEdit.size === 0 && !ext && !autoOn && !updfail && !assist) {
-    return base;
+  if (!auth && !role && !xfer && noManage.size === 0 && noEdit.size === 0 && !ext && !autoOn && !updfail && !assist && !trashOn) {
+    return withTrashFallback(base);
   }
   // 由内到外：团队 → 自动化 → 更新 → 助手 → 登录前。未开启的层直接交给下一层。
   let inner: Handler = (c, a) => teamCommand(c, a, base);
@@ -415,9 +480,13 @@ export function withR7(base: Handler): Handler {
     const next = inner;
     inner = (c, a) => assistCommand(c, a, next);
   }
+  if (trashOn) {
+    const next = inner;
+    inner = (c, a) => trashCommand(c, a, next);
+  }
   if (auth) {
     const next = inner;
-    return (c, a) => authCommand(c, a, next);
+    inner = (c, a) => authCommand(c, a, next);
   }
-  return inner;
+  return trashOn ? inner : withTrashFallback(inner);
 }

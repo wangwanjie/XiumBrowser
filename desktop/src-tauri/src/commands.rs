@@ -3451,7 +3451,7 @@ pub async fn import_project(path: String, passphrase: String) -> R<serde_json::V
 /// the tag.
 pub async fn trash(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
     let is_local = mode_of(&state) == "local";
-    let mut local: Vec<crate::agent::LocalProfile> =
+    let local: Vec<crate::agent::LocalProfile> =
         crate::agent::call("profiles.trash", serde_json::json!({}))
             .await
             .unwrap_or_default();
@@ -3463,9 +3463,53 @@ pub async fn trash(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             .await
             .unwrap_or_default();
     }
+    Ok(trash_rows(local, from_server))
+}
+
+/// 回收站的两侧各自是否读到（docs/27 R7 A19）。
+///
+/// `trash` 把任一侧的失败当作空列表，界面因此无法区分「这一侧是空的」与「这一侧没读到」，
+/// 清空时也就不知道自己看到的是否完整。这里把两侧的结果分开带回：行照旧合并，
+/// 另附每侧的错误；团队一侧在本机模式下不查询，`team_checked` 为 false。
+#[derive(Serialize)]
+pub struct TrashBySource {
+    rows: Vec<UiProfile>,
+    local_error: Option<String>,
+    team_checked: bool,
+    team_error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn trash_by_source(state: State<'_, AppState>) -> R<TrashBySource> {
+    let is_local = mode_of(&state) == "local";
+    let (local, local_error) = match crate::agent::call::<Vec<crate::agent::LocalProfile>>("profiles.trash", serde_json::json!({})).await {
+        Ok(rows) => (rows, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
+    let (from_server, team_error) = if is_local {
+        (Vec::new(), None)
+    } else {
+        match state
+            .call::<Vec<crate::agent::LocalProfile>>(reqwest::Method::GET, "/v1/profiles/trash", Body::None, true)
+            .await
+        {
+            Ok(rows) => (rows, None),
+            Err(e) => (Vec::new(), Some(e.message)),
+        }
+    };
+    Ok(TrashBySource {
+        rows: trash_rows(local, from_server),
+        local_error,
+        team_checked: !is_local,
+        team_error,
+    })
+}
+
+/// 两侧回收站的行合并为界面行：本机在前、团队在后，来源按位置标出。
+fn trash_rows(mut local: Vec<crate::agent::LocalProfile>, mut from_server: Vec<crate::agent::LocalProfile>) -> Vec<UiProfile> {
     let local_count = local.len();
     local.append(&mut from_server);
-    Ok(local
+    local
         .into_iter()
         .enumerate()
         .map(|(i, p)| UiProfile {
@@ -3506,8 +3550,9 @@ pub async fn trash(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
             // the same shape and neither says which it is.
             origin: if i < local_count { "local" } else { "team" },
         })
-        .collect())
+        .collect()
 }
+
 
 /// Put profiles into a project, or take them out of every project.
 #[tauri::command]
