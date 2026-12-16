@@ -44,6 +44,8 @@ DIST = HERE / "dist"
 REPO = "wangwanjie/XiumBrowser"
 # The partner link the application itself opens (desktop/src/components/Partner.tsx).
 PROXY_URL = "https://proxys.io/?refid=278406"
+# 页面的语言，顺序即切换按钮的顺序。英文在前：首屏与无脚本时显示它，也是未知偏好的回退。
+LANGUAGES = ("en", "ru", "zh")
 
 
 def chromium_version() -> str:
@@ -122,6 +124,8 @@ def table_rows(rows, ours_major, lang):
                "free": "бесплатно", "paid": "подписка", "stalled": "остановился"},
         "en": {"yes": "yes", "no": "no", "launcher": "launcher", "core": "core",
                "free": "free", "paid": "subscription", "stalled": "stalled"},
+        "zh": {"yes": "有", "no": "无", "launcher": "启动器", "core": "内核",
+               "free": "免费", "paid": "订阅", "stalled": "已停更"},
     }[lang]
     # Ours comes from core/CHROMIUM_VERSION, never from the file a person
     # edits: the 22.09 page said 153 for a week after the core moved to 155.
@@ -183,12 +187,17 @@ def main() -> int:
         "ru": {"MEASURED": f"{d}.{m}.{y}", "ROWS": table_rows(rows, int(major), "ru")},
         "en": {"MEASURED": datetime.date.fromisoformat(measured).strftime("%d %B %Y"),
                "ROWS": table_rows(rows, int(major), "en")},
+        # 中文日期按「2026 年 11 月 26 日」写，月、日去掉前导零。
+        "zh": {"MEASURED": f"{y} 年 {int(m)} 月 {int(d)} 日",
+               "ROWS": table_rows(rows, int(major), "zh")},
     }
     copy = json.loads((HERE / "copy.json").read_text())
     if copy.keys() != per_language.keys():
         raise SystemExit(f"copy.json has {sorted(copy)}, the build knows {sorted(per_language)}")
-    if copy["en"].keys() != copy["ru"].keys():
-        raise SystemExit(f"copy.json keys differ: {sorted(copy['en'].keys() ^ copy['ru'].keys())}")
+    # 每种语言的键必须与英文完全一致：少一个键就是页面上的空洞，多一个键是没人用的文案。
+    for lang in LANGUAGES[1:]:
+        if copy["en"].keys() != copy[lang].keys():
+            raise SystemExit(f"copy.json keys differ ({lang}): {sorted(copy['en'].keys() ^ copy[lang].keys())}")
 
     # One piece of markup, once per language: a key missing from copy.json is a
     # refused build rather than a double bracket in front of a reader.
@@ -199,7 +208,7 @@ def main() -> int:
     body = m_body.group(1)
     blocks = []
     # English first and visible: the first paint and the no-script page.
-    for lang in ("en", "ru"):
+    for lang in LANGUAGES:
         words = copy[lang]
         def word(found, words=words):
             if found.group(1) not in words:

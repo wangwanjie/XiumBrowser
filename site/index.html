@@ -22,17 +22,24 @@
 <meta property="og:type" content="website">
 <style>
   /* Layout concept: a measuring bench. Readouts in monospace against one dark
-     ground, hairlines rather than shadows, and the brand orange only where
-     something is being asked of the reader. The same rules the app itself keeps
-     (desktop/src/styles.css). System faces on purpose: a privacy tool's landing
-     page makes no third-party font request. */
+     ground, hairlines rather than shadows. System faces on purpose: a privacy
+     tool's landing page makes no third-party font request.
+
+     配色与客户端 R3 令牌一致（desktop/src/styles/tokens.css 的深色一套）：
+     表面 --bg/--panel/--raised/--hover，次级文字 --dim（≥4.5:1），
+     唯一的高强调动作用浅靛蓝底配深色字（--action / --action-fg），
+     品牌靛蓝与青绿（应用图标 X 的两片）只用于标识与发光，状态色只表达状态。
+     旧的橙色强调已退役，变量名 --accent* 保留给页面内引用。 */
   :root {
     color-scheme: dark;
-    --bg: #0d0f12; --panel: #13161b; --raised: #1a1e25; --line: #252a33; --line-2: #333a46;
-    --text: #eceef1; --dim: #a0a8b4; --faint: #6f7884;
-    --accent: #e8582f; --accent-hi: #ff6d42; --accent-tint: #2c1710;
-    --ok: #4fb985; --warn: #e3a944;
-    --sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --bg: #0e1013; --panel: #14171c; --raised: #1a1e24; --hover: #20242b; --line: #262b33; --line-2: #333a45;
+    --control: #626c7d;
+    --text: #e8eaed; --dim: #95a1b4; --faint: #8590a3;
+    --action: #a6afff; --action-hi: #b5bfff; --action-fg: #101423; --selected: #26314f;
+    --brand-indigo: #5b6cff; --brand-cyan: #2ed3b7;
+    --accent: var(--action); --accent-hi: var(--action-hi); --accent-tint: #1b2140;
+    --ok: #57dabb; --warn: #f7c06b;
+    --sans: ui-sans-serif, system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei UI", sans-serif;
     --display: ui-sans-serif, -apple-system, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   }
@@ -70,12 +77,12 @@
   .btn { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; border-radius: 9px; padding: 12px 20px;
          font-weight: 600; font-size: 15px; line-height: 1.2; border: 1px solid transparent; white-space: nowrap; transition: background .12s, border-color .12s; }
   .btn.small { padding: 8px 13px; font-size: 13.5px; border-radius: 8px; }
-  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.primary { background: var(--action); color: var(--action-fg); }
   .btn.primary:hover { background: var(--accent-hi); }
   .btn.ghost { background: var(--panel); border-color: var(--line-2); color: var(--text); }
   .btn.ghost:hover { background: var(--raised); }
-  .btn.proxy { background: var(--accent-tint); border-color: #5a2a1a; color: #ffb49c; }
-  .btn.proxy:hover { background: #3a1e14; }
+  .btn.proxy { background: var(--accent-tint); border-color: #34406f; color: #cdd3ff; }
+  .btn.proxy:hover { background: #222a52; }
   @media (max-width: 940px) { .bar nav { display: none; } }
   @media (max-width: 560px) {
     .bar .wrap { gap: 8px; }
@@ -93,33 +100,73 @@
   .cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
   .hero .note { margin-top: 14px; max-width: 70ch; }
 
-  /* ---- the window in the hero ---- */
-  .window { margin-top: 44px; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 14px 14px 0 0; overflow: hidden; background: var(--panel);
-            box-shadow: 0 -30px 120px -50px color-mix(in srgb, var(--accent) 45%, transparent); }
-  .chrome { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+  /* ---- the window in the hero ----
+     客户端 R3 工作台的缩影（docs/27a §1、§2）：左侧导航「工作 / 项目 / 工具与管理」，
+     标题行「页名 / 范围 + 命令 + 新建环境」，工具行搜索，环境表（名称带标签、代理与出口、
+     状态与阶段、上次打开、行尾常驻主动作与 ⋯），底栏 Agent 与内核状态，右侧只读检查器。
+     窄屏按客户端的分档依次收起：上次打开 → 导航 → 代理列与检查器并排。 */
+  .window { margin-top: 44px; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 14px 14px 0 0; overflow: hidden; background: var(--bg);
+            box-shadow: 0 -30px 120px -50px color-mix(in srgb, var(--brand-indigo) 55%, transparent); }
+  .chrome { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
   .chrome i { width: 11px; height: 11px; border-radius: 50%; background: var(--line-2); }
-  .chrome span { margin-left: 10px; font-size: 12.5px; color: var(--faint); }
-  .app { display: grid; grid-template-columns: 170px minmax(0, 1fr) 340px; min-height: 380px; font-size: 13px; }
-  .side { border-right: 1px solid var(--line); padding: 14px 10px; display: grid; align-content: start; gap: 2px; color: var(--dim); }
-  .side div { padding: 6px 10px; border-radius: 6px; }
-  .side .on { background: var(--raised); color: var(--text); }
-  .list { min-width: 0; }
-  .list table { width: 100%; border-collapse: collapse; }
-  .list th { font-weight: 500; font-size: 11.5px; color: var(--faint); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .list td { padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; color: var(--dim); }
-  .list td:first-child { color: var(--text); }
-  .list tr.sel td { background: var(--accent-tint); }
-  .st { display: inline-flex; align-items: center; gap: 6px; }
-  .st::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+  .chrome span { margin-left: 10px; font-size: 12.5px; color: var(--dim); }
+  .app { display: grid; grid-template-columns: 176px minmax(0, 1fr) 280px; min-height: 420px; font-size: 13px; line-height: 18px; }
+  .side { border-right: 1px solid var(--line); padding: 12px 8px; display: flex; flex-direction: column; gap: 1px; color: var(--text); background: var(--panel); }
+  .side .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; padding: 2px 8px 12px; }
+  .side .brand b { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; background: #12143a; color: var(--brand-cyan); font-size: 12px; }
+  .side .grp { font-size: 11.5px; color: var(--dim); padding: 10px 8px 4px; }
+  .side .it { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 6px; color: var(--text); }
+  .side .it small { color: var(--dim); font-size: 11.5px; }
+  .side .on { background: var(--raised); box-shadow: inset 2px 0 0 var(--action); }
+  .main { min-width: 0; display: flex; flex-direction: column; }
+  .titlerow { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; }
+  .titlerow h4 { margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; }
+  .titlerow h4 span { color: var(--dim); font-weight: 500; font-size: 13px; margin-left: 6px; }
+  .titlerow .cnt { font-size: 11px; color: var(--dim); background: var(--raised); border-radius: 999px; padding: 1px 7px; }
+  .titlerow .grow { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .titlerow .cmd { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .titlerow .new { background: var(--action); color: var(--action-fg); border-radius: 7px; padding: 5px 11px; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+  .toolrow { display: flex; gap: 8px; padding: 0 14px 10px; }
+  .toolrow .search { flex: 1 1 auto; max-width: 300px; border: 1px solid var(--control); border-radius: 7px; padding: 4px 10px; color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list { min-width: 0; margin: 0 14px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .list table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .list th { font-weight: 500; font-size: 11.5px; color: var(--dim); text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .list td { padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); vertical-align: middle; }
+  .list tr:last-child td { border-bottom: 0; }
+  .list td.nm { color: var(--text); font-weight: 600; }
+  .list td small { display: block; font-weight: 400; color: var(--dim); font-size: 11.5px; font-family: var(--mono); }
+  .list .tag { display: inline-block; font: 400 10.5px/1.5 var(--sans); color: var(--dim); background: var(--raised); border-radius: 4px; padding: 0 5px; margin-right: 3px; }
+  .list tr.sel td { background: var(--selected); }
+  .list .col-act { width: 108px; text-align: right; }
+  .list .act { display: inline-block; border: 1px solid var(--control); border-radius: 6px; padding: 2px 10px; color: var(--text); font-size: 12px; }
+  .list .act.quiet { border-color: transparent; color: var(--dim); }
+  .list .more { color: var(--dim); margin-left: 6px; letter-spacing: 1px; }
+  /* 行内显示，单元格的省略号才能作用到状态文字上 */
+  .st::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); margin-right: 6px; vertical-align: 1px; }
   .st.run { color: var(--ok); } .st.run::before { background: var(--ok); }
-  .claims { border-left: 1px solid var(--line); padding: 14px 16px; min-width: 0; }
-  .claims h3 { font-size: 12.5px; color: var(--dim); font-weight: 500; letter-spacing: 0; margin-bottom: 12px; }
+  .list .mst { display: none; }
+  .foot { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px; margin-top: auto; font-size: 11.5px; color: var(--dim); white-space: nowrap; }
+  .foot span + span { margin-left: 12px; }
+  .foot .ok { color: var(--ok); }
+  .foot .ok::before { content: "● "; }
+  .claims { border-left: 1px solid var(--line); padding: 14px 16px; min-width: 0; background: var(--panel); }
+  .claims h3 { font-size: 14px; color: var(--text); font-weight: 650; letter-spacing: 0; }
+  .claims .sub { font-size: 12px; color: var(--dim); margin: 2px 0 12px; }
   .claims dl { margin: 0; display: grid; gap: 11px; }
-  .claims dt { font-size: 11.5px; color: var(--faint); }
+  .claims dt { font-size: 11.5px; color: var(--dim); }
   .claims dd { margin: 1px 0 0; font: 12.5px/1.45 var(--mono); color: var(--text); overflow-wrap: anywhere; transition: opacity .28s; }
   .claims.swap dd { opacity: .15; }
-  @media (max-width: 900px) { .app { grid-template-columns: minmax(0, 1fr) 300px; } .side { display: none; } .list th:nth-child(3), .list td:nth-child(3) { display: none; } }
-  @media (max-width: 680px) { .app { grid-template-columns: minmax(0, 1fr); } .claims { border-left: 0; border-top: 1px solid var(--line); } .list tr:nth-child(n+4) { display: none; } }
+  @media (max-width: 1100px) { .list .col-last { display: none; } }
+  @media (max-width: 900px) { .app { grid-template-columns: minmax(0, 1fr) 280px; } .side { display: none; } }
+  @media (max-width: 680px) {
+    .app { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+    .claims { border-left: 0; border-top: 1px solid var(--line); }
+    .list .col-proxy, .titlerow .cmd { display: none; }
+    .list .col-st { display: none; }
+    .list .mst { display: inline; margin-left: 6px; font-family: var(--sans); }
+    .list tr:nth-child(n+5) { display: none; }
+    .foot .ok + .ok { display: none; }
+  }
 
   /* ---- number strip ---- */
   .strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line-2); border-radius: 0 0 14px 14px; background: var(--panel); }
@@ -143,7 +190,7 @@
   .bench tbody th { font-weight: 500; font-size: 13.5px; color: var(--dim); white-space: nowrap; width: 150px; }
   .bench td { font: 13px/1.45 var(--mono); overflow-wrap: anywhere; width: 42%; }
   .bench td.mine { color: var(--text); }
-  .bench td.them { color: #ffc9b6; }
+  .bench td.them { color: #a9ecdf; }
 
   /* ---- three things ---- */
   .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 30px; border-top: 1px solid var(--line-2); }
@@ -167,9 +214,9 @@
   .phones { display: flex; gap: 12px; align-items: flex-end; }
   .phone { width: 92px; height: 132px; border: 1px solid var(--line-2); border-radius: 15px; background: var(--bg); padding: 12px 9px; display: flex; flex-direction: column; justify-content: flex-end; font: 10.5px/1.35 var(--mono); color: var(--dim); }
   .phone b { color: var(--text); font-weight: 500; display: block; }
-  .partner { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; border: 1px solid #4a2517; background: var(--accent-tint); border-radius: 14px; padding: 18px 22px; }
+  .partner { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; border: 1px solid #34406f; background: var(--accent-tint); border-radius: 14px; padding: 18px 22px; }
   .partner > div { flex: 1 1 340px; min-width: 0; }
-  .partner p { color: #d9b8ab; font-size: 14.5px; margin-top: 4px; }
+  .partner p { color: #c3c9e6; font-size: 14.5px; margin-top: 4px; }
   .partner code { color: #fff; }
   @media (max-width: 900px) { .card.w2, .card.w3 { grid-column: span 3; } }
   @media (max-width: 640px) { .bento { grid-template-columns: minmax(0, 1fr); } .card.w2, .card.w3, .card.w6 { grid-column: auto; } }
@@ -210,7 +257,7 @@
   .market thead th { color: var(--faint); font-weight: 500; font-size: 12.5px; }
   .market tbody th { font-weight: 500; }
   .market tr.ours { background: var(--accent-tint); }
-  .market tr.ours th, .market tr.ours .num { color: #fff; font-weight: 650; }
+  .market tr.ours th, .market tr.ours .num { color: var(--text); font-weight: 650; }
   td.ver { width: 42%; min-width: 140px; }
   .barv { display: inline-block; height: 7px; border-radius: 4px; background: var(--line-2); vertical-align: middle; margin-right: 8px; }
   tr.ours .barv { background: var(--accent); }
@@ -224,6 +271,13 @@
   .dlgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
   .dlgrid .card h3 { font-size: 20px; }
   .dlgrid .btn { align-self: flex-start; margin-top: auto; }
+  .dlgrid .meta { font: 12px/1.5 var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+  .dlgrid .meta.missing { color: var(--warn); font-family: var(--sans); font-size: 13.5px; }
+  .dlgrid .yours { align-self: flex-start; font-size: 12px; color: var(--action-fg); background: var(--action); border-radius: 999px; padding: 1px 9px; }
+  .dlgrid .yours[hidden] { display: none; }
+  .dlgrid .card.mine { border-color: var(--action); }
+  .card.server { margin-top: 12px; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
+  .card.server p { flex: 1 1 320px; }
   @media (max-width: 760px) { .dlgrid { grid-template-columns: minmax(0, 1fr); } }
 
   footer { margin-top: clamp(56px, 8vw, 96px); border-top: 1px solid var(--line); padding-block: 30px 50px; color: var(--dim); font-size: 14px; }
@@ -256,8 +310,9 @@
       <div class="lang" role="group" aria-label="Language">
         <button type="button" data-lang="en">Eng</button>
         <button type="button" data-lang="ru">Рус</button>
+        <button type="button" data-lang="zh">中文</button>
       </div>
-      <a class="btn small primary dl" data-release href="https://github.com/{{REPO}}/releases">[[nav.download]]</a>
+      <a class="btn small primary dl" href="#download-{{LANG}}">[[nav.download]]</a>
     </div>
   </div>
 </div>
@@ -268,7 +323,7 @@
     <h1>[[hero.h1]]</h1>
     <p class="lead">[[hero.lead]]</p>
     <div class="cta">
-      <a class="btn primary" data-release data-word="[[hero.download]]" href="https://github.com/{{REPO}}/releases">[[hero.download]] {{VERSION}}</a>
+      <a class="btn primary" data-latest data-word="[[hero.download]]" href="#download-{{LANG}}">[[hero.download]] {{VERSION}}</a>
       <a class="btn ghost" href="https://github.com/{{REPO}}">[[hero.source]]</a>
     </div>
     <p class="faint note">[[hero.note]]</p>
@@ -277,24 +332,39 @@
       <div class="chrome"><i></i><i></i><i></i><span>XiumBrowser</span></div>
       <div class="app">
         <div class="side">
-          <div class="on">[[app.profiles]]</div><div>[[app.proxies]]</div><div>[[app.extensions]]</div><div>[[app.team]]</div><div>[[app.ai]]</div><div>[[app.settings]]</div>
+          <div class="brand"><b>X</b>XiumBrowser</div>
+          <div class="grp">[[app.work]]</div>
+          <div class="it on">[[app.profiles]]</div><div class="it">[[app.shared]]</div><div class="it">[[app.proxies]]</div>
+          <div class="grp">[[app.projects]]</div>
+          <div class="it">[[app.project]] <small>7</small></div>
+          <div class="grp">[[app.tools]]</div>
+          <div class="it">[[app.extensions]]</div><div class="it">[[app.automations]]</div><div class="it">[[app.ai]]</div><div class="it">[[app.trash]]</div>
         </div>
-        <div class="list">
-          <table>
-            <thead><tr><th>[[app.name]]</th><th>[[app.status]]</th><th>[[app.proxy]]</th></tr></thead>
-            <tbody>
-              <tr class="sel"><td data-p="name">Shop 01</td><td><span class="st run">[[app.running]]</span></td><td>DE, Berlin</td></tr>
-              <tr><td>Ads 02</td><td><span class="st run">[[app.running]]</span></td><td>US, Austin</td></tr>
-              <tr><td>Mail 03</td><td><span class="st">[[app.closed]]</span></td><td>NL, Haarlem</td></tr>
-              <tr><td>Social 04</td><td><span class="st">[[app.closed]]</span></td><td>WireGuard, PL</td></tr>
-              <tr><td>Phone 05</td><td><span class="st">[[app.closed]]</span></td><td>GB, Leeds</td></tr>
-              <tr><td>Warm 06</td><td><span class="st">[[app.closed]]</span></td><td>US, Tampa</td></tr>
-              <tr><td>Team 07</td><td><span class="st">[[app.closed]]</span></td><td>FR, Lyon</td></tr>
-            </tbody>
-          </table>
+        <div class="main">
+          <div class="titlerow">
+            <h4>[[app.profiles]]<span>/ [[app.all]]</span></h4><span class="cnt">7</span>
+            <div class="grow"><span class="cmd">⌘K [[app.commands]]</span><span class="new">+ [[app.new]]</span></div>
+          </div>
+          <div class="toolrow"><span class="search">[[app.search]]</span></div>
+          <div class="list">
+            <table>
+              <colgroup><col><col class="col-proxy" style="width:22%"><col class="col-st" style="width:25%"><col class="col-last" style="width:13%"><col class="col-act"></colgroup>
+              <thead><tr><th>[[app.name]]</th><th class="col-proxy">[[app.proxy]]</th><th class="col-st">[[app.status]]</th><th class="col-last">[[app.last]]</th><th class="col-act"></th></tr></thead>
+              <tbody>
+                <tr class="sel"><td class="nm" data-p="name">Shop-US-East-01<small><span class="tag">[[app.tagWeek]]</span><span class="st run mst">[[app.here]]</span></small></td><td class="col-proxy">Residential 1<small>US · 198.51.100.21</small></td><td class="col-st"><span class="st run">[[app.here]]</span></td><td class="col-last">[[app.today]]</td><td class="col-act"><span class="act quiet">[[app.close]]</span><span class="more">⋯</span></td></tr>
+                <tr><td class="nm">Shop-US-East-02<small><span class="tag">[[app.tagWeek]]</span><span class="st run mst">[[app.here]]</span></small></td><td class="col-proxy">Residential 2<small>US · 198.51.100.22</small></td><td class="col-st"><span class="st run">[[app.here]]</span></td><td class="col-last">[[app.today]]</td><td class="col-act"><span class="act quiet">[[app.close]]</span><span class="more">⋯</span></td></tr>
+                <tr><td class="nm">Ads-DE-03<small><span class="tag">[[app.tagWarm]]</span><span class="st mst">[[app.idle]]</span></small></td><td class="col-proxy">WireGuard DE<small>DE · 203.0.113.7</small></td><td class="col-st"><span class="st">[[app.idle]]</span></td><td class="col-last">[[app.yesterday]]</td><td class="col-act"><span class="act">[[app.open]]</span><span class="more">⋯</span></td></tr>
+                <tr><td class="nm">Mail-NL-04<small><span class="tag">[[app.tagWarm]]</span><span class="st mst">[[app.idle]]</span></small></td><td class="col-proxy">Mobile NL<small>NL · 192.0.2.40</small></td><td class="col-st"><span class="st">[[app.idle]]</span></td><td class="col-last">[[app.yesterday]]</td><td class="col-act"><span class="act">[[app.open]]</span><span class="more">⋯</span></td></tr>
+                <tr><td class="nm">Phone-GB-05<small><span class="tag">Android</span><span class="st mst">[[app.idle]]</span></small></td><td class="col-proxy">Residential 5<small>GB · 198.51.100.55</small></td><td class="col-st"><span class="st">[[app.idle]]</span></td><td class="col-last">[[app.never]]</td><td class="col-act"><span class="act">[[app.open]]</span><span class="more">⋯</span></td></tr>
+                <tr><td class="nm">Social-PL-06<small><span class="tag">[[app.tagWeek]]</span><span class="st mst">[[app.idle]]</span></small></td><td class="col-proxy">VLESS PL<small>PL · 203.0.113.60</small></td><td class="col-st"><span class="st">[[app.idle]]</span></td><td class="col-last">[[app.never]]</td><td class="col-act"><span class="act">[[app.open]]</span><span class="more">⋯</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="foot"><span>[[app.count]]</span><span><span class="ok">[[app.agent]]</span><span class="ok">[[app.core]]</span></span></div>
         </div>
         <div class="claims" data-claims>
-          <h3>[[app.claims]]</h3>
+          <h3>Shop-US-East-01</h3>
+          <p class="sub">[[app.claims]]</p>
           <dl>
             <div><dt>navigator.platform</dt><dd data-c="platform">MacIntel</dd></div>
             <div><dt>WebGL renderer</dt><dd data-c="gpu">ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)</dd></div>
@@ -445,11 +515,21 @@ xiumbrowser_stop_profile                    <b>ok</b></div>
 
   <section class="s" id="download-{{LANG}}">
     <div class="head"><h2>[[d.h]]</h2><p>[[d.p]]</p></div>
+    <!-- 每张卡片对应一个安装包：data-asset 是脚本在 GitHub 发布里找文件用的平台键。
+         构建时链接指向发布列表；页面加载后换成该平台最新安装包的直链，并写上版本、大小与文件名。
+         找不到时保留发布列表链接，并显示 data-missing 的说明。 -->
     <div class="dlgrid">
-      <div class="card"><h3>macOS</h3><p>[[d.mac]]</p><a class="btn primary" data-release data-word="[[hero.download]]" href="https://github.com/{{REPO}}/releases">[[hero.download]] {{VERSION}}</a></div>
-      <div class="card"><h3>Windows</h3><p>[[d.win]]</p><a class="btn primary" data-release data-word="[[hero.download]]" href="https://github.com/{{REPO}}/releases">[[hero.download]] {{VERSION}}</a></div>
-      <div class="card"><h3>[[d.server]]</h3><p>[[d.servert]]</p><a class="btn ghost" href="https://github.com/{{REPO}}/blob/main/docs/13-self-hosting.md">[[t.cta]]</a></div>
+      <div class="card" data-asset="mac-arm"><h3>macOS <span class="dim">· Apple Silicon</span></h3><span class="yours" hidden>[[d.yours]]</span><p>[[d.mac]]</p>
+        <p class="meta" data-meta data-missing="[[d.missing]]">XiumBrowser_{{VERSION}}_aarch64.dmg</p>
+        <a class="btn primary" data-word="[[d.dmg]]" data-releases="[[d.releases]]" href="https://github.com/{{REPO}}/releases">[[d.dmg]]</a></div>
+      <div class="card" data-asset="mac-intel"><h3>macOS <span class="dim">· Intel</span></h3><span class="yours" hidden>[[d.yours]]</span><p>[[d.macIntel]]</p>
+        <p class="meta" data-meta data-missing="[[d.missing]]">XiumBrowser_{{VERSION}}_x64.dmg</p>
+        <a class="btn primary" data-word="[[d.dmg]]" data-releases="[[d.releases]]" href="https://github.com/{{REPO}}/releases">[[d.dmg]]</a></div>
+      <div class="card" data-asset="win"><h3>Windows <span class="dim">· x64</span></h3><span class="yours" hidden>[[d.yours]]</span><p>[[d.win]]</p>
+        <p class="meta" data-meta data-missing="[[d.missing]]">XiumBrowser_{{VERSION}}_x64-setup.exe</p>
+        <a class="btn primary" data-word="[[d.exe]]" data-releases="[[d.releases]]" href="https://github.com/{{REPO}}/releases">[[d.exe]]</a></div>
     </div>
+    <div class="card server"><h3>[[d.server]]</h3><p>[[d.servert]]</p><a class="btn ghost" href="https://github.com/{{REPO}}/blob/main/docs/13-self-hosting.md">[[t.cta]]</a></div>
     <p class="faint" style="margin-top:12px">[[d.linux]]</p>
     <div class="cta">
       <a class="btn ghost" href="https://github.com/{{REPO}}/blob/main/[[d.docs]]">[[d.steps]]</a>
@@ -486,17 +566,43 @@ xiumbrowser_stop_profile                    <b>ok</b></div>
      and first-paint states are the same as the default. */
   var blocks = document.querySelectorAll('.langblock');
   var buttons = document.querySelectorAll('.lang button');
-  function apply(lang) {
+  // 页面上实际有的语言（由构建写出的语言块决定）；记住的值不在其中时回到英文。
+  var known = Array.prototype.map.call(blocks, function (b) { return b.dataset.block; });
+  // <html lang> 用完整标签，让浏览器为中文选对字形与断行。
+  var TAGS = { en: 'en', ru: 'ru', zh: 'zh-CN' };
+  function apply(lang, remember) {
+    if (known.indexOf(lang) < 0) {
+      lang = 'en';
+    }
     blocks.forEach(function (b) { b.hidden = b.dataset.block !== lang; });
     buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.lang === lang)); });
-    document.documentElement.lang = lang;
-    try { localStorage.setItem('xiumbrowser-lang', lang); } catch (e) { /* private window */ }
+    document.documentElement.lang = TAGS[lang] || lang;
+    if (remember) {
+      try { localStorage.setItem('xiumbrowser-lang', lang); } catch (e) { /* private window */ }
+    }
   }
   var stored = null;
   try { stored = localStorage.getItem('xiumbrowser-lang'); } catch (e) { /* ignore */ }
-  apply(stored === 'ru' || stored === 'en' ? stored : 'en');
+  apply(stored || 'en', false);
   buttons.forEach(function (b) {
-    b.addEventListener('click', function () { apply(b.dataset.lang); });
+    b.addEventListener('click', function () {
+      // 切换语言时停在同一段：记下当前段落在视口里的位置，切换后滚回对应语言块的同名段落。
+      var anchor = null, offset = 0;
+      document.querySelectorAll('.langblock:not([hidden]) [id]').forEach(function (el) {
+        var top = el.getBoundingClientRect().top;
+        if (top <= 120 && (anchor === null || top > offset)) {
+          anchor = el; offset = top;
+        }
+      });
+      apply(b.dataset.lang, true);
+      if (anchor) {
+        var twin = document.getElementById(anchor.id.replace(/-[a-z]+$/, '-' + b.dataset.lang));
+        if (twin) {
+          // 立即跳到对应位置：两个语言块是同一段内容，平滑滚动只会让人看到整页滑过。
+          window.scrollTo({ top: window.scrollY + twin.getBoundingClientRect().top - offset, behavior: 'instant' });
+        }
+      }
+    });
   });
 
   /* ---- the catalogue, for the two places that show a profile's claims --
@@ -622,25 +728,94 @@ xiumbrowser_stop_profile                    <b>ok</b></div>
     });
   });
 
-  /* ---- the newest release --------------------------------------------
+  /* ---- the newest release, per platform -------------------------------
      The version built into this page is right at deploy time and wrong the
      moment a release goes out without one. Asked of GitHub at load, and ignored
      on any failure: a landing page that breaks because an API is slow is worse
      than one whose version is a day old. The list rather than /releases/latest,
-     which answered 404 while every release was a pre-release (22.09.2026). */
-  fetch('https://api.github.com/repos/{{REPO}}/releases?per_page=1', { headers: { accept: 'application/vnd.github+json' } })
+     which answered 404 while every release was a pre-release (22.09.2026).
+
+     每个平台各自找「最新一个带有该平台安装包的发布」：macOS 是 DMG（Apple Silicon
+     文件名带 aarch64 / arm64，Intel 带 x64 / x86_64），Windows 是 NSIS 安装程序（.exe）。
+     内核包（xiumbrowser-core-*）、签名与校验文件不算。某个平台暂时没有安装包时，
+     按钮保留发布列表链接，并写明原因，不把访客带到别的平台的文件。 */
+  var MATCH = {
+    'mac-arm': function (n) { return /\.dmg$/i.test(n) && /(aarch64|arm64)/i.test(n); },
+    'mac-intel': function (n) { return /\.dmg$/i.test(n) && /(x64|x86_64|intel)/i.test(n) && !/(aarch64|arm64)/i.test(n); },
+    'win': function (n) { return /\.exe$/i.test(n) && !/core/i.test(n); }
+  };
+  function megabytes(bytes) {
+    return Math.round(bytes / 1048576) + ' MB';
+  }
+  function versionOf(rel) {
+    var tag = String(rel.tag_name || '').replace(/^v/, '');
+    return /^\d+\.\d+\.\d+/.test(tag) ? tag : null;
+  }
+  fetch('https://api.github.com/repos/{{REPO}}/releases?per_page=10', { headers: { accept: 'application/vnd.github+json' } })
     .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
     .then(function (list) {
-      var rel = Array.isArray(list) && list[0];
-      if (!rel) return;
-      var tag = String(rel.tag_name || '').replace(/^v/, '');
-      if (!/^\d+\.\d+\.\d+/.test(tag)) return;
-      document.querySelectorAll('[data-release]').forEach(function (a) {
-        a.href = rel.html_url;
-        if (a.dataset.word) a.textContent = a.dataset.word + ' ' + tag;
+      if (!Array.isArray(list) || !list.length) {
+        return;
+      }
+      var newest = versionOf(list[0]);
+      if (newest) {
+        document.querySelectorAll('[data-latest]').forEach(function (a) { a.textContent = a.dataset.word + ' ' + newest; });
+      }
+      document.querySelectorAll('[data-asset]').forEach(function (card) {
+        var want = MATCH[card.dataset.asset];
+        var meta = card.querySelector('[data-meta]');
+        var found = null;
+        for (var i = 0; i < list.length && !found; i++) {
+          var tag = versionOf(list[i]);
+          if (!tag || list[i].draft) {
+            continue;
+          }
+          (list[i].assets || []).forEach(function (asset) {
+            if (!found && want(asset.name)) {
+              found = { asset: asset, tag: tag };
+            }
+          });
+        }
+        var btn = card.querySelector('.btn');
+        if (found) {
+          btn.href = found.asset.browser_download_url;
+          btn.textContent = btn.dataset.word + ' ' + found.tag;
+          meta.textContent = found.tag + ' · ' + megabytes(found.asset.size) + ' · ' + found.asset.name;
+          meta.classList.remove('missing');
+        } else {
+          // 没有这个平台的安装包：按钮降为次级样式并改名为「全部发布」，不冒充下载。
+          meta.textContent = meta.dataset.missing;
+          meta.classList.add('missing');
+          btn.classList.remove('primary');
+          btn.classList.add('ghost');
+          btn.textContent = btn.dataset.releases;
+        }
       });
     })
     .catch(function () { /* the built-in links stay */ });
+
+  /* ---- which card is this computer's ---------------------------------
+     只在能确定时标记：Windows 看平台；Mac 需要 Chromium 系浏览器报告的 CPU 架构
+     （userAgentData 的高熵值，只在本页读取，不发往任何地方）。Safari 与 Firefox
+     不报告架构，此时两张 macOS 卡片都不标记，由访客自己选。 */
+  function mark(key) {
+    document.querySelectorAll('[data-asset="' + key + '"]').forEach(function (card) {
+      card.classList.add('mine');
+      card.querySelector('.yours').hidden = false;
+    });
+  }
+  var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  if (/^Win/i.test(plat) && !/ARM/i.test(navigator.userAgent)) {
+    mark('win');
+  } else if (/Mac/i.test(plat) && !/iPhone|iPad/.test(navigator.userAgent) && navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture']).then(function (v) {
+      if (v.architecture === 'arm') {
+        mark('mac-arm');
+      } else if (v.architecture === 'x86') {
+        mark('mac-intel');
+      }
+    }).catch(function () { /* 不标记 */ });
+  }
 })();
 </script>
 </body>
