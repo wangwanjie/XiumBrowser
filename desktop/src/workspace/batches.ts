@@ -26,6 +26,9 @@ export interface BatchItem {
   error?: string;
   /** 实际派发次数：已完成的项不会再被派发（A10「前两项只打开一次」）。 */
   runs: number;
+  /** 失败的分组（代理检测：超时、凭据不可读、权限、检测服务不可用……，docs/27b §2 R6），
+   *  活动面板按组汇总。缺省为未分组。 */
+  group?: string;
 }
 
 export interface Batch {
@@ -99,7 +102,7 @@ function dedupe<T extends { key: string }>(list: T[]): T[] {
   });
 }
 
-export function setItem(b: Batch, key: string, patch: Partial<Pick<BatchItem, "status" | "error">>, now: number): Batch {
+export function setItem(b: Batch, key: string, patch: Partial<Pick<BatchItem, "status" | "error" | "group">>, now: number): Batch {
   return {
     ...b,
     updatedAt: now,
@@ -111,6 +114,7 @@ export function setItem(b: Batch, key: string, patch: Partial<Pick<BatchItem, "s
       if (patch.status === "running") {
         next.runs = it.runs + 1;
         delete next.error;
+        delete next.group;
       }
       return next;
     }),
@@ -138,7 +142,7 @@ export function runnable(b: Batch, mode: RunMode): string[] {
 }
 
 /** 执行一项的结果：成功、失败（带原因）、或轮到时状态已变（跳过，带原因）。 */
-export type ItemOutcome = { ok: true } | { ok: false; error: string; skipped?: boolean };
+export type ItemOutcome = { ok: true } | { ok: false; error: string; skipped?: boolean; group?: string };
 
 export interface RunOptions {
   /** 同时派发的数量；打开 / 关闭为 1（串行），代理检测为 3。 */
@@ -208,9 +212,9 @@ export async function runBatch(
       if (outcome.ok) {
         store.put(setItem(after, key, { status: "done" }, store.now()));
       } else if (outcome.skipped) {
-        store.put(setItem(after, key, { status: "skipped", error: outcome.error }, store.now()));
+        store.put(setItem(after, key, { status: "skipped", error: outcome.error, group: outcome.group }, store.now()));
       } else {
-        store.put(setItem(after, key, { status: "failed", error: outcome.error }, store.now()));
+        store.put(setItem(after, key, { status: "failed", error: outcome.error, group: outcome.group }, store.now()));
         if (opts.pauseOnError) {
           halted = true;
         }
@@ -249,4 +253,15 @@ export function trimHistory(batches: Batch[], max: number): Batch[] {
     }
   }
   return out;
+}
+
+/** 失败项按分组计数（活动面板「超时 3 · 凭据不可读 1」），按数量从多到少。 */
+export function failureGroups(b: Pick<Batch, "items">): { group: string; n: number }[] {
+  const counts = new Map<string, number>();
+  for (const it of b.items) {
+    if (it.status === "failed" && it.group) {
+      counts.set(it.group, (counts.get(it.group) ?? 0) + 1);
+    }
+  }
+  return [...counts].map(([group, n]) => ({ group, n })).sort((a, b) => b.n - a.n || a.group.localeCompare(b.group));
 }
