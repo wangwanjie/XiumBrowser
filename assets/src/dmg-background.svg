@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 660 400" preserveAspectRatio="xMidYMid meet">
+  <!--
+    XiumBrowser 安装盘（DMG）背景，660x400 点，对应 Finder 窗口内容区。
+    由 assets/src/generate-dmg-background.sh 渲染成 1x / 2x 两张 PNG，
+    tools/release/make-dmg.sh 再合成多分辨率 TIFF 放进镜像。
+    图标中心坐标与 make-dmg.sh 里的 APP_X / APPS_X / ICON_Y 一致：
+      XiumBrowser.app (165, 205)，Applications (495, 205)（图标中心，标签在其下方，整体落在卡片中央）；改这里要同步改那里。
+    配色取自 icon.svg：深靛 #12143A、靛蓝 #5B6CFF、青 #2ED3B7、淡靛 #8A93FF。
+  -->
+  <defs>
+    <!-- 底色：极浅的靛蓝渐变 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7F8FF"/>
+      <stop offset="1" stop-color="#ECEFFC"/>
+    </linearGradient>
+    <!-- 两团柔光：左上靛蓝、右下青色，呼应图标的两片切面 -->
+    <radialGradient id="glowIndigo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5B6CFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#5B6CFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2ED3B7" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#2ED3B7" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 拖拽箭头：靛蓝到青色。水平线的包围盒高度为 0，必须用用户坐标，否则渐变失效、线条消失 -->
+    <linearGradient id="arrow" gradientUnits="userSpaceOnUse" x1="282" y1="0" x2="384" y2="0">
+      <stop offset="0" stop-color="#5B6CFF"/>
+      <stop offset="1" stop-color="#2ED3B7"/>
+    </linearGradient>
+    <!-- 落点卡片的描边 -->
+    <linearGradient id="cardStroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#C9CEFF"/>
+      <stop offset="1" stop-color="#BDEFE5"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#12143A" flood-opacity="0.10"/>
+    </filter>
+  </defs>
+
+  <rect width="660" height="400" fill="url(#bg)"/>
+  <circle cx="70" cy="40" r="230" fill="url(#glowIndigo)"/>
+  <circle cx="610" cy="390" r="240" fill="url(#glowCyan)"/>
+
+  <!-- 指纹纹路：与图标同源，压在底层只做纹理 -->
+  <g fill="none" stroke="#5B6CFF" stroke-opacity="0.07" stroke-width="2" stroke-linecap="round">
+    <path d="M 250 420 A 80 80 0 1 1 410 420"/>
+    <path d="M 210 420 A 120 120 0 1 1 450 420"/>
+    <path d="M 170 420 A 160 160 0 1 1 490 420"/>
+    <path d="M 130 420 A 200 200 0 1 1 530 420"/>
+    <path d="M 90 420 A 240 240 0 1 1 570 420"/>
+  </g>
+
+  <!-- 标题区：小号棱镜 X 标志 + 字标 -->
+  <g transform="translate(222 30) scale(0.0469)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="#12143A"/>
+    <path d="M330 300 L420 300 L694 724 L604 724 Z" fill="#5B6CFF"/>
+    <path d="M604 300 L694 300 L420 724 L330 724 Z" fill="#2ED3B7"/>
+    <path d="M512 442 L557 512 L512 582 L467 512 Z" fill="#FFFFFF"/>
+  </g>
+  <text x="274" y="64" font-family="Avenir Next, -apple-system, Helvetica Neue, sans-serif" font-weight="600" font-size="28" letter-spacing="0.2">
+    <tspan fill="#12143A">Xium</tspan><tspan fill="#5B6CFF">Browser</tspan>
+  </text>
+  <text x="330" y="96" text-anchor="middle" font-family="-apple-system, PingFang SC, Helvetica Neue, sans-serif" font-size="13" fill="#4A4F7A">
+    将 XiumBrowser 拖到「应用程序」文件夹即可完成安装
+  </text>
+
+  <!-- 两个落点卡片：左边放应用，右边放 Applications 快捷方式 -->
+  <g filter="url(#cardShadow)">
+    <rect x="75" y="128" width="180" height="186" rx="28" fill="#FFFFFF" fill-opacity="0.78" stroke="url(#cardStroke)" stroke-width="1.5"/>
+    <rect x="405" y="128" width="180" height="186" rx="28" fill="#FFFFFF" fill-opacity="0.78" stroke="url(#cardStroke)" stroke-width="1.5"/>
+  </g>
+
+  <!-- 拖拽箭头：虚线引导 + 实心箭头 -->
+  <g stroke="url(#arrow)" stroke-width="6" stroke-linecap="round" fill="none">
+    <path d="M 282 215 L 366 215" stroke-dasharray="0.1 13"/>
+  </g>
+  <path d="M 362 199 L 384 215 L 362 231" fill="none" stroke="#2ED3B7" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- 底部提示 -->
+  <text x="330" y="364" text-anchor="middle" font-family="-apple-system, Helvetica Neue, sans-serif" font-size="11" fill="#7A7FA6" letter-spacing="0.3">
+    Drag XiumBrowser to Applications to install
+  </text>
+</svg>
