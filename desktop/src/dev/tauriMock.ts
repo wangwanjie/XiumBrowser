@@ -7,7 +7,7 @@
  *  生产构建会把这段代码整体裁掉。数据全部虚构，不连接任何服务。
  *
  *  场景参数：`?mock`（默认混合样本）、`?mock=151`（151 行）、`?mock=shared-fail`、
- *  `?mock=shared-empty`、`?mock=empty`、`?mock=local`（本机模式）。 */
+ *  `?mock=shared-empty`、`?mock=empty`、`?mock=local`（本机模式）；任意纯数字（如 `?mock=2000`）生成该行数。 */
 
 import type { LocalProxy, Profile, Project } from "../api";
 
@@ -53,7 +53,9 @@ function makeRows(n: number): Profile[] {
   return rows;
 }
 
-const rows: Profile[] = scenario === "empty" ? [] : makeRows(scenario === "151" ? 151 : 12);
+// 纯数字场景（149、150、151、2000……）生成对应行数，供虚拟列表阈值与性能验收使用（docs/27 A06）。
+const rowCount = /^\d+$/.test(scenario) ? Math.min(Number(scenario), 20000) : 12;
+const rows: Profile[] = scenario === "empty" ? [] : makeRows(rowCount);
 const shared: Profile[] = scenario === "shared-empty" || scenario === "shared-fail" ? [] : [
   { ...makeRows(2)[1], id: "s-1", origin: "shared", name: "借用店铺-A", project_name: "lender@example.test", permissions: ["view", "launch"] as Profile["permissions"], lock: null, running: false },
 ];
@@ -117,6 +119,20 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     }
     case "check_update":
       return null;
+    // 其他页面的列表命令：名字不以 s / _list 结尾，单独给空数组，避免切页时页面因 null 崩溃。
+    case "all_extensions_with":
+    case "extension_catalogue":
+    case "trash":
+      return [];
+    case "bookmarks_list":
+      return { sets: [] };
+    case "org_members":
+      return {
+        members: [{ user_id: ME.user_id, email: ME.email, role: "owner", public_key: "", has_key: true, joined_at: "2026-12-01T00:00:00Z", is_you: true }],
+        invited: [],
+      };
+    case "grants":
+      return { granted: [], implicit: [] };
     default:
       if (cmd.startsWith("plugin:")) {
         return null;
