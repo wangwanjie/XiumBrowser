@@ -14,6 +14,7 @@ import { InspectorFrame } from "../workspace/Inspector";
 import { DiagnosisSteps } from "../NetworkReport";
 import { Icon } from "../Icon";
 import { CheckCell, RefsCell, fmtTime } from "./ProxyCells";
+import { NodeRoutes } from "../routes/NodeRoutes";
 
 /** 代理检查器（docs/27b §2 R6「检查器」）：沿用 R3 检查器的并排 / 覆盖规则。
  *
@@ -165,8 +166,8 @@ export function ProxyInspector({
           </ul>
         )}
         {refs && hiddenCount(refs) > 0 && <p className="muted small">{t("pxa.hiddenRefs", { n: hiddenCount(refs) })}</p>}
-        {/* 线路（R9）：节点被哪些线路引用。线路功能落地前这里只留位置。 */}
-        <p className="muted small">{t("pxa.routesPending")}</p>
+        {/* 线路（R9）：节点被哪些线路引用。 */}
+        <NodeRoutes proxyId={p.id} origin={origin} />
         <p className="small">
           {/* 「最近相同出口的环境数」与上面的引用数是两个指标；nodes 含本节点，文案写其他节点数。 */}
           {sameExit === null

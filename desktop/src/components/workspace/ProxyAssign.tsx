@@ -2,20 +2,27 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { useEffect, useState } from "react";
-import { api, proxyAssetsApi, type LocalProxy, type Profile } from "../../api";
+import { api, proxyAssetsApi, routesApi, type LocalProxy, type NetworkBinding, type Profile } from "../../api";
 import { useI18n } from "../../i18n";
 import { countryPrefix } from "../../flag";
 import { groupSuffix } from "../../proxyGroups";
 import { isAssignable, recheckAssignments, summarizeRefs, type ProxyOrigin, type RefSummary } from "../../proxyAssets";
 import { Select } from "../Select";
+import { bindBlock, isRoutePlaceholder, profileRouteId } from "../../routes/routeModel";
+import { refreshRoutes, useRouteDirectory } from "../../routes/routeStore";
+
+/** 批量栏下拉里线路项的值前缀（与节点 ID 区分）。 */
+const ROUTE_VALUE = "\u0000route:";
 
 /** 读一次某来源的节点与引用（docs/27b §2 R6）：本机用 agent 聚合，团队用服务端的全组织计数。 */
 async function loadRefs(origin: ProxyOrigin): Promise<{ rows: LocalProxy[]; refs: Map<string, RefSummary>; unreadable: Set<string> }> {
-  const [rows, local, profiles] = await Promise.all([
+  const [all, local, profiles] = await Promise.all([
     api.proxies(origin),
     origin === "local" ? proxyAssetsApi.references().catch(() => null) : Promise.resolve(null),
     api.profiles().catch(() => [] as Profile[]),
   ]);
+  // 线路占位（R9）不是节点：不进入候选，线路另列一组。
+  const rows = all.filter((p) => !isRoutePlaceholder(p));
   const src = { origin, local, profiles };
   return { rows, refs: new Map(rows.map((p) => [p.id, summarizeRefs(p, src)])), unreadable: new Set(local?.unreadable ?? []) };
 }
@@ -47,6 +54,7 @@ export function ProxyAssign({
   onPicked: () => void;
 }) {
   const { t, say } = useI18n();
+  const routeDir = useRouteDirectory();
   const [data, setData] = useState<Awaited<ReturnType<typeof loadRefs>> | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -79,6 +87,19 @@ export function ProxyAssign({
     let n = 0;
     for (const { profile: p, proxyId } of pairs) {
       try {
+        // 线路（R9）：绑定到线路、或把线路环境改回单节点 / 待配置，都只能走 bind_profile_network
+        // （数据库触发器拒绝用保存环境改写线路绑定）。
+        const routeId = proxyId?.startsWith(ROUTE_VALUE) ? proxyId.slice(ROUTE_VALUE.length) : null;
+        if (origin === "local" && (routeId !== null || profileRouteId(p) !== null)) {
+          const binding: NetworkBinding = routeId !== null
+            ? { kind: "route", route_id: routeId }
+            : proxyId
+              ? { kind: "single", proxy_id: proxyId }
+              : { kind: "pending" };
+          await routesApi.bindProfile("local", p.id, binding);
+          n++;
+          continue;
+        }
         await api.saveProfile(origin === "local" ? { ...p, proxy_id: proxyId ?? "", proxy: null } : { ...p, proxy: proxyId ? { id: proxyId } as Profile["proxy"] : null }, p.origin);
         n++;
       } catch (e) {
@@ -119,6 +140,10 @@ export function ProxyAssign({
     } catch (e) {
       setError(say(e));
     } finally {
+      if (origin === "local" && routeDir.support !== "unsupported") {
+        // 线路的引用数随绑定变化。
+        void refreshRoutes();
+      }
       await onDone();
       setBusy(false);
     }
@@ -162,6 +187,20 @@ export function ProxyAssign({
           {usage(x)}
         </option>
       ))}
+      {/* 线路（R9，仅本机、实验打开时）：未通过验证的线路列出原因、不可选。 */}
+      {origin === "local" && routeDir.support === "on" && (routeDir.routes?.length ?? 0) > 0 && (
+        <optgroup label={t("route.group")}>
+          {(routeDir.routes ?? []).map((r) => {
+            const block = bindBlock(r, routeDir.support);
+            return (
+              <option key={r.id} value={`${ROUTE_VALUE}${r.id}`} disabled={block !== null}>
+                {t("route.netRoute", { name: r.name })}
+                {block ? ` · ${t(block)}` : ""}
+              </option>
+            );
+          })}
+        </optgroup>
+      )}
       {/* 团队环境必须有代理：服务端拒绝没有代理的团队环境。 */}
       {origin === "local" && <option value={"\u0000none"}>{t("bar.proxyNone")}</option>}
     </Select>

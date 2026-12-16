@@ -12,6 +12,8 @@ import { useWhenStyle, when } from "../../when";
 import { useInitialFocus, useOverlayLayer } from "../../workspace/overlay";
 import type { InspectorPlacement } from "../../workspace/layout";
 import { Icon } from "../Icon";
+import { profileRouteId } from "../../routes/routeModel";
+import { RouteNetwork } from "../routes/RouteNetwork";
 
 /** 只读检查器（docs/27a §1「检查器」）：点击名称或在名称上按 Enter 打开。
  *
@@ -100,7 +102,18 @@ export function Inspector({
         <dl className="kv inspectorKv">
           <dt>{t("ws.network")}</dt>
           <dd>
-            {p.proxy ? (
+            {profileRouteId(p) !== null ? (
+              <>
+                <RouteNetwork p={p} detail />
+                {onShowProxy && (
+                  <div className="inspectorActions">
+                    <button type="button" className="ghost" onClick={() => onShowProxy(p)}>
+                      {t("route.showRoute")}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : p.proxy ? (
               <>
                 <div className="ellipsis">{p.proxy.name || p.proxy.display}</div>
                 <div className="muted small">

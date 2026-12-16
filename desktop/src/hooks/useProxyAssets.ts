@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, proxyAssetsApi, type LocalProxy, type LocalProxyReferences, type Profile } from "../api";
 import { proxyVersion, summarizeRefs, type ProxyOrigin, type RefSummary } from "../proxyAssets";
+import { isRoutePlaceholder } from "../routes/routeModel";
 
 /** 代理资产页的数据（docs/27b §2 R6）：当前来源的节点、引用聚合、可见环境、钥匙串状态。
  *
@@ -38,7 +39,8 @@ export function useProxyAssets(origin: ProxyOrigin, sessionKey: string, say: (e:
       return;
     }
     if (list.status === "fulfilled") {
-      setRows(list.value);
+      // 线路占位（R9，kind = xbroute）代表一条线路，不是节点：在「线路」页签里管理。
+      setRows(list.value.filter((p) => !isRoutePlaceholder(p)));
       setError(null);
     } else {
       setError(say(list.reason));
