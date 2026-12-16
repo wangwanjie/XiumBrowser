@@ -4701,6 +4701,58 @@ mod exit_check_tests {
     ///
     /// So the test is the negative one. A dead proxy must produce a failure; a
     /// check that succeeds through a port with nothing behind it went direct.
+    /// 桌面端的关闭（detach）：请求发出即返回，列表立即不再报告为打开；
+    /// 条目在进程真正退出前仍在 `running` 里，所以「打开着就拒绝」的判断照旧成立，
+    /// 退出后由后台收尾移出。`sleep` 代替浏览器，SIGHUP 即退出。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_detached_stop_answers_at_once_and_tidies_up_after() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-detach-test-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = super::Agent::new().await.expect("an agent in a scratch home");
+        let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        agent.running.lock().await.insert(
+            "p1".into(),
+            super::Running {
+                child,
+                server: None,
+                profile_key: None,
+                key_generation: None,
+                lock_token: None,
+                heartbeat: None,
+                relay_port: 0,
+                ws_endpoint: None,
+                background: false,
+                closing: None,
+                relay: tokio::spawn(async {}),
+            },
+        );
+
+        let started = std::time::Instant::now();
+        let r = agent
+            .dispatch("profile.stop", serde_json::json!({ "id": "p1", "detach": true }))
+            .await
+            .unwrap();
+        assert_eq!(r["stopped"], true, "{r}");
+        assert_eq!(r["closing"], true, "{r}");
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "the answer waited for the exit");
+
+        // 再点一次关闭：不重复收尾。
+        let again = agent
+            .dispatch("profile.stop", serde_json::json!({ "id": "p1", "detach": true }))
+            .await
+            .unwrap();
+        assert_eq!(again["stopped"], true, "{again}");
+
+        agent.wait_closed("p1").await;
+        assert!(!agent.is_running("p1").await, "the entry should leave once the process is gone");
+        assert!(started.elapsed() < super::CLOSE_TIMEOUT, "a process that exits on SIGHUP was waited out");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
     /// The shell quitting with a profile open must not take the profile's
     /// agent with it: the agent waits for the browser, a shell or launch that
     /// comes back cancels the wait, and once the browser is gone it is idle.
