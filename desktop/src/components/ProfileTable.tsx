@@ -926,7 +926,7 @@ const ProfileRow = memo(function ProfileRow({
         ) : (
           // Not cosmetic: the agent refuses to launch without one, unless this
           // profile has been given permission — and then the row says so.
-          <span className="warn ellipsis cellOne">{p.allow_no_proxy ? t("row.noProxyAllowed") : t("row.noProxy")}</span>
+          <span className="warn ellipsis cellOne">{p.proxy_problem === "missing" ? t("row.proxyMissing") : p.allow_no_proxy ? t("row.noProxyAllowed") : t("row.noProxy")}</span>
         )}
       </td>
     ),

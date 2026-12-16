@@ -5,12 +5,11 @@
  *  纯逻辑（归组、合并、删除影响）在 ../proxyGroups.ts。 */
 
 import { useEffect, useRef, useState } from "react";
-import { api, type LocalProxy, type MihomoRead, type Profile } from "../api";
+import { api, type LocalProxy, type MihomoRead } from "../api";
 import { useI18n } from "../i18n";
 import { IconButton } from "./Icon";
 import {
   UNGROUPED,
-  deleteImpact,
   nodeName,
   planMerge,
   subscriptionHost,
@@ -47,7 +46,8 @@ export function ProxyGroupHeader({
   /** 勾选 / 取消勾选本组当前可见的节点。 */
   onSelect: (ids: string[], on: boolean) => void;
   onCheck: () => void;
-  onUpdate: () => void;
+  /** 更新订阅；手动新建、还没有节点的空分组没有这一项。 */
+  onUpdate?: () => void;
   onRename: () => void;
   onDelete: () => void;
 }) {
@@ -106,9 +106,11 @@ export function ProxyGroupHeader({
             )}
             {grouped && (
               <>
-                <button type="button" className="ghost small" disabled={busy} onClick={onUpdate}>
-                  {t("pg.update")}
-                </button>
+                {onUpdate && (
+                  <button type="button" className="ghost small" disabled={busy} onClick={onUpdate}>
+                    {t("pg.update")}
+                  </button>
+                )}
                 <IconButton icon="pencil" label={t("pg.rename")} disabled={busy} onClick={onRename} />
                 <IconButton icon="trash" danger label={t("pg.delete")} disabled={busy} onClick={onDelete} />
               </>
@@ -125,12 +127,16 @@ export function ProxyGroupHeader({
  *  消失的可选删除（软删除，与单个删除相同）。 */
 export function SubscriptionUpdate({
   group,
-  profiles,
+  origin,
+  impactOf,
   onClose,
   onDone,
 }: {
   group: ProxyGroupView;
-  profiles: Profile[];
+  /** 节点所在的来源（docs/27b §2 R6：代理页可在本机 / 团队间切换），保存与删除都写到这里。 */
+  origin: "local" | "team";
+  /** 删除这些节点的影响：按引用聚合计算（不再按当前项目的环境计数）；引用未知时 profiles 为 null。 */
+  impactOf: (list: LocalProxy[]) => { nodesInUse: number; profiles: number | null };
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -189,7 +195,7 @@ export function SubscriptionUpdate({
         if (!changed && !sourceUrl) {
           continue;
         }
-        await api.saveProxy({ ...updatedProxy(proxy, node), source_url: sourceUrl });
+        await api.saveProxy({ ...updatedProxy(proxy, node), source_url: sourceUrl }, origin);
         count.update++;
       }
       for (const node of plan.add) {
@@ -206,12 +212,12 @@ export function SubscriptionUpdate({
           group_id: group.key,
           group_name: group.name ?? "",
           source_url: sourceUrl,
-        });
+        }, origin);
         count.add++;
       }
       if (removeGone) {
         for (const proxy of plan.gone) {
-          await api.deleteProxy(proxy.id);
+          await api.deleteProxy(proxy.id, origin);
           count.gone++;
         }
       }
@@ -226,7 +232,7 @@ export function SubscriptionUpdate({
   };
 
   const same = plan ? plan.update.filter((u) => !u.changed).length : 0;
-  const goneImpact = plan ? deleteImpact(plan.gone, profiles) : null;
+  const goneImpact = plan ? impactOf(plan.gone) : null;
 
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
@@ -294,7 +300,10 @@ export function SubscriptionUpdate({
                       <input type="checkbox" checked={removeGone} onChange={(e) => setRemoveGone(e.target.checked)} />
                       <span>{t("pg.removeGone", { n: plan.gone.length })}</span>
                     </label>
-                    {removeGone && goneImpact && goneImpact.profiles > 0 && (
+                    {removeGone && goneImpact && goneImpact.profiles === null && (
+                      <p className="warn small">{t("pxa.impactUnknown")}</p>
+                    )}
+                    {removeGone && goneImpact && goneImpact.profiles !== null && goneImpact.profiles > 0 && (
                       <p className="warn small">{t("pg.inUse", { used: goneImpact.nodesInUse, profiles: goneImpact.profiles })}</p>
                     )}
                   </>

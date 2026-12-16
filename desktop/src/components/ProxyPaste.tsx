@@ -20,9 +20,12 @@ type Result = Awaited<ReturnType<typeof api.importProxies>>;
  *  shows its number and what was wrong with it. A silent drop is how someone
  *  later finds profiles pointing at nothing. */
 export function ProxyPaste({
+  origin,
   onClose,
   onSaved,
 }: {
+  /** 保存到哪个来源（代理页当前显示的来源）。缺省按壳的模式。 */
+  origin?: "local" | "team";
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -157,7 +160,7 @@ export function ProxyPaste({
                   setBusy(true);
                   setError(null);
                   try {
-                    setResult(await api.importProxies(text, prefix.trim()));
+                    setResult(await api.importProxies(text, prefix.trim(), origin));
                   } catch (e) {
                     setError(say(e));
                   } finally {

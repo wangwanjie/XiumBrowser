@@ -56,6 +56,8 @@ export type ReasonKey =
   | "row.noLaunchPerm"
   | "row.fixFirst"
   | "row.noProxy"
+  | "row.proxyMissing"
+  | "row.proxyDisabled"
   | "row.verifying"
   | "row.askThem"
   | "row.staleLock";
@@ -164,6 +166,10 @@ export function profileState(p: Profile, ctx: ActionContext): ProfileState {
   }
   // 只对本机来源提前判断：agent 对本机环境的规则是「无代理且未允许直连则拒绝」，
   // 行上的数据足以判断。团队环境的代理由服务器下发，仍以启动时的拒绝为准。
+  // 绑定的代理已删除或停用（R6）：即使允许无代理打开也阻断，agent 启动时同样拒绝。
+  if (p.origin === "local" && p.proxy_problem) {
+    return { ...base, presence: "needsFix", primary: canEdit ? "fix" : "none", reason: p.proxy_problem === "missing" ? "row.proxyMissing" : "row.proxyDisabled" };
+  }
   if (p.origin === "local" && p.proxy === null && !p.allow_no_proxy) {
     return { ...base, presence: "needsFix", primary: canEdit ? "fix" : "none", reason: "row.noProxy" };
   }
@@ -355,4 +361,9 @@ export function reasonText(t: Translate, p: Profile, state: ProfileState): strin
     default:
       return t(state.reason);
   }
+}
+
+/** 这个原因要去代理页签修：缺代理、绑定的代理已删除或停用。 */
+export function needsProxyFix(reason: ReasonKey | undefined): boolean {
+  return reason === "row.noProxy" || reason === "row.proxyMissing" || reason === "row.proxyDisabled";
 }

@@ -18,7 +18,7 @@ import { defaultGroupName, newGroupId } from "../proxyGroups";
  *  一次导入的节点归入同一个分组（默认名：订阅地址的主机名，粘贴则为「粘贴导入 + 时间」），
  *  不同订阅里的同名节点靠分组区分。订阅地址随节点交给 agent 密封保存，供「更新订阅」使用；
  *  团队模式下地址不上服务端。 */
-export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+export function MihomoImport({ origin, onClose, onSaved }: { origin?: "local" | "team"; onClose: () => void; onSaved: () => void }) {
   const { t, say } = useI18n();
   const [source, setSource] = useState("");
   const [read, setRead] = useState<MihomoRead | null>(null);
@@ -76,7 +76,7 @@ export function MihomoImport({ onClose, onSaved }: { onClose: () => void; onSave
           group_id: groupId,
           group_name: groupName,
           source_url: sourceUrl,
-        });
+        }, origin);
         n++;
       }
       setSaved(n);

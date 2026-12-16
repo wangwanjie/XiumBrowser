@@ -1,0 +1,121 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* 代理资产页（docs/27b §2 R6）：来源栏、检测状态徽标、检查器分段、移入分组对话框。
+   只引用令牌变量；随代理页懒加载。 */
+
+.pxaScopeBar {
+  gap: var(--s-2);
+}
+
+.pxaGrid td {
+  vertical-align: top;
+}
+
+.pxaName {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  text-align: start;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.pxaDisabledRow td:not(.checkCol):not(.actions) {
+  opacity: 0.6;
+}
+
+.pxaCheck {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pxaBadge {
+  align-self: flex-start;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-small);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.pxaBadge.ok {
+  color: var(--ok);
+}
+
+.pxaBadge.warn {
+  color: var(--warn);
+}
+
+.pxaBadge.error {
+  color: var(--danger-text);
+  border-color: var(--danger-border);
+}
+
+.inspectorSection {
+  margin: var(--s-4) 0 var(--s-1);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.pxaNames,
+.pxaHistory,
+.pxaLocked {
+  margin: var(--s-1) 0;
+  padding-inline-start: 18px;
+}
+
+.pxaNames li,
+.pxaHistory li {
+  margin: 2px 0;
+}
+
+.pxaReport {
+  margin-top: var(--s-2);
+}
+
+.pxaDanger {
+  margin-top: var(--s-4);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+
+.pxaChoices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: var(--s-2) 0;
+  padding: 0;
+  border: 0;
+}
+
+.pxaChoice {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.pxaNewName {
+  box-sizing: border-box;
+  width: calc(100% - 24px);
+  margin-inline-start: 24px;
+}
+
+/* 活动中心里代理检测失败的分组（超时 3 · 凭据不可读 1 …）。 */
+.batchGroups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  margin: var(--s-1) 0;
+}
+
+.batchGroup {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}

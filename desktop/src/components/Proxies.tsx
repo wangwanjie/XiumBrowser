@@ -1,148 +1,143 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
-import { IconButton } from "./Icon";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type LocalProxy, type Profile } from "../api";
-import { flag } from "../flag";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, proxyAssetsApi, type LocalProxy, type Me, type Shell } from "../api";
 import { useI18n } from "../i18n";
 import { useAsk } from "./Ask";
-import { ProxyForm, addedByMe, proxyLock } from "./ProxyForm";
+import { ProxyForm, proxyLock } from "./ProxyForm";
 import { ProxyPaste } from "./ProxyPaste";
 import { MihomoImport } from "./MihomoImport";
 import { sortRows, useSort } from "../sort";
 import { SortTh } from "./SortTh";
-import { proxyExit, type ProxyAction } from "../proxyAction";
-import { ProxyGroupHeader, SubscriptionUpdate, regrouped } from "./ProxyGroups";
+import { proxyActionKey, proxyExit } from "../proxyAction";
+import { ProxyGroupHeader, SubscriptionUpdate } from "./ProxyGroups";
+import { UNGROUPED, groupKey, groupProxies, loadCollapsed, newGroupId, saveCollapsed, type ProxyGroupView } from "../proxyGroups";
 import {
-  UNGROUPED,
-  deleteImpact,
-  groupKey,
-  groupName,
-  groupProxies,
-  loadCollapsed,
-  newGroupId,
-  saveCollapsed,
-  type ProxyGroupView,
-} from "../proxyGroups";
+  checkView,
+  deletePreview,
+  loadEmptyGroups,
+  planGroupMove,
+  proxyVersion,
+  pruneEmptyGroups,
+  saveEmptyGroups,
+  sameExitProfiles,
+  takeProxyIntent,
+  type CheckScope,
+  type CheckState,
+  type EmptyGroup,
+  type GroupTarget,
+  type ProxyOrigin,
+} from "../proxyAssets";
+import type { ProxyActions } from "../hooks/useProxyActions";
+import { useProxyAssets } from "../hooks/useProxyAssets";
+import { useElementSize, useWindowWidth } from "../hooks/useElementSize";
+import { inspectorPlacement } from "../workspace/layout";
+import { ProxyRow } from "./proxies/ProxyRow";
+import { ProxyToolbar, type RefFilter } from "./proxies/ProxyToolbar";
+import { ProxyInspector } from "./proxies/ProxyInspector";
+import { MoveToGroup } from "./proxies/MoveToGroup";
+import "../styles/proxies.css";
 
 const SORT_KEYS = ["name", "address", "lastSeen", "usedBy"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
-/** 表格列数（勾选、名称、地址、出口、使用数、操作），分组表头横跨全部列。 */
+/** 表格列数（勾选、名称、地址、最近检测、使用情况、操作），分组表头横跨全部列。 */
 const COLUMNS = 6;
 
-/** The proxies this machine knows about.
+/** 代理资产页（docs/27b §2 R6）。
  *
- *  A section rather than a list buried in the profile editor, because an exit
- *  outlives the profile that first needed it: the same residential IP carries
- *  three accounts, and the place to see that is here — the "used by" column is
- *  the one number that matters, since several accounts behind one address is
- *  the oldest farm signal there is. */
+ *  - 来源：本机模式只显示本机；登录团队后可在「本机 / 团队」间切换，从环境进入时继承它的来源；
+ *  - 引用：本机由 agent 按代理 ID 聚合本机全部环境，团队用服务端的全组织计数，
+ *    不再按父级传入的当前项目环境计数；缺失、无权查看、确认为零分开显示；
+ *  - 检测：上次已确认结果与本次运行状态分开，批量检测按「当前筛选 / 已选 / 全部」进入活动中心；
+ *  - 检查器：别名、来源、可否修改、最近检测、引用明细、变更影响、本次会话历史、重新诊断；
+ *  - 删除前预览来源与引用，后端按预览时的引用数复核；本机节点可停用（可恢复）；
+ *  - 分组：选中节点移入已有分组 / 新分组 / 移出分组，只影响显示，不碰环境绑定。 */
 export function Proxies({
-  profiles,
   local,
-  myEmail = null,
-  canCheck,
-  canRotate,
-  onCheckProxy,
-  onRotateProxy,
-  proxyActionFor,
-  onCheckMany,
+  shell,
+  me,
+  proxy,
   onProxySaved,
 }: {
-  profiles: Profile[];
+  /** 壳处于本机模式（未连接团队服务器）。 */
   local: boolean;
-  myEmail?: string | null;
-  canCheck: boolean;
-  canRotate: boolean;
-  onCheckProxy: (proxy: LocalProxy) => Promise<boolean>;
-  onRotateProxy: (proxy: LocalProxy) => Promise<boolean>;
-  proxyActionFor: (proxy: LocalProxy) => ProxyAction | undefined;
-  /** 批量检测交给活动中心（docs/27 R4）；缺省时按原方式在本页逐个检测。 */
-  onCheckMany?: (list: LocalProxy[], onProgress: (done: number, total: number) => void) => Promise<void>;
-  onProxySaved: (id: string) => void;
+  shell: Shell;
+  me: Me | null;
+  proxy: ProxyActions;
+  /** 节点写入之后（保存、删除、停用、移入分组）：旧检测结果作废，刷新代理目录与环境列表
+   *  （删除 / 停用会让引用它的环境变成「网络待修复」）。 */
+  onProxySaved: (origin: ProxyOrigin, id: string) => void;
 }) {
   const { t, say } = useI18n();
   const { ask, dialog } = useAsk();
-  const [rows, setRows] = useState<LocalProxy[]>([]);
+  const myEmail = me?.email ?? null;
+  const canSwitch = !local && me !== null;
+  // 从环境检查器进入：继承那个环境的来源，并直接打开它的代理。
+  const [intent] = useState(() => takeProxyIntent());
+  const [origin, setOrigin] = useState<ProxyOrigin>(() => (intent && (canSwitch || intent.origin === "local") ? intent.origin : local ? "local" : "team"));
+  const sessionKey = `${shell.mode}|${shell.server_url ?? ""}|${me?.org_id ?? ""}|${me?.user_id ?? ""}`;
+  const assets = useProxyAssets(origin, sessionKey, say);
+  const { rows, refs, unreadable } = assets;
+  // 团队节点的检测需要 owner / admin（服务端按权限取凭据）；本机节点总可以检测。
+  const canCheck = origin === "local" || me?.role === "owner" || me?.role === "admin";
+  const canRotate = origin === "local";
+
   const [editing, setEditing] = useState<LocalProxy | null | undefined>(undefined);
   const [pasting, setPasting] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
-  // 分组视图：搜索词、勾选、折叠（折叠状态记在 localStorage，键带版本号）、正在更新订阅的分组。
+  const [note, setNote] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [stateFilter, setStateFilter] = useState<CheckState | "">("");
+  const [refFilter, setRefFilter] = useState<RefFilter>("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed(globalThis.localStorage));
   const [updating, setUpdating] = useState<ProxyGroupView | null>(null);
   const [groupBusy, setGroupBusy] = useState(false);
-
-  /** 检测一批代理：全部、某个分组、或勾选的那些。 */
-  const checkMany = async (from: LocalProxy[]) => {
-    const list = from.filter((proxy) => proxyActionFor(proxy)?.status !== "pending");
-    if (!canCheck || list.length === 0) {
-      return;
-    }
-    setChecking({ done: 0, total: list.length });
-    if (onCheckMany) {
-      // 活动中心记录本批结果；切页后仍可在活动中心查看、只重试失败项。
-      try {
-        await onCheckMany(list, (done, total) => setChecking({ done, total }));
-      } finally {
-        setChecking(null);
-      }
-      await load();
-      return;
-    }
-    let done = 0;
-    // Three at a time: the checker is a third party, and forty simultaneous
-    // requests from one address is how a checker starts refusing.
-    const queue = [...list];
-    const worker = async () => {
-      for (;;) {
-        const p = queue.shift();
-        if (!p) return;
-        await onCheckProxy(p);
-        done++;
-        setChecking({ done, total: list.length });
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
-    setChecking(null);
-    await load();
-  };
-
-  /** Local proxies whose password the keychain will not open now. They read
-   *  back blank, and nothing used to say so: a tester re-typed every one after
-   *  an update (15.10.2026). */
-  const [unreadable, setUnreadable] = useState<string[]>([]);
+  const [emptyGroups, setEmptyGroups] = useState<EmptyGroup[]>(() => loadEmptyGroups(globalThis.localStorage));
+  const [inspectedId, setInspectedId] = useState<string | null>(intent?.proxyId ?? null);
   const [stillLocked, setStillLocked] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  const load = useCallback(async () => {
-    try {
-      const next = await api.proxies();
-      setRows(next);
-      // 已经不存在的代理从勾选里去掉。
-      const alive = new Set(next.map((p) => p.id));
-      setSelected((prev) => new Set([...prev].filter((id) => alive.has(id))));
-      setError(null);
-    } catch (e) {
-      setError(say(e));
-    }
-    if (local) {
-      void api.vaultStatus().then((v) => setUnreadable(v.unreadable), () => {});
-    }
-  }, [local]);
-
+  // 换来源：勾选、检查器、提示全部清空，旧来源的对象不会被带到新来源里操作。
+  const firstOrigin = useRef(true);
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (firstOrigin.current) {
+      firstOrigin.current = false;
+      return;
+    }
+    setSelected(new Set());
+    setInspectedId(null);
+    setNote(null);
+  }, [origin, sessionKey]);
 
-  // Counted once, not once per row per render: forty proxies over two
-  // thousand profiles is eighty thousand comparisons on every sort.
-  const used = new Map<string, number>();
-  for (const p of profiles) if (p.proxy) used.set(p.proxy.id, (used.get(p.proxy.id) ?? 0) + 1);
-  const usedBy = (id: string) => used.get(id) ?? 0;
+  // 已经不存在的代理从勾选里去掉；有节点的空分组不再单独保存。
+  useEffect(() => {
+    const alive = new Set(rows.map((p) => p.id));
+    setSelected((prev) => (([...prev].every((id) => alive.has(id))) ? prev : new Set([...prev].filter((id) => alive.has(id)))));
+    if (assets.loaded) {
+      setEmptyGroups((prev) => {
+        const next = pruneEmptyGroups(prev, { [origin]: rows });
+        if (next.length !== prev.length) {
+          saveEmptyGroups(globalThis.localStorage, next);
+        }
+        return next.length !== prev.length ? next : prev;
+      });
+    }
+    setNow(Date.now());
+  }, [rows, assets.loaded, origin]);
+
+  // 「结果已过期」按时间推进：每分钟重算一次。
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const actionFor = useCallback((p: LocalProxy) => proxy.visibleProxyActions.get(proxyActionKey(origin, p.id)), [proxy.visibleProxyActions, origin]);
+  const lockOf = useCallback((p: LocalProxy) => proxyLock(p, myEmail, t), [myEmail, t]);
+  const views = useMemo(() => new Map(rows.map((p) => [p.id, checkView(p, actionFor(p), unreadable.has(p.id), now)])), [rows, actionFor, unreadable, now]);
 
   const sort = useSort<SortKey>("xiumbrowser.sort.proxies", SORT_KEYS);
   const sortList = (list: LocalProxy[]) => sortRows(list, sort, (p, key) => {
@@ -152,20 +147,69 @@ export function Proxies({
       case "address":
         return [p.host, p.port];
       case "lastSeen": {
-        // Where the exit is: country, then address. After "check all" the
-        // result breaks ties within one exit, faster first, failed last.
-        const action = proxyActionFor(p);
+        // 出口所在：国家、地址；本次检测结果按耗时排，失败的排后面。
+        const action = actionFor(p);
         const exit = proxyExit(action, { country: p.last_country, ip: p.last_ip });
         const check = action?.action === "check" ? action : undefined;
         return [exit?.country, exit?.ip, check?.status === "error" ? Number.MAX_SAFE_INTEGER : check?.ms ?? null];
       }
       case "usedBy":
-        return usedBy(p.id);
+        // 引用未知的排在最后，不当作零。
+        return refs.get(p.id)?.count ?? -1;
     }
   });
-  // 排序只在组内生效；搜索没有命中的分组整个隐藏。
-  const groups = groupProxies(rows, query, sortList);
+
+  // 筛选：检测状态、引用；搜索与分组沿用 proxyGroups。
+  const passes = (p: LocalProxy) => {
+    if (stateFilter && views.get(p.id)?.state !== stateFilter) {
+      return false;
+    }
+    const r = refs.get(p.id);
+    switch (refFilter) {
+      case "inUse":
+        return r?.kind === "some" || r?.kind === "noAccess";
+      case "unused":
+        return r?.kind === "zero";
+      case "unknown":
+        return !r || r.kind === "missing";
+      case "disabled":
+        return !!p.disabled;
+      default:
+        return true;
+    }
+  };
+  const filtering = !!query.trim() || stateFilter !== "" || refFilter !== "";
+  const groups = (() => {
+    const out = groupProxies(rows, query, sortList)
+      .map((g) => ({ ...g, proxies: g.proxies.filter(passes) }))
+      .filter((g) => g.proxies.length > 0 || !filtering);
+    // 手动新建、还没有节点的分组排在已有分组之后、未分组之前。
+    if (!filtering) {
+      const placeholders = emptyGroups
+        .filter((g) => g.origin === origin && !out.some((x) => x.key === g.id))
+        .map((g): ProxyGroupView => ({ key: g.id, name: g.name, sourceHost: null, proxies: [], all: [] }));
+      const at = out.findIndex((g) => g.key === UNGROUPED);
+      out.splice(at < 0 ? out.length : at, 0, ...placeholders);
+    }
+    return out;
+  })();
+  const shownRows = groups.flatMap((g) => g.proxies);
   const chosen = useMemo(() => rows.filter((p) => selected.has(p.id)), [rows, selected]);
+  const inspected = inspectedId ? rows.find((p) => p.id === inspectedId) ?? null : null;
+
+  const selectIds = useCallback((ids: string[], on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (on) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const toggleCollapsed = (key: string) => {
     setCollapsed((prev) => {
@@ -186,182 +230,301 @@ export function Proxies({
     setCollapsed(next);
   };
 
-  const selectIds = (ids: string[], on: boolean) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      for (const id of ids) {
-        if (on) {
-          next.add(id);
-        } else {
-          next.delete(id);
-        }
-      }
-      return next;
-    });
-  };
+  // ── 检测（N06）──
 
-  /** 逐个保存（改名、移入分组），失败时停下并说明已完成多少。 */
+  /** 批量检测：按「来源 + 对象 + 版本」去重，已在活动中心排队或进行中的不再加入；
+   *  逐项派发前核对版本，切页后批次留在活动中心。 */
+  const checkList = async (list: LocalProxy[]) => {
+    if (!canCheck || list.length === 0) {
+      return;
+    }
+    setChecking({ done: 0, total: list.length });
+    setNote(null);
+    try {
+      await proxy.checkMany(list.map((p) => ({ origin, id: p.id, label: p.name, version: proxyVersion(p) })), {
+        onProgress: (done, total) => setChecking({ done, total }),
+        lookup: assets.lookup,
+        onQueued: (r) => {
+          if (r.deduped > 0) {
+            setNote(t("pxa.deduped", { n: r.deduped }));
+          }
+        },
+      });
+    } finally {
+      setChecking(null);
+    }
+    await assets.load();
+  };
+  const checkScope = (scope: CheckScope) => {
+    void checkList(scope === "filtered" ? shownRows : scope === "selected" ? chosen : rows);
+  };
+  const checkOne = useCallback((p: LocalProxy) => {
+    void proxy.runProxyAction("check", origin, p.id).then(() => assets.load());
+  }, [proxy, origin, assets]);
+  const rotateOne = useCallback((p: LocalProxy) => {
+    void proxy.runProxyAction("rotate", "local", p.id).then(() => assets.load());
+  }, [proxy, assets]);
+
+  // ── 分组（只影响显示）──
+
+  /** 逐个保存，失败时停下并说明已完成多少。 */
   const saveEach = async (list: LocalProxy[]) => {
     setGroupBusy(true);
     let n = 0;
     try {
       for (const p of list) {
-        await api.saveProxy(p);
+        await api.saveProxy(p, origin);
         n++;
       }
-      setError(null);
+      assets.setError(null);
     } catch (e) {
-      setError(`${t("pg.doneSome", { n })} ${say(e)}`);
+      assets.setError(`${t("pg.doneSome", { n })} ${say(e)}`);
     } finally {
       setGroupBusy(false);
-      await load();
+      await assets.load();
     }
   };
 
-  /** 删除一批代理（软删除，与单个删除相同）。确认框里列出影响：多少节点、
-   *  其中多少正被使用、引用它们的环境数。 */
+  const groupChoices = useMemo(() => {
+    const seen = new Map<string, { id: string; name: string; count: number }>();
+    for (const p of rows) {
+      const key = groupKey(p);
+      if (key === UNGROUPED) {
+        continue;
+      }
+      const g = seen.get(key) ?? { id: key, name: p.group_name?.trim() || t("pg.unnamed"), count: 0 };
+      g.count++;
+      seen.set(key, g);
+    }
+    for (const g of emptyGroups) {
+      if (g.origin === origin && !seen.has(g.id)) {
+        seen.set(g.id, { id: g.id, name: g.name, count: 0 });
+      }
+    }
+    return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  }, [rows, emptyGroups, origin, t]);
+
+  const applyMove = async (target: GroupTarget) => {
+    const plan = planGroupMove(chosen, target, rows, lockOf);
+    setMoving(false);
+    await saveEach(plan.moves);
+    // 移完清除勾选：下一次操作从新的选择开始，不会把这一批又带进去。
+    setSelected(new Set());
+    setNote(plan.locked.length > 0
+      ? t("pxa.movedSkipped", { n: plan.moves.length, locked: plan.locked.length, names: plan.locked.slice(0, 5).map((x) => x.proxy.name).join("、") })
+      : t("pxa.moved", { n: plan.moves.length }));
+  };
+
+  const newGroup = async () => {
+    const name = (await ask({ title: t("pxa.newGroup"), detail: t("pxa.newGroupHint"), placeholder: t("pg.groupName"), confirmLabel: t("ui.create") }))?.trim();
+    if (!name) {
+      return;
+    }
+    if (groupChoices.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+      setNote(t("pxa.groupExists", { name }));
+      return;
+    }
+    const next = [...emptyGroups, { origin, id: newGroupId(), name }];
+    saveEmptyGroups(globalThis.localStorage, next);
+    setEmptyGroups(next);
+  };
+
+  const renameGroup = async (group: ProxyGroupView) => {
+    const name = (await ask({ title: t("pg.rename"), placeholder: t("pg.groupName"), initial: group.name ?? "", confirmLabel: t("pg.renameConfirm") }))?.trim();
+    if (!name || name === group.name) {
+      return;
+    }
+    if (group.all.length === 0) {
+      // 空分组只在本机界面里，直接改名。
+      const next = emptyGroups.map((g) => (g.id === group.key ? { ...g, name } : g));
+      saveEmptyGroups(globalThis.localStorage, next);
+      setEmptyGroups(next);
+      return;
+    }
+    const plan = planGroupMove(group.all, { kind: "existing", id: group.key, name }, rows, lockOf);
+    await saveEach(plan.moves);
+    if (plan.locked.length > 0) {
+      setNote(t("pxa.movedSkipped", { n: plan.moves.length, locked: plan.locked.length, names: plan.locked.slice(0, 5).map((x) => x.proxy.name).join("、") }));
+    }
+  };
+
+  // ── 删除与停用（N07）──
+
+  /** 删除前预览来源与引用；后端按预览时的引用数复核，数量变了就不删并列出。 */
   const deleteMany = async (list: LocalProxy[], title: string) => {
     if (list.length === 0) {
       return;
     }
-    const impact = deleteImpact(list, profiles);
-    const detail = [
-      t("pg.deleteDetail", { n: impact.nodes }),
-      impact.profiles > 0 ? t("pg.inUse", { used: impact.nodesInUse, profiles: impact.profiles }) : "",
-    ].filter(Boolean).join(" ");
-    const go = await ask({ title, detail, confirmLabel: t("ui.delete"), danger: true });
+    const preview = deletePreview(list, refs, lockOf);
+    const source = origin === "local" ? t("ws.sourceLocal") : t("ws.sourceTeam");
+    const parts = [t("pxa.delSource", { source, n: preview.nodes })];
+    if (preview.profiles !== null && preview.profiles > 0) {
+      parts.push(t("pxa.delInUse", { used: preview.nodesInUse, n: preview.profiles, names: preview.names.slice(0, 5).join("、") || "—" }));
+    }
+    if (preview.running > 0) {
+      parts.push(t("pxa.delRunning", { n: preview.running }));
+    }
+    if (preview.unknown > 0) {
+      parts.push(t("pxa.delUnknown", { n: preview.unknown }));
+    }
+    if (preview.trashed > 0) {
+      parts.push(t("pxa.delTrashed", { n: preview.trashed }));
+    }
+    if (preview.locked.length > 0) {
+      parts.push(t("pxa.delLocked", { n: preview.locked.length }));
+    }
+    if (preview.nodes === 0) {
+      setNote(parts.slice(-1)[0] ?? null);
+      return;
+    }
+    if (origin === "local") {
+      parts.push(t("pxa.delOrDisable"));
+    }
+    const go = await ask({ title, detail: parts.join(" "), confirmLabel: t("ui.delete"), danger: true });
     if (go === null) {
       return;
     }
     setGroupBusy(true);
+    const failed: string[] = [];
     let n = 0;
-    try {
-      for (const p of list) {
-        await api.deleteProxy(p.id);
+    for (const x of preview.targets) {
+      try {
+        await proxyAssetsApi.deleteProxy(x.proxy.id, origin, x.expect);
         n++;
+      } catch (e) {
+        failed.push(`${x.proxy.name}（${say(e)}）`);
       }
-      setError(null);
+    }
+    setGroupBusy(false);
+    setSelected(new Set());
+    if (inspectedId && preview.targets.some((x) => x.proxy.id === inspectedId) && failed.length === 0) {
+      setInspectedId(null);
+    }
+    setNote(failed.length > 0 ? t("pxa.delPartial", { n, list: failed.join("；") }) : t("pxa.deleted", { n }));
+    for (const x of preview.targets) {
+      onProxySaved(origin, x.proxy.id);
+    }
+    await assets.load();
+  };
+
+  const toggleDisabled = async (list: LocalProxy[], disable: boolean) => {
+    const targets = list.filter((p) => !!p.disabled !== disable && lockOf(p) === null);
+    if (targets.length === 0) {
+      return;
+    }
+    if (disable) {
+      const n = targets.reduce((sum, p) => sum + (refs.get(p.id)?.count ?? 0), 0);
+      const running = targets.reduce((sum, p) => sum + (refs.get(p.id)?.running ?? 0), 0);
+      const go = await ask({ title: t("pxa.disableTitle", { n: targets.length }), detail: t("pxa.disableDetail", { n, running }), confirmLabel: t("pxa.disable") });
+      if (go === null) {
+        return;
+      }
+    }
+    setGroupBusy(true);
+    try {
+      for (const p of targets) {
+        await proxyAssetsApi.setDisabled(p.id, disable);
+        onProxySaved(origin, p.id);
+      }
+      assets.setError(null);
     } catch (e) {
-      setError(`${t("pg.doneSome", { n })} ${say(e)}`);
+      assets.setError(say(e));
     } finally {
       setGroupBusy(false);
-      await load();
+      await assets.load();
     }
   };
 
-  const renameGroup = async (group: ProxyGroupView) => {
-    const name = await ask({
-      title: t("pg.rename"),
-      placeholder: t("pg.groupName"),
-      initial: group.name ?? "",
-      confirmLabel: t("pg.renameConfirm"),
-    });
-    if (name === null || name === group.name) {
-      return;
-    }
-    await saveEach(group.all.map((p) => regrouped(p, group.key, name)));
-  };
-
-  /** 勾选的代理移入分组：输入已有分组的名称就并入它，新名称就新建一个分组。 */
-  const moveSelected = async () => {
-    const name = await ask({
-      title: t("pg.moveTo"),
-      detail: t("pg.moveHint"),
-      placeholder: t("pg.groupName"),
-      confirmLabel: t("pg.moveConfirm"),
-    });
-    if (name === null) {
-      return;
-    }
-    const existing = rows.find((p) => groupKey(p) !== UNGROUPED && groupName(p) === name);
-    const id = existing ? groupKey(existing) : newGroupId();
-    await saveEach(chosen.map((p) => regrouped(p, id, name)));
-  };
+  // ── 检查器位置：与环境页同一规则（docs/27a §1）──
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodySize = useElementSize(bodyRef);
+  const windowWidth = useWindowWidth();
+  const onInspect = useCallback((p: LocalProxy) => setInspectedId((id) => (id === p.id ? null : p.id)), []);
+  const onDeleteOne = (p: LocalProxy) => void deleteMany([p], t("row.delete"));
+  const busy = checking !== null || groupBusy;
 
   return (
     <>
       {dialog}
-      <div className="toolbar">
-        <button className="primary" onClick={() => setEditing(null)}>
-          {t("px.newOne")}
-        </button>
-        <button onClick={() => setPasting(true)}>{t("pp.paste")}</button>
-        <button onClick={() => setSubscribing(true)}>{t("mh.importButton")}</button>
-        {canCheck && rows.length > 0 && (
-          <button className="ghost" disabled={checking !== null} onClick={() => void checkMany(rows)}>
-            {checking ? t("px.checkingN", { done: checking.done, total: checking.total }) : t("px.checkAll", { n: rows.length })}
-          </button>
-        )}
-        {!checking && rows.some((p) => proxyActionFor(p)?.action === "check") && (
-          <span className="muted small">
-            {t("px.checkSummary", {
-              ok: rows.filter((p) => proxyActionFor(p)?.action === "check" && proxyActionFor(p)?.status === "ok").length,
-              bad: rows.filter((p) => proxyActionFor(p)?.action === "check" && proxyActionFor(p)?.status === "error").length,
-            })}
-          </span>
-        )}
-        <div className="spacer" />
-        {rows.length > 0 && (
-          <>
-            <input
-              className="search"
-              type="search"
-              placeholder={t("pg.search")}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <button className="ghost" onClick={() => setAllCollapsed(collapsed.size < groups.length)}>
-              {collapsed.size < groups.length ? t("pg.collapseAll") : t("pg.expandAll")}
-            </button>
-          </>
-        )}
-        <IconButton icon="refresh" label={t("bar.refresh")} onClick={() => void load()} />
-        {/* 勾选后的操作单独占一行，放在工具栏里（.bulk 依赖工具栏的换行布局）。 */}
-        {chosen.length > 0 && (
-          <div className="bulk">
+      <ProxyToolbar
+        origin={origin}
+        canSwitch={canSwitch}
+        onOrigin={setOrigin}
+        total={rows.length}
+        shown={shownRows.length}
+        checking={checking}
+        canCheck={canCheck}
+        query={query}
+        onQuery={setQuery}
+        stateFilter={stateFilter}
+        onStateFilter={setStateFilter}
+        refFilter={refFilter}
+        onRefFilter={setRefFilter}
+        allCollapsed={collapsed.size >= groups.length && groups.length > 0}
+        onCollapseAll={() => setAllCollapsed(collapsed.size < groups.length)}
+        onNew={() => setEditing(null)}
+        onPaste={() => setPasting(true)}
+        onImport={() => setSubscribing(true)}
+        onNewGroup={() => void newGroup()}
+        onCheck={checkScope}
+        onRefresh={() => void assets.load()}
+      />
+      {chosen.length > 0 && (
+        <div className="toolbar">
+          <div className="bulk" data-pxa-bulk>
             <span className="muted small">{t("bar.selected", { n: chosen.length })}</span>
             <button className="ghost" onClick={() => setSelected(new Set())}>
               {t("bar.clearSelection")}
             </button>
             <span className="bulkGap" />
             {canCheck && (
-              <button disabled={checking !== null || groupBusy} onClick={() => void checkMany(chosen)}>
+              <button disabled={busy} data-scope="selected" onClick={() => checkScope("selected")}>
                 {t("pg.checkSelected", { n: chosen.length })}
               </button>
             )}
-            <button disabled={groupBusy} onClick={() => void moveSelected()}>
+            <button disabled={busy} onClick={() => setMoving(true)}>
               {t("pg.moveTo")}
             </button>
             {chosen.some((p) => groupKey(p) !== UNGROUPED) && (
-              <button
-                disabled={groupBusy}
-                onClick={() => void saveEach(chosen.filter((p) => groupKey(p) !== UNGROUPED).map((p) => regrouped(p, "", "")))}
-              >
+              <button disabled={busy} onClick={() => void applyMove({ kind: "none" })}>
                 {t("pg.ungroup")}
               </button>
             )}
-            <button
-              className="danger bulkDelete"
-              disabled={groupBusy}
-              onClick={() => void deleteMany(chosen.filter((p) => proxyLock(p, myEmail, t) === null), t("pg.deleteSelected", { n: chosen.length }))}
-            >
+            {origin === "local" && chosen.some((p) => !p.disabled) && (
+              <button disabled={busy} onClick={() => void toggleDisabled(chosen, true)}>
+                {t("pxa.disable")}
+              </button>
+            )}
+            {origin === "local" && chosen.some((p) => p.disabled) && (
+              <button disabled={busy} onClick={() => void toggleDisabled(chosen, false)}>
+                {t("pxa.enable")}
+              </button>
+            )}
+            <button className="danger bulkDelete" disabled={busy} onClick={() => void deleteMany(chosen, t("pg.deleteSelected", { n: chosen.length }))}>
               {t("pg.deleteSelected", { n: chosen.length })}
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {error && <div className="notice warnBar">{error}</div>}
-      {unreadable.length > 0 && (
+      {assets.error && <div className="notice warnBar">{assets.error}</div>}
+      {note && (
+        <div className="notice" role="status">
+          {note}{" "}
+          <button className="linky" onClick={() => setNote(null)}>{t("ui.close")}</button>
+        </div>
+      )}
+      {assets.refsMissing && <div className="notice warnBar">{t("pxa.refsMissingAll")}</div>}
+      {assets.vaultNames.length > 0 && (
         <div className="notice warnBar">
-          {t("px.vaultUnreadable", { n: unreadable.length, list: unreadable.join(", ") })}
+          {t("px.vaultUnreadable", { n: assets.vaultNames.length, list: assets.vaultNames.join(", ") })}
           {stillLocked && <> {t("px.vaultStillLocked")}</>}{" "}
           <button
             className="linky"
             onClick={async () => {
               const v = await api.vaultStatus(true).catch(() => null);
               setStillLocked(v !== null && v.unreadable.length > 0);
-              await load();
+              await assets.load();
             }}
           >
             {t("px.vaultRetry")}
@@ -369,198 +532,148 @@ export function Proxies({
         </div>
       )}
 
-      <div className="tableWrap">
-        {rows.length === 0 ? (
-          <div className="pad">
-            <p className="empty">{t("px.none")}</p>
-          </div>
-        ) : (
-          <table className="grid">
-            <thead>
-              <tr>
-                <th className="checkCol" aria-label={t("pg.select")} />
-                <SortTh k="name" sort={sort}>{t("px.label")}</SortTh>
-                <SortTh k="address" sort={sort}>{t("px.address")}</SortTh>
-                <SortTh k="lastSeen" sort={sort}>{t("px.lastSeen")}</SortTh>
-                <SortTh k="usedBy" sort={sort} first="desc">{t("px.usedBy")}</SortTh>
-                <th />
-              </tr>
-            </thead>
-            {groups.length === 0 && (
-              <tbody>
+      <div className="viewBody" ref={bodyRef}>
+        <div className="tableWrap">
+          {!assets.loaded ? (
+            <div className="pad">
+              <p className="muted">{t("pxa.loading")}</p>
+            </div>
+          ) : rows.length === 0 && groups.length === 0 ? (
+            <div className="pad">
+              <p className="empty">{t("px.none")}</p>
+            </div>
+          ) : (
+            <table className="grid pxaGrid">
+              <thead>
                 <tr>
-                  <td colSpan={COLUMNS} className="muted">{t("pg.noMatch")}</td>
+                  <th className="checkCol" aria-label={t("pg.select")} />
+                  <SortTh k="name" sort={sort}>{t("px.label")}</SortTh>
+                  <SortTh k="address" sort={sort}>{t("px.address")}</SortTh>
+                  <SortTh k="lastSeen" sort={sort}>{t("pxa.latestCheck")}</SortTh>
+                  <SortTh k="usedBy" sort={sort} first="desc">
+                    <span title={origin === "local" ? t("pxa.scopeMachine") : t("pxa.scopeOrg")}>{t("pxa.usage")}</span>
+                  </SortTh>
+                  <th />
                 </tr>
-              </tbody>
-            )}
-            {groups.map((group) => {
-              // 有搜索词时一律展开，免得命中的节点藏在折叠的分组里。
-              const folded = collapsed.has(group.key) && !query.trim();
-              return (
-                <tbody key={group.key || "\u0000ungrouped"}>
-                  <ProxyGroupHeader
-                    group={group}
-                    colSpan={COLUMNS}
-                    collapsed={folded}
-                    selected={selected}
-                    query={query}
-                    busy={groupBusy || checking !== null}
-                    canCheck={canCheck}
-                    onToggle={() => toggleCollapsed(group.key)}
-                    onSelect={selectIds}
-                    onCheck={() => void checkMany(group.all)}
-                    onUpdate={() => setUpdating(group)}
-                    onRename={() => void renameGroup(group)}
-                    onDelete={() => void deleteMany(
-                      group.all.filter((p) => proxyLock(p, myEmail, t) === null),
-                      t("pg.deleteNamed", { name: group.name ?? "" }),
-                    )}
-                  />
-                  {!folded && group.proxies.map((p) => {
-                    const action = proxyActionFor(p);
-                    const check = action?.action === "check" ? action : undefined;
-                    const rotation = action?.action === "rotate" ? action : undefined;
-                    const exit = proxyExit(action, { ip: p.last_ip, country: p.last_country });
-                    const checkLabel = check?.status === "pending" ? t("px.checking") : t("px.check");
-                    const checkTitle = check?.status === "ok"
-                      ? t("px.checkOk", { ms: check.ms ?? 0 })
-                      : check?.status === "error"
-                        ? check.error ?? t("px.checkBad")
-                        : checkLabel;
-                    const rotationLabel = rotation?.status === "pending" ? t("px.rotating") : t("px.rotateNow");
-                    const rotationTitle = rotation?.status === "error"
-                        ? rotation.error ?? t("px.rotateFailed")
-                        : rotationLabel;
-                    const locked = proxyLock(p, myEmail, t);
-                    return (
-                    <tr key={p.id}>
-                      <td className="checkCol">
-                        <input
-                          type="checkbox"
-                          checked={selected.has(p.id)}
-                          aria-label={p.name}
-                          onChange={(e) => selectIds([p.id], e.target.checked)}
-                        />
-                      </td>
-                      <td>
-                        <div className="name">{p.name}</div>
-                        <div className="muted small">
-                          {p.kind}
-                          {p.added_by && <> · {addedByMe(p, myEmail) ? t("px.addedByYou") : t("px.addedBy", { who: p.added_by })}</>}
-                        </div>
-                      </td>
-                      <td className="mono">
-                        {p.host}:{p.port}
-                        {p.username && <div className="muted small">{p.username}</div>}
-                      </td>
-                      <td className="muted small">
-                        {exit?.ip ?? "—"}
-                        {exit?.country && (
-                          <>
-                            {" · "}
-                            <span className="flag">{flag(exit.country)}</span> {exit.country}
-                          </>
-                        )}
-                        {check?.status === "pending" && check.afterRotation && <div>{t("px.checking")}</div>}
-                        {check?.status === "error" && check.afterRotation && <div className="warn">{t("px.exitUnconfirmed")}</div>}
-                        {check?.status === "ok" && <div className="ok">{t("px.checkOk", { ms: check.ms ?? 0 })}</div>}
-                        {check?.checkerCountry && <div title={t("px.serverInWhy")}>{t("px.serverIn", { country: check.checkerCountry })}</div>}
-                        {check?.checkerTimezone && <div title={t("px.checkerZoneWhy")}>{t("px.checkerZone", { tz: check.checkerTimezone })}</div>}
-                        {check?.status === "error" && (
-                          <div className="warn" title={check.error}>
-                            {t(check.errorCode === "noIp" ? "px.checkNoIp" : "px.checkBad")}
-                          </div>
-                        )}
-                        {rotation?.status === "error" && <div className="warn" title={rotation.error}>{rotation.error ?? t("px.rotateFailed")}</div>}
-                      </td>
-                      <td className="muted">
-                        {usedBy(p.id) === 0 ? "—" : t("px.usedByN", { n: usedBy(p.id) })}
-                      </td>
-                      <td className="actions">
-                        <div>
-                          {/* The same two icons a profile row has, in the same
-                              places: one table's pencil is every table's pencil. */}
-                          {canCheck && (
-                            <IconButton
-                              icon="probe"
-                              label={checkLabel}
-                              title={checkTitle}
-                              disabled={checking !== null || action?.status === "pending"}
-                              onClick={() => void onCheckProxy(p)}
-                            />
-                          )}
-                          {canRotate && !!p.rotate_url && locked === null && (
-                            <IconButton
-                              icon="refresh"
-                              label={rotationLabel}
-                              title={rotationTitle}
-                              disabled={checking !== null || action?.status === "pending"}
-                              onClick={() => void onRotateProxy(p)}
-                            />
-                          )}
-                          <IconButton icon="pencil" label={t("row.edit")} onClick={() => setEditing(p)} />
-                          <IconButton
-                            icon="trash"
-                            danger
-                            label={t("row.delete")}
-                            title={locked ?? undefined}
-                            disabled={locked !== null}
-                            onClick={async () => {
-                              const go = await ask({
-                                title: t("row.delete"),
-                                detail: t("px.confirmDelete", { name: p.name }),
-                                confirmLabel: t("ui.delete"),
-                                danger: true,
-                              });
-                              if (go === null) return;
-                              try {
-                                await api.deleteProxy(p.id);
-                              } catch (e) {
-                                setError(say(e));
-                              }
-                              await load();
-                            }}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                    );
-                  })}
+              </thead>
+              {groups.length === 0 && (
+                <tbody>
+                  <tr>
+                    <td colSpan={COLUMNS} className="muted">{t("pg.noMatch")}</td>
+                  </tr>
                 </tbody>
-              );
-            })}
-          </table>
+              )}
+              {groups.map((group) => {
+                // 有搜索或筛选时一律展开，免得命中的节点藏在折叠的分组里。
+                const folded = collapsed.has(group.key) && !filtering;
+                const empty = group.all.length === 0;
+                return (
+                  <tbody key={group.key || "\u0000ungrouped"}>
+                    <ProxyGroupHeader
+                      group={group}
+                      colSpan={COLUMNS}
+                      collapsed={folded}
+                      selected={selected}
+                      query={query}
+                      busy={busy}
+                      canCheck={canCheck && !empty}
+                      onToggle={() => toggleCollapsed(group.key)}
+                      onSelect={selectIds}
+                      onCheck={() => void checkList(group.all)}
+                      onUpdate={empty ? undefined : () => setUpdating(group)}
+                      onRename={() => void renameGroup(group)}
+                      onDelete={() => {
+                        if (empty) {
+                          const next = emptyGroups.filter((g) => g.id !== group.key);
+                          saveEmptyGroups(globalThis.localStorage, next);
+                          setEmptyGroups(next);
+                          return;
+                        }
+                        void deleteMany(group.all, t("pg.deleteNamed", { name: group.name ?? "" }));
+                      }}
+                    />
+                    {!folded && empty && (
+                      <tr>
+                        <td colSpan={COLUMNS} className="muted small">{t("pxa.emptyGroup")}</td>
+                      </tr>
+                    )}
+                    {!folded && group.proxies.map((p) => (
+                      <ProxyRow
+                        key={p.id}
+                        p={p}
+                        view={views.get(p.id)!}
+                        action={actionFor(p)}
+                        refs={refs.get(p.id)}
+                        selected={selected.has(p.id)}
+                        inspected={inspectedId === p.id}
+                        locked={lockOf(p)}
+                        myEmail={myEmail}
+                        canCheck={canCheck}
+                        canRotate={canRotate}
+                        busy={busy}
+                        onSelect={(id, on) => selectIds([id], on)}
+                        onInspect={onInspect}
+                        onCheck={checkOne}
+                        onRotate={rotateOne}
+                        onEdit={setEditing}
+                        onDelete={onDeleteOne}
+                      />
+                    ))}
+                  </tbody>
+                );
+              })}
+            </table>
+          )}
+        </div>
+        {inspected && (
+          <ProxyInspector
+            proxy={inspected}
+            origin={origin}
+            placement={inspectorPlacement(bodySize.width, windowWidth)}
+            view={views.get(inspected.id)!}
+            refs={refs.get(inspected.id)}
+            sameExit={sameExitProfiles(inspected, rows, refs)}
+            history={proxy.history.get(proxyActionKey(origin, inspected.id)) ?? []}
+            locked={lockOf(inspected)}
+            canCheck={canCheck}
+            onClose={() => setInspectedId(null)}
+            onCheck={() => checkOne(inspected)}
+            onEdit={() => setEditing(inspected)}
+            onDelete={() => void deleteMany([inspected], t("row.delete"))}
+            onToggleDisabled={origin === "local" ? () => void toggleDisabled([inspected], !inspected.disabled) : undefined}
+            onDiagnosed={(rec) => proxy.recordDiagnosis(origin, inspected.id, rec)}
+          />
         )}
       </div>
 
       {editing !== undefined && (
         <ProxyForm
           editing={editing}
-          origin={local ? "local" : "team"}
+          origin={origin}
           myEmail={myEmail}
           onClose={() => setEditing(undefined)}
           onSaved={async (id) => {
-            onProxySaved(id);
+            onProxySaved(origin, id);
             setEditing(undefined);
-            await load();
+            await assets.load();
           }}
         />
       )}
-
-      {pasting && (
-        <ProxyPaste onClose={() => setPasting(false)} onSaved={() => void load()} />
+      {pasting && <ProxyPaste origin={origin} onClose={() => setPasting(false)} onSaved={() => void assets.load()} />}
+      {subscribing && <MihomoImport origin={origin} onClose={() => setSubscribing(false)} onSaved={() => void assets.load()} />}
+      {moving && (
+        <MoveToGroup chosen={chosen} rows={rows} groups={groupChoices} lockOf={lockOf} busy={groupBusy} onClose={() => setMoving(false)} onApply={(target) => void applyMove(target)} />
       )}
-
-      {subscribing && (
-        <MihomoImport onClose={() => setSubscribing(false)} onSaved={() => void load()} />
-      )}
-
       {updating && (
         <SubscriptionUpdate
           group={updating}
-          profiles={profiles}
+          origin={origin}
+          impactOf={(list) => {
+            const p = deletePreview(list, refs, () => null);
+            return { nodesInUse: p.nodesInUse, profiles: p.profiles };
+          }}
           onClose={() => setUpdating(null)}
-          onDone={() => void load()}
+          onDone={() => void assets.load()}
         />
       )}
     </>
