@@ -6816,7 +6816,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6858,7 +6858,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6892,7 +6892,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-detect"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -6903,7 +6903,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "sha2",
@@ -6913,7 +6913,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6940,7 +6940,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-shared"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
