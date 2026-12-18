@@ -1,182 +1,73 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
-  <img src="assets/logo.png" alt="XiumBrowser" width="420">
-</picture>
+<p align="center">
+  <img src="assets/icon.png" width="128" height="128" alt="XiumBrowser">
+</p>
 
-A free, open-source anti-detect browser with real team collaboration. Own
-Chromium fork, works standalone with no server, self-hostable when you need a
-team. No seats, no per-profile pricing, no telemetry.
+<h1 align="center">XiumBrowser</h1>
 
-**[wangwanjie.github.io/XiumBrowser](https://wangwanjie.github.io/XiumBrowser)** · *[Русская версия](README.ru.md)*
+<p align="center">反检测浏览器：每个环境独立的指纹、代理与存储，指纹伪装在 Chromium 内核的 C++ 层完成，单机即可使用，也可以自建团队服务器协作。</p>
 
-**If XiumBrowser is useful to you, please give it a star** (the ⭐ button at the top
-right of this page). That is how people find a free project in a search full
-of paid ones, and it costs you one click. If you want to help with money, it
-pays for the signing certificate and the machine that rebuilds the core for
-every Chrome release: **USDT (TRC20)** `TNvKC6tXKtsxA4tDrjU86zbmwMGuxfmatq`
-([more about it](#support)).
+<p align="center"><a href="README.en.md">English</a> · <a href="https://github.com/wangwanjie/XiumBrowser/releases">下载</a> · <a href="docs/19-guide.md">使用指南</a></p>
 
-> **Status: in development, and now on both macOS and Windows.** The core builds
-> and spoofs; the agent launches profiles; the server and desktop shell work.
-> Builds are on the [Releases](https://github.com/wangwanjie/XiumBrowser/releases)
-> page. **macOS builds are signed and notarised since
-> 21.09.2026; Windows is not** — see below.
->
-> **Windows works, as of 16.08.2026.** The Chromium core built (57 528 targets),
-> the agent runs on it, and `tools/verify-windows.ps1` passes 30 claims on a real
-> machine: the config reaches the browser as an inherited HANDLE, argv carries a
-> slot number and nothing else, no process in the tree has a persona string in
-> its command line, and the browser reports the persona's platform rather than
-> the host's. The desktop shell builds to an NSIS installer. This paragraph used
-> to say *not yet*, and it said so for as long as that was true.
->
-> Getting there found eight defects that only running could find — a BSD `df`
-> flag, a bootstrap that returned success having done nothing, CRLF making
-> `git apply` claim a patch was stale, PowerShell reading UTF-8 as
-> Windows-1252, a persona leaking through `--user-data-dir` into every child
-> process, and a `beforeBuildCommand` that cmd.exe could not execute. They are in
-> the history, one commit each, with what they cost.
->
-> **Team mode works end to end, as of 18.08.2026.** Invite, enrol on a second
-> machine, be let in with one button, send a profile to the server, open it
-> there. Every stage of that path had a defect and one of them — sending a
-> profile — had never worked at all: the fingerprint seed crossed as a number
-> where the server wants sixteen hex characters, so every upload since the
-> endpoint existed died in the request parser. They are in the history with what
-> each looked like from the operator's side.
->
-> **macOS is signed and notarised, as of 21.09.2026.** The Apple Developer
-> enrolment paid for on 15.08.2026 came through that day, and the same evening
-> the 0.1.4 macOS files were rebuilt with the Developer ID and re-uploaded:
-> the application, the core and the disk image each carry a stapled ticket,
-> and Gatekeeper's verdict on a machine that has never seen them is
-> `accepted, source=Notarized Developer ID`. Open the DMG, drag, open — no
-> right-click, no `xattr`. The first real run of
-> [sign-core.sh](tools/release/sign-core.sh) and
-> [sign-shell.sh](tools/release/sign-shell.sh) found five defects in the
-> scripts themselves, which is in the history; [docs/17](docs/17-apple-signing.md)
-> is the paperwork.
->
-> **Windows is not signed.** That is a separate certificate, not started, so
-> the installer shows SmartScreen: **More info → Run anyway**. A macOS download
-> of 0.1.3 or earlier is ad-hoc signed and needs `xattr -dr
-> com.apple.quarantine /Applications/XiumBrowser.app` once; [docs/15](docs/15-install.md)
-> walks through both.
->
-> **Linux** is not a target. See the table at the bottom.
->
-> Everything that is *not* done is listed at the bottom, honestly.
+> XiumBrowser 是个人维护的开源版本，非商用、不盈利。没有付费版、没有按环境收费、没有遥测；源码与每个版本的构建产物都公开在本仓库。
 
-## Why another one
+## 能力一览
 
-Anti-detect browsers cost $30–150 a month per team and are closed source, so
-nobody can check what they actually spoof. We measured the popular ones: in one,
-the canvas readback was **byte-identical to a clean machine** — not spoofed at
-all, while the interface listed it as protected
-([docs/08](docs/08-competitors.md)).
+| 能力 | 说明 |
+|---|---|
+| 独立环境 | 每个环境有自己的 UA / 机型（GPU、屏幕、核数、内存）、语言、时区、地理位置、代理出口和 Canvas / WebGL / 音频噪声种子；Cookie、缓存、扩展按环境隔离 |
+| 内核级伪装 | 自编译的 Chromium 159，伪装写在 C++ 补丁里（[core/patches](core/patches/)），主页面、Worker 与各类 iframe 读到的值一致 |
+| 代理 | 每个环境一个本地中继，DNS 走上游，断线即断网；粘贴代理列表批量导入、经代理检测出口 IP 与国家，时区与语言可跟随出口；支持 Mihomo 订阅与链式代理 |
+| 标签与批量 | 标签筛选、批量打开、批量设置代理、预热与窗口同步 |
+| 导出与备份 | 单个项目或全部项目加密导出，换机器或升级前一键备份，导入时整文件夹恢复 |
+| 自动化 | 本地 HTTP API（默认关闭）、Playwright / Puppeteer 示例，以及内置 MCP 服务，可由 Claude、Cursor 等 AI 助手操作环境 |
+| 团队 | 可选的自建团队服务器：项目、权限、环境锁与审计；环境数据在本机加密后再上传，服务器无法解密 |
 
-This is the inverse. Every vector is documented against the Chromium file it
-lives in, the patches are in the repo, and you can measure it yourself with the
-bench that ships alongside.
+同一个环境每次读取得到**相同**的 Canvas 哈希：噪声是确定性的。指纹在两次调用之间变化，等于告诉检测方硬件在眼前变动，比不伪装更显眼。
 
-"Self-hosted" is a word others use now too — with a closed core behind a licence
-key and one token for the whole installation. Here three things come together,
-each of which exists somewhere on its own and nowhere together: **a core you can
-build and verify**, **a team** with roles, locks and an audit trail, and **a
-server you run yourself** that cannot read your bundles
-([docs/08](docs/08-competitors.md)).
+## 下载与安装
 
-## Three ways to run it
+到 [Releases](https://github.com/wangwanjie/XiumBrowser/releases) 下载对应平台的文件：
 
-| | What you host | For |
+| 平台 | 应用 | 浏览器内核 |
 |---|---|---|
-| **Solo** | nothing | one person, own profiles |
-| **Team, self-hosted** | one binary + PostgreSQL | an agency or a team |
-| **Team, hosted for you** | nothing | people who do not want to run servers |
+| macOS Apple 芯片 | `XiumBrowser_<版本>_aarch64.dmg` | `xiumbrowser-core-<版本>-macos-arm64.tar.xz` |
+| macOS Intel | `XiumBrowser_<版本>_x64.dmg` | `xiumbrowser-core-<版本>-macos-x86_64.tar.xz` |
+| Windows x64 | `xiumbrowser-<版本>-windows-x64-setup.exe` | `xiumbrowser-core-<版本>-windows-x64.tar.xz` |
+| Linux（团队服务器） | `xiumbrowser-server-<版本>-linux-{x86_64,aarch64}.tar.gz` | — |
 
-**Solo is the default.** No account, no registration, no database. Profiles and
-proxies live on your machine. Everything that makes this an anti-detect browser
-works here in full — the team layer adds nothing to the fingerprint.
+- macOS 版本经 Apple 公证，打开 DMG 拖入「应用程序」即可。
+- 首次启动时应用会提示下载浏览器内核，点一下即可；内核包带签名，校验不通过不会安装。
+- Windows 安装包暂未做代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。
+- 每个文件都附有 `SHA256SUMS` 校验值。
+- 应用内可检查更新；更新包同样校验签名后才安装，有环境打开时不会自动重启。
 
-**Self-hosted** is what you turn on when there is a team: projects, per-project
-access grants, a distributed lock. One binary and Postgres on any VPS —
-[docs/13](docs/13-self-hosting.md).
+详细安装步骤见 [docs/15](docs/15-install.md)，安装后的用法（环境、代理、从其他反检测浏览器导入、团队与邀请）见 [docs/19](docs/19-guide.md)。
 
-**Hosted** exists, and it opened only once the condition it was gated behind
-was met: bundles are encrypted on the operator's machine, so the server holds
-data it cannot itself read. The address is prefilled on the sign-up screen
-(`xium.vanjay.cn`, [desktop/src/defaults.ts](desktop/src/defaults.ts))
-and is editable — a team with its own server clears it and types theirs. It
-runs with open sign-up, every registration is its own organisation, and it is
-still somebody else's machine: [docs/13](docs/13-self-hosting.md) is one
-command if you would rather that not be true.
+## 运行方式
 
-## What works today
+| | 需要部署 | 适合 |
+|---|---|---|
+| **单机** | 无 | 个人使用，环境与代理只在本机 |
+| **团队（自建）** | 一个服务端程序 + PostgreSQL | 小团队协作 |
 
-A profile using a Windows 11 / RTX 4060 persona, launched on an Apple Silicon
-MacBook, reports:
+**单机是默认方式**：不需要账号、注册或数据库，反检测相关的能力在单机下完整可用，团队层不影响指纹。需要协作时，按 [docs/13](docs/13-self-hosting.md) 在任意 VPS 上部署团队服务器。
+
+## 架构
 
 ```
-navigator.platform      Win32
-userAgent               Windows NT 10.0; Win64; x64 … Chrome/157.0.0.0
-WebGL renderer          ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 …)
-screen                  1920×1080, availHeight 1032   ← the taskbar
-Client Hints platform   Windows        brands: … Google Chrome/157
-timezone                Europe/Berlin
-navigator.webdriver     false
+desktop (Tauri)  ──socket──▶  agent (Rust)  ──spawn──▶  core (Chromium 分支)
+     │                           │                        经本地中继出网
+     └──HTTPS──▶ server（可选：团队）
 ```
 
-Consistently — in the main frame, in a Worker, and in three kinds of iframe. A
-disagreement between execution contexts is three lines of JavaScript to find and
-gives away a spoof more reliably than not spoofing at all.
+- **core**：Chromium 159 分支，伪装全部在 C++ 补丁里，不注入 JavaScript
+- **agent**：唯一持有解密后秘密的组件，负责代理中继、启动内核与本地自动化 API
+- **server**：组织、项目、权限与环境锁；从不生成指纹，也无法解密环境数据
+- **desktop**：Tauri 桌面端，安装包体积小
 
-One exception: speech synthesis voices. On a Mac this profile reports the macOS
-voices, because the system has no Windows voices and they cannot be invented.
-For real work, use a persona of the same OS as the computer; see "Open" below.
+细节见 [docs/01](docs/01-architecture.md)。
 
-The noise is deterministic: the same profile produces the **same** canvas hash
-on every read, forever. A fingerprint that changes between calls describes a
-machine whose hardware moves while you watch it, which is worse than an honest
-one.
-
-## How it fits together
-
-```
-desktop (Tauri)  ──socket──▶  agent (Rust)  ──spawn──▶  core (Chromium fork)
-     │                           │                        through a relay
-     └──HTTPS──▶ server (optional: teams)
-```
-
-- **core** — Chromium 159 fork, [52 patches](core/patches/); spoofing is in C++,
-  never injected JavaScript
-- **agent** — the only component holding decrypted secrets: proxy relays,
-  launching, the local automation API
-- **server** — organizations, projects, permissions, locking. Deliberately dumb:
-  it never generates a fingerprint and never decrypts a bundle
-- **desktop** — Tauri rather than Electron: a 12 MB download, not 120 MB
-
-Details in [docs/01](docs/01-architecture.md).
-
-## Install
-
-If you only want to use it, you do not need any of what follows:
-[docs/15](docs/15-install.md) is two downloads and one command, and it is the
-page to send anybody who asks how to try this.
-
-How to use the application once it is installed (profiles, proxies, importing
-from other anti-detect browsers, a team, invitations and project access,
-updating): [docs/19](docs/19-guide.md).
-
-## Build
-
-The core took **2 h 42 min** on an Apple M5 with 10 cores and 16 GB, in the
-`macos-arm64-lowmem` configuration — measured on 30.07.2026, not estimated. The
-checkout and one build directory come to ~39 GB, also measured; `fetch.sh` still
-demands 150 GB free and warns about ~100 GB, and that number is a cautious
-estimate rather than a measurement ([docs/03](docs/03-chromium-fork.md)).
-Everything else takes minutes. Incremental rebuilds after the first are 5-30
-minutes depending on what changed; `ccache` and `sccache` do not help, because
-the build uses `-fmodules` and they miss on everything.
+## 从源码构建
 
 ```bash
 git clone https://github.com/wangwanjie/XiumBrowser && cd XiumBrowser
@@ -187,234 +78,70 @@ cargo build --release
 cd desktop && npm install && npm run app:build
 ```
 
-Building the core: [docs/03](docs/03-chromium-fork.md).
+内核需要单独编译：在 Apple M5（10 核、16 GB）上用 `macos-arm64-lowmem` 配置实测约 2 小时 42 分钟，源码与一个构建目录约 39 GB。步骤见 [docs/03](docs/03-chromium-fork.md)。
 
-## Run it
+## 本地运行
 
-Start the local daemon — this is the whole solo product:
+启动本地守护进程（单机版的全部功能都在这里）：
 
 ```bash
 cargo run -p xiumbrowser-agent -- serve
 ```
 
-Point it at a core binary if it is not beside the agent:
+内核不在 agent 旁边时指定路径：
 
 ```bash
 XIUMBROWSER_CORE=/path/to/Chromium cargo run -p xiumbrowser-agent -- serve
 ```
 
-Launch a persona directly, without any store, to see the spoofing work:
+不经存储直接用某个设备画像启动，查看伪装效果：
 
 ```bash
 cargo run -p xiumbrowser-agent -- launch shared/personas/windows-11-rtx4060-1920x1080.json --proxy socks5://user:pass@exit.example:1080 --timezone Europe/Berlin
 ```
 
-## Automation
+## 自动化
 
-Thirteen endpoints and one bearer token (create, change, trash and delete profiles, install extensions from a folder or the Web Store, open and close), off until you turn it on in Settings, Data, Local API
-(or start the agent with `XIUMBROWSER_API_PORT`).
-[examples/](examples/) has four working scripts — curl, Playwright, Puppeteer,
-and the one people actually want: run a job across every profile, one at a time,
-never leaving a browser open on a failure.
+- **本地 API**：在「设置 → 数据 → 本地 API」中开启（或启动 agent 时设置 `XIUMBROWSER_API_PORT`），一个 Bearer 令牌即可创建、修改、删除、打开与关闭环境。[examples/](examples/) 里有 curl、Playwright、Puppeteer 示例，以及「逐个环境执行任务、失败也不留下打开的浏览器」的批处理脚本。
+- **MCP 服务**：侧边栏「AI 助手」中点击连接，Claude Desktop、Cursor、Claude Code 等 MCP 客户端即可用自然语言创建环境与代理、打开网页、点击输入、截图和预热。服务端是随安装附带的 `xiumbrowser-agent mcp`；代理密码不会发送给助手。
+- **扩展**：从应用内给环境安装 `.crx`、内置目录或 Web Store ID，扩展包经该环境自己的代理下载；克隆环境后扩展 ID 不变。
+- **域名名单**：每个环境的黑名单由中继执行（DoH 也绕不过）；首行写 `@allow-only` 即变为白名单。
 
-**MCP server, built in.** Open **AI assistants** in the sidebar and press
-Connect: Claude Desktop, Cursor, Claude Code or any MCP client can then create
-profiles and proxies, open profiles, go to sites, read pages, click, type, press keys, scroll, upload files, take screenshots and
-warm profiles up, by asking in plain words: "open every profile tagged warm,
-check the inbox, close them". The server is `xiumbrowser-agent mcp`, shipped in every
-install, and it carries its own skill, so the assistant knows how XiumBrowser works
-from the first message. Competitors sell this as an "AI agent", for credits, on
-their model, on their server, with access to your profiles. Here the assistant
-is yours, the key is yours, and proxy passwords never reach it.
-
-**Extensions** — a `.crx` is installed into a profile from the application; the
-extension's id survives cloning (the developer key is written into the
-manifest), so a wallet or an anti-captcha stays signed in inside the copy. Or
-pick one from the built-in catalogue, or by its Web Store id: the package is
-fetched through each profile's own proxy.
-
-**Warm-up and window sync** — warming visits ordinary sites in a profile, with
-human pauses and scrolling, so it carries everyday cookies before an account
-goes into it. Window sync repeats clicks and typing from one profile in several
-others.
-
-**Proxies** — paste a list in any common format; the exit is checked through
-the proxy itself (IP, country, timezone), a mobile proxy is rotated by its
-link, and profiles are created in bulk or from CSV.
-
-**Domain lists** — a per-profile blocklist enforced by the relay (DoH cannot
-route around it), or a whitelist: put `@allow-only` on the first line and the
-profile opens only the platforms named. For the team member who should be on
-one.
-
-**Fingerprint probe** — every profile's start page links to a full detect-suite
-run inside that profile: every vector, every execution context, in a secure
-context. The same probe the baselines are captured with, not a separate display.
-
-## Check it yourself
-
-Do not take any of the above on trust — measure it:
+## 自行验证
 
 ```bash
 cd tools/detect-suite && python3 -m http.server 8791
 ```
 
-[`tools/detect-suite/status.html`](tools/detect-suite/status.html) is the last
-measurement rendered as a page — the gate's thirteen checks, the nine contexts,
-and XiumBrowser beside real Chrome on the same machine. It is generated from the
-captures in the repository, so it cannot say anything they do not.
+分别用普通 Chrome 和 XiumBrowser 打开 `http://127.0.0.1:8791/probe.html` 并对比结果；`xiumbrowser-detect diff` 显示差异，`xiumbrowser-detect gate` 按发布标准检查、失败时返回非零，可直接接入 CI（见 [tools/detect-suite](tools/detect-suite/README.md)）。[`status.html`](tools/detect-suite/status.html) 是仓库内最近一次实测结果的页面。
 
-Open `http://127.0.0.1:8791/probe.html` in ordinary Chrome and in XiumBrowser, and
-compare the dumps. `xiumbrowser-detect diff` shows what moved, `xiumbrowser-detect gate` runs
-the release criteria and exits non-zero on failure, so it drops into CI
-([tools/detect-suite](tools/detect-suite/README.md)).
+## 文档
 
-## Documentation
-
-| Doc | Contents |
+| 文档 | 内容 |
 |---|---|
-| [01 — Architecture](docs/01-architecture.md) | Components, processes, deployment tiers |
-| [02 — Fingerprint surface](docs/02-fingerprint-surface.md) | Every vector, where it lives, where to patch it |
-| [03 — Chromium fork](docs/03-chromium-fork.md) | Building, patch management, the rebase treadmill |
-| [04 — Data model & RBAC](docs/04-data-model-rbac.md) | Schema, roles, permission matrix |
-| [05 — Proxy & networking](docs/05-proxy-networking.md) | Relay design, DNS, WebRTC, leak prevention |
-| [06 — Profile sync](docs/06-profile-sync.md) | Bundle format, encryption, locking, conflicts |
-| [07 — Detection baseline](docs/07-detection-baseline.md) | Test harness and measurable pass criteria |
-| [08 — Competitors](docs/08-competitors.md) | What we measured in the commercial ones |
-| [09 — Roadmap](docs/09-roadmap.md) | Phases with exit criteria |
-| [16 — Parity and beyond](docs/16-parity-and-beyond.md) | What four competitors have that this does not, what none of them have, and the order to do it in |
-| [10 — Legal & licensing](docs/10-legal-licensing.md) | Chromium BSD, Widevine, branding, code signing |
-| [11 — Budget](docs/11-budget.md) | What costs money and what does not |
-| [12 — UX reference](docs/12-ui-reference.md) | What to copy from AdsPower, and where to beat it |
-| [13 — Self-hosting](docs/13-self-hosting.md) | Standing up a team server |
-| [14 — Team server](docs/14-team-server.md) | Accounts, enrolment, the RBAC model in practice |
-| [15 — Installing](docs/15-install.md) | For somebody with no toolchain ([ru](docs/15-install.ru.md)) |
-| [17 — Apple signing](docs/17-apple-signing.md) | Getting the Developer ID certificate that task 0.2 waits on, and what still has to be written once it exists |
+| [01 架构](docs/01-architecture.md) | 组件、进程与部署形态 |
+| [02 指纹面](docs/02-fingerprint-surface.md) | 每个检测向量、所在位置与补丁位置 |
+| [03 Chromium 分支](docs/03-chromium-fork.md) | 构建、补丁管理与升级 Chromium |
+| [05 代理与网络](docs/05-proxy-networking.md) | 中继设计、DNS、WebRTC 与防泄漏 |
+| [06 环境同步](docs/06-profile-sync.md) | 数据包格式、加密、锁与冲突 |
+| [07 检测基线](docs/07-detection-baseline.md) | 测试工具与可度量的通过标准 |
+| [13 自建服务器](docs/13-self-hosting.md) | 部署团队服务器 |
+| [14 团队服务器](docs/14-team-server.md) | 账号、设备登记与权限模型 |
+| [15 安装](docs/15-install.md) | 面向普通用户的安装说明 |
+| [19 使用指南](docs/19-guide.md) | 安装后的日常用法 |
 
-Documents are in Russian except 15, which is the one a downloader reads;
-translation of the rest is planned.
+部分文档为俄文原稿，中文化在逐步进行。
 
-## Not done yet
+## 参与
 
-Three lists, kept apart on purpose: what is still open, what was decided
-against and why, and what has been closed. A closed item stays on the page
-with the measurement that closed it, because the next person to ask "does it
-handle X" deserves the answer and not the archaeology.
+问题与建议请提交到 [Issues](https://github.com/wangwanjie/XiumBrowser/issues)，提交补丁前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；安全问题按 [SECURITY.md](SECURITY.md) 私下报告。
 
-### Open
+## 许可证
 
-| | |
-|---|---|
-| Code signing, Windows | not started. A separate certificate (EV or OV) and a separate process; until then the installer shows SmartScreen and the way through is **More info → Run anyway** |
-| Widevine on a machine with no Chrome | the agent stages the CDM out of the Chrome already installed on that machine, so nothing proprietary is redistributed and `com.widevine.alpha` is answered the way real Chrome answers it. A machine with no Chrome at all gets a working browser with no DRM, which is detectable |
-| Persona catalogue | 32 machines, two of them Android phones captured from real devices. More personas means better crowds to hide in, and it is the most useful thing an outside contributor can add — `xiumbrowser-detect persona <capture.json>` turns a probe capture from your own computer into one |
-| Speech synthesis voices | a leak, found 24.09.2026. A persona of another OS reports the host's voices: a Windows persona on a Mac answers `speechSynthesis.getVoices()` with 180 macOS voices ("Milena", "Eddy (…)"), which no Windows machine has. The built-in personas carry `voices: []`, so the filter never engages; the contributed Windows 10 one lists only Google voices, which XiumBrowser does not have, and patch 0041 discards a filter that matches nothing, because an empty list gives the spoofing away even more surely. The patch can only narrow the list. A voice the system does not have cannot be added: `speak()` on it would fail in a way no real machine fails. So on a Mac a Windows persona cannot get Windows voices at all; until this changes, the rule is a persona of the host's OS. CreepJS and the Castle checks do not catch it, they only look for an empty list. A list of only Chrome's "Google ..." network voices is not used as a filter at all (issue #44, 0.6.9): it hid the system's own voices, and fingerprint.com flagged that as tampering |
+- 除下列目录外，代码以 **AGPL-3.0-or-later** 发布，见 [LICENSE](LICENSE)。
+- `core/patches/` 中的 Chromium 补丁序列为 **BSD-3-Clause**，`shared/` 为 **Apache-2.0**。
+- 版权声明与第三方组件说明见 [NOTICE](NOTICE)。每个版本的 Release 都附带对应的完整源码包 `xiumbrowser-<版本>-source.tar.gz`。
 
-### Decided against, with the reason
+## 合理使用
 
-Each of these is a way to be caught or a way to be inconvenienced, and the
-row says why the alternative is worse.
-
-| | |
-|---|---|
-| Linux | not a target, and this is a decision rather than a gap. The Rust still compiles there so CI and contributors can run the suite; there is no Linux release, no Linux core config and no plan for one. Shipping a third platform nobody tests would be a claim, not a port |
-| WebRTC through the proxy | no. The relay is TCP; patch 0070 puts the browser in the state a real Chrome reaches under the enterprise `WebRTCIPHandlingPolicy` — no ICE candidates at all — rather than let a peer connection go around the proxy and hand the page the real address |
-| Hiding CDP from a timing check | no, and now known to be unclosable rather than merely undone. Split into its two parts ([cdp-timing.py](tools/detect-suite/cdp-timing.py)): attaching costs nothing, `Runtime.enable` costs a fixed 2.7x plus more as the logged object grows. A patch can remove the size half — preview generation — and not the fixed half, which is the message reaching the frontend at all. Real Chrome measures the same. The control that works is `cdp: false`, which is the default |
-| Updates | one button, never on its own. Since 0.2.18 the application asks GitHub for a new release at start and every six hours and shows a bar; Settings → About turns the check off. From 0.3.0 the bar's **Update** downloads the new version, checks its signature against the project's key, installs it and restarts; it refuses while profiles are open, and a file without that signature is never installed. The request goes from this machine's address, not a profile's proxy. How it is kept safe: [docs/15](docs/15-install.md) |
-| QUIC / HTTP-3 | no difference from Chrome, but it does show the proxy. Measured on three sites: real Chrome with no proxy uses h3; real Chrome behind a SOCKS5 proxy uses h2 and never h3. Chromium does not carry QUIC through a proxy, and a profile is always behind one, so XiumBrowser behaves exactly like Chrome behind the same proxy. That is not the same as looking like a home user: a site that offers h3 and sees a client stay on h2 visit after visit can conclude that UDP does not reach it, meaning the client is behind a proxy or on a network that blocks UDP. The signal is weak (h2 is also normal on office networks and on a first visit, before the browser learns about h3), but it exists and XiumBrowser does not hide it. Hiding it takes a proxy that forwards UDP, which Chromium cannot do through `--proxy-server`; turning that on would make XiumBrowser *differ* from Chrome behind a proxy |
-
-### Closed
-
-| | |
-|---|---|
-| ~~Offline GeoIP~~ | done 09.10.2026 (0.2.23), contributed by @devrahmanbd: the checker field takes the path of a MaxMind `.mmdb` file. The exit address is still asked through the proxy, and country, city and timezone come from your file, so the only third party left is the one that reports the address. No database is bundled |
-| ~~Chromium 159~~ | done 16.12.2026 (0.10.0): both cores moved to 159.0.8154.59 |
-| ~~Chromium 158~~ | done 26.11.2026 (0.7.0): both cores moved to 158.0.8127.89, with the canvas fix for BrowserScan's "Canvas Tampering" (issue 46) |
-| ~~Chromium 157~~ | done 05.11.2026 (0.5.0): both cores moved to 157.0.8103.39 |
-| ~~Chromium 155~~ | done: the Windows core moved from 153 to 155.0.8059.12 on 27.09.2026 (0.2.3), macOS on 30.09.2026 (0.2.10). A copy running an older build of the browser is told so and offered the new one (0.2.16). Both moved to the stable 155.0.8059.39, with its 247 security fixes, on 08.10.2026 (0.2.21) |
-| ~~pixelscan and iphey flagging profiles~~ | done 29.09.2026 (0.2.9), with edge noise that keeps the colour in 0.2.10: what they caught were the fonts a persona reported and the shape of the canvas and WebGL noise |
-| ~~MCP for AI assistants~~ | done 08.10.2026 (0.2.18): built into the application. It used to be a Python script that needed the HTTP API switched on by hand and was in no installer |
-| ~~Windows core build~~ | done 16.08.2026: the core builds on the build server, release `v0.1.2` ships `xiumbrowser-core-0.1.2-windows-x64.tar.xz` on Chromium 153, `verify-windows.ps1` passes 30 claims, Widevine answers |
-| ~~Windows launcher~~ | done: agent and shell run, NSIS installer in the releases. The config reaches the browser as an inherited HANDLE and no persona value appears in any argv — checked on a live machine |
-| ~~Code signing and notarisation, macOS~~ | done 21.09.2026: Developer ID, notarised, stapled — application, core and disk image, [sign-core.sh](tools/release/sign-core.sh) and [sign-shell.sh](tools/release/sign-shell.sh). Verified on the files downloaded back from the release page with the quarantine flag set |
-| ~~Client-side bundle encryption~~ | done, and verified end to end against a running server: what it writes to disk holds neither the cookie, nor a tar header, nor a gzip header, and a foreign organisation key does not open it |
-| ~~Bundle sync with the server~~ | done. Packed and sealed on stop, fetched and unpacked on launch, versioned so a second uploader is refused rather than silently winning. Uploads stream to disk: they used to buffer, under axum's 2 MB default, which meant sync had never once worked for a real profile |
-| ~~Shared TOTP secrets~~ | done, both modes. A profile carries logins — username, password, two-factor seed — sealed with the machine key alone, or with a per-login data key wrapped under the organisation key when there is a server. The server holds a blob it cannot read; a foreign organisation asking for it gets 404 from the handler and zero rows from the database. All of RFC 6238's vectors pass, for SHA-1, SHA-256 and SHA-512, and the code is computed outside the webview in both modes |
-| ~~Per-organisation quotas~~ | done, and off unless set. `XIUMBROWSER_MAX_ORGS`, `XIUMBROWSER_MAX_PROFILES_PER_ORG`, `XIUMBROWSER_MAX_STORAGE_PER_ORG` — for a server that takes open sign-ups, where isolation between organisations is total and fairness is not |
-| ~~Row-level security on the server~~ | done. Migration 0006 adds FORCE (the app owns its tables, and an owner is exempt without it) and `auth::Db` binds the caller to the connection. Verified against a real PostgreSQL — remove either half and four tests fail |
-| ~~The "Google API keys are missing" bar~~ | done 22.09.2026, patch 0902, in the 0.1.6 core. Chromium showed it in the first window of every profile, in the UI language, saying "Chromium"; writing the check found it also left `innerHeight` 56 px larger than the viewport the page laid out in — a first-window mismatch real Chrome does not have. `core/verify/verify-0902.py` measures both |
-
-## Contributing
-
-The most useful thing you can send is a persona from your own computer —
-`xiumbrowser-detect persona` turns a probe capture into one, and the catalogue is 32
-machines, each of which is a crowd for somebody to hide in. The second most
-useful is a site that caught a profile. [CONTRIBUTING.md](CONTRIBUTING.md) has
-both, and the rule that governs everything else: measurements are welcome,
-claims are not.
-
-## Licensing
-
-Three sets of terms, and they are not interchangeable.
-
-- `agent/`, `server/`, `desktop/`, `shared-rs/`, `tools/`, `core/build/`,
-  `core/args/`, `core/verify/` — **AGPL-3.0-or-later** ([LICENSE](LICENSE))
-- `core/patches/` — derived from Chromium, **BSD-3-Clause**, upstream terms
-  preserved, so a browser built from the series carries one set of terms and no
-  copyleft reaches someone who only wants the browser
-- `shared/` schemas — **Apache-2.0**, so anyone can implement compatibility
-
-AGPL is deliberate: anyone running a service on this code has to publish their
-changes, which is what keeps "free" free. Reasoning in
-[docs/10](docs/10-legal-licensing.md).
-
-Chromium itself is not in this repository — `core/build/fetch.sh` downloads it
-from Google under its own licence.
-
-**Widevine is not distributed here and must not be.** The CDM is a proprietary
-binary. The low-memory GN args build with Widevine support and
-`core/build/link-widevine.sh` stages the blob out of the Chrome already
-installed on the build machine — which is fine because it is already there, and
-only because it never leaves. A bundle built that way contains a 20 MB
-unredistributable library inside
-`Chromium.app/Contents/Frameworks/…/Libraries/WidevineCdm/`. Do not ship it —
-`core/build/build.sh` says so when such a build finishes.
-
-## Acceptable use
-
-XiumBrowser is a privacy and multi-account management tool, built for QA, ad
-verification, market research, scraping within terms, and running several
-legitimate business accounts. Using it for fraud, credential stuffing, phishing
-or evading law enforcement is not supported and not welcome in this issue
-tracker.
-
-XiumBrowser is an independent project, not affiliated with or endorsed by Google, and
-carries no Chrome or Google branding. Chromium is used under its own licence.
-The User-Agent declares Chrome because sites branch on it and a browser that says
-anything else is distinguishable in one line — which is the whole point of the
-exercise, and is what every Chromium fork does.
-
-## Support
-
-Everything here is free, for everyone, and stays that way. No seats, no
-per-profile pricing, no paid tier held back, no telemetry. That is a decision
-rather than a stage: the licence is AGPL and every measurement is published
-precisely so nobody has to take anyone's word for what the browser does.
-
-There is no company behind this and nothing is sold. What it costs is ordinary
-and dull — a code-signing certificate so the download does not fight Gatekeeper,
-and a machine to rebuild the core against every Chromium release
-([docs/11](docs/11-budget.md) itemises it). If the project is useful to you and
-you want to put something toward that:
-
-**USDT (TRC20)** — `TNvKC6tXKtsxA4tDrjU86zbmwMGuxfmatq`
-
-Nothing is gated behind it, now or later. And a persona measured on your own
-machine is still worth more than money — see [Contributing](#contributing).
-
-## Author
-
-Bogdan Shapovalov — [@shapovalovbogdan](https://t.me/shapovalovbogdan) on Telegram.
-
-Questions about the measurements, a site that caught a profile, or a persona
-from your own machine are all welcome there or in the issue tracker.
+仅用于隐私保护、QA 测试、广告验证、市场调研与合规的多账号管理。禁止用于欺诈、撞库、钓鱼等违法用途，详见 [ACCEPTABLE_USE.md](ACCEPTABLE_USE.md)。

@@ -5,9 +5,8 @@
 Use [GitHub's private advisory form](../../security/advisories/new). It opens a
 report only maintainers can see, and it is the right channel for anything below.
 
-If that is not available to you, write to the Telegram contact in the README and
-say only that you have a security report — do not put the details in the first
-message.
+If that is not available to you, open a public issue that says only that you
+have a security report and how to reach you — do not put any details in it.
 
 Please do not open a public issue for a vulnerability. Everything else belongs
 in a public issue, including bugs that merely look alarming; if you are unsure
