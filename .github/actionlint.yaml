@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # self-hosted.yml 用的自托管 runner 标签
+  labels:
+    - xiumbrowser-core

@@ -53,6 +53,9 @@ keychain_profile="${XIUM_NOTARY_PROFILE}"
 #   XIUMBROWSER_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 XIUMBROWSER_NOTARY_KEY_ID=XXXX XIUMBROWSER_NOTARY_ISSUER=<uuid>
 if [ -n "${XIUMBROWSER_NOTARY_KEY:-}" ] && [ -n "${XIUMBROWSER_NOTARY_KEY_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_ISSUER:-}" ]; then
   notary_auth=(--key "$XIUMBROWSER_NOTARY_KEY" --key-id "$XIUMBROWSER_NOTARY_KEY_ID" --issuer "$XIUMBROWSER_NOTARY_ISSUER")
+elif [ -n "${XIUMBROWSER_NOTARY_APPLE_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_PASSWORD:-}" ]; then
+  # CI 上没有钥匙串里的 notarytool 配置：用 Apple ID + App 专用密码（GitHub Actions 的 APPLE_ID / APPLE_PASSWORD）
+  notary_auth=(--apple-id "${XIUMBROWSER_NOTARY_APPLE_ID}" --password "${XIUMBROWSER_NOTARY_PASSWORD}" --team-id "${XIUM_TEAM_ID}")
 else
   notary_auth=(--keychain-profile "$keychain_profile")
 fi
