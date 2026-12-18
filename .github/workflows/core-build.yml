@@ -1,0 +1,271 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# 在 GitHub 托管 runner 上编译 XiumBrowser 内核（打过补丁的 Chromium），三个平台。
+#
+# 流程：
+#   1. setup：定 Chromium 版本（默认 core/CHROMIUM_VERSION）、发布版本号与平台矩阵
+#   2. build：每个平台调用 core-build-platform.yml 分段接力编译（官方源码包 + 补丁，
+#      每段不超过 6 小时，没编完就把源码树存成 artifact 交给下一段）
+#   3. package：macOS 用 Developer ID 签名并公证（有 secret 时，否则 ad-hoc），
+#      打成 xiumbrowser-core-<版本>-<平台>.tar.xz，再用更新私钥生成 .sig；
+#      结果作为 artifact 保留，填了 release_tag 时同时上传到该 release
+#
+# 产物命名与目录结构和本地发版一致（tools/release/package.sh、pack-core-windows.sh），
+# Agent 按 agent/src/core_download.rs 的约定下载：
+#   xiumbrowser-core-<ver>-macos-arm64.tar.xz   内含 XiumBrowser.app
+#   xiumbrowser-core-<ver>-macos-x86_64.tar.xz  内含 XiumBrowser.app
+#   xiumbrowser-core-<ver>-windows-x64.tar.xz   内含 XiumBrowser/ 目录
+#
+# 预计时长（标准托管 runner，全量编译）：macOS arm64 3 核约 4–6 段，Intel 与 Windows
+# 4 核约 5–8 段，每段约 5 小时 50 分钟；三个平台并行，总计约 1–2 天。
+
+name: core build
+
+on:
+  workflow_dispatch:
+    inputs:
+      chromium_version:
+        description: "Chromium 版本，留空取 core/CHROMIUM_VERSION"
+        type: string
+        default: ""
+      version:
+        description: "内核包上的发布版本号，留空取 Cargo.toml 的 workspace 版本"
+        type: string
+        default: ""
+      platforms:
+        description: "要编的平台，逗号分隔"
+        type: string
+        default: "macos-arm64,macos-x64,windows-x64"
+      release_tag:
+        description: "编完上传到这个 release（如 v0.10.2），留空只保留 artifact"
+        type: string
+        default: ""
+      tarball_flavor:
+        description: "官方源码包：lite（不含测试数据，约 1 GB）或 full"
+        type: choice
+        options: [lite, full]
+        default: lite
+      budget_minutes:
+        description: "每段从 job 开始算、允许编译到的分钟数（job 上限 355，其余留给打包上传）"
+        type: number
+        default: 290
+      sccache:
+        description: "用 sccache（GitHub Actions 缓存，仓库上限 10 GB，只能命中一部分）"
+        type: boolean
+        default: false
+  # 测试用：推送 ci/core-* 分支时以短预算跑一遍（只为验证接力机制），合并到 main 前删除
+  push:
+    branches: ["ci/core-**"]
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: core-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      chromium_version: ${{ steps.v.outputs.chromium_version }}
+      version: ${{ steps.v.outputs.version }}
+      matrix: ${{ steps.v.outputs.matrix }}
+      budget: ${{ steps.v.outputs.budget }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 版本与平台
+        id: v
+        env:
+          IN_CHROMIUM: ${{ inputs.chromium_version }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_PLATFORMS: ${{ inputs.platforms }}
+          IN_BUDGET: ${{ inputs.budget_minutes }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          chromium="${IN_CHROMIUM:-$(tr -d '\r\n ' < core/CHROMIUM_VERSION)}"
+          version="${IN_VERSION:-$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f&&/^version/{gsub(/[^0-9A-Za-z.-]/,"",$3);print $3;exit}' Cargo.toml)}"
+          platforms="${IN_PLATFORMS:-macos-arm64,macos-x64,windows-x64}"
+          budget="${IN_BUDGET:-290}"
+          if [ "${EVENT}" = "push" ]; then
+            # 测试推送：第一段只编几十分钟就交接，尽快验证「打包 → 下一段解包续编」
+            budget=75
+          fi
+          # 平台 → runner 与发布包名里的平台段
+          matrix="$(python3 - "${platforms}" <<'PY'
+          import json, sys
+          table = {
+              "macos-arm64": {"runner": "macos-15", "asset": "macos-arm64"},
+              "macos-x64": {"runner": "macos-15-intel", "asset": "macos-x86_64"},
+              "windows-x64": {"runner": "windows-2022", "asset": "windows-x64"},
+          }
+          wanted = [p.strip() for p in sys.argv[1].split(",") if p.strip()]
+          bad = [p for p in wanted if p not in table]
+          if bad:
+              sys.exit(f"未知平台：{bad}")
+          print(json.dumps({"include": [dict(target=p, **table[p]) for p in wanted]}))
+          PY
+          )"
+          {
+            echo "chromium_version=${chromium}"
+            echo "version=${version}"
+            echo "matrix=${matrix}"
+            echo "budget=${budget}"
+          } >> "${GITHUB_OUTPUT}"
+          {
+            echo "### 内核构建"
+            echo "- Chromium：\`${chromium}\`"
+            echo "- 发布版本号：\`${version}\`"
+            echo "- 平台：\`${platforms}\`"
+            echo "- 每段编译预算：${budget} 分钟"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          # 源码包存在才继续，免得几个平台各自排队后才发现版本号写错
+          url="https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${chromium}-lite.tar.xz"
+          curl -fsSI "${url}" > /dev/null || { echo "!! 没有官方源码包：${url}" >&2; exit 1; }
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    uses: ./.github/workflows/core-build-platform.yml
+    with:
+      target: ${{ matrix.target }}
+      runner: ${{ matrix.runner }}
+      chromium_version: ${{ needs.setup.outputs.chromium_version }}
+      tarball_flavor: ${{ inputs.tarball_flavor || 'lite' }}
+      budget_minutes: ${{ fromJSON(needs.setup.outputs.budget) }}
+      sccache: ${{ inputs.sccache == true }}
+
+  package:
+    name: package ${{ matrix.target }}
+    needs: [setup, build]
+    # 某个平台没编完时 build 整体失败，其余平台照样打包
+    if: ${{ !cancelled() && needs.setup.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    # macOS 内核在同架构的机器上签名，最后一步要实际启动一次浏览器；Windows 只需改名加签
+    runs-on: ${{ startsWith(matrix.target, 'macos') && matrix.runner || 'ubuntu-latest' }}
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+      ASSET: xiumbrowser-core-${{ needs.setup.outputs.version }}-${{ matrix.asset }}.tar.xz
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 这个平台编完了吗
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+            --jq '[.artifacts[] | select(.name == "core-product-${{ matrix.target }}")] | length')"
+          if [ "${n}" -gt 0 ]; then
+            echo "ok=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "ok=false" >> "${GITHUB_OUTPUT}"
+            echo "### ${{ matrix.target }}：没有编完，跳过打包" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.have.outputs.ok == 'true'
+
+      - uses: actions/download-artifact@v4
+        if: steps.have.outputs.ok == 'true'
+        with:
+          name: core-product-${{ matrix.target }}
+          path: ${{ runner.temp }}/product
+
+      - uses: actions/setup-python@v5
+        if: steps.have.outputs.ok == 'true' && startsWith(matrix.target, 'macos')
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        if: steps.have.outputs.ok == 'true'
+        with:
+          node-version: 22
+
+      - name: 签名环境
+        if: steps.have.outputs.ok == 'true' && startsWith(matrix.target, 'macos')
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: tools/ci/apple-signing-setup.sh
+
+      - name: macOS：签名、公证、打包
+        if: steps.have.outputs.ok == 'true' && startsWith(matrix.target, 'macos')
+        run: |
+          set -euo pipefail
+          tar -xf "${RUNNER_TEMP}/product/product.tar" -C core
+          out_dir="${PWD}/core/src/out/${{ matrix.target }}.noindex"
+          mkdir -p dist
+          if [ "${XIUM_SIGNED}" = "1" ]; then
+            args=(--identity "${APPLE_SIGNING_IDENTITY}" --out "${out_dir}")
+            if [ "${XIUM_NOTARIZE}" = "1" ]; then
+              args+=(--notarize)
+            fi
+            XIUMBROWSER_PREBUILT_PACKAGING=1 tools/release/sign-core.sh "${args[@]}"
+            app="${out_dir}/signed/stable/XiumBrowser.app"
+            [ -d "${app}" ] || app="${out_dir}/signed/XiumBrowser.app"
+          else
+            # 没有证书：用编译时自带的 ad-hoc 签名原样打包（sign-core.sh --adhoc 产出的反而启动不了）
+            app="${out_dir}/XiumBrowser.app"
+            codesign --verify --deep --strict "${app}" || echo "!! ad-hoc 签名校验未通过（仍继续打包）"
+          fi
+          echo "== 启动检查"
+          "${app}/Contents/MacOS/XiumBrowser" --version
+          COPYFILE_DISABLE=1 tar -cJf "dist/${ASSET}" -C "$(dirname "${app}")" XiumBrowser.app
+          ls -la dist
+
+      - name: Windows：改名
+        if: steps.have.outputs.ok == 'true' && startsWith(matrix.target, 'windows')
+        run: |
+          mkdir -p dist
+          mv "${RUNNER_TEMP}/product/xiumbrowser-core-windows.tar.xz" "dist/${ASSET}"
+          ls -la dist
+
+      - name: 更新私钥签名（.sig）
+        if: steps.have.outputs.ok == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: tools/ci/updater-sign.sh "dist/${ASSET}"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.have.outputs.ok == 'true'
+        with:
+          name: core-${{ matrix.asset }}
+          path: dist/
+          compression-level: 0
+          retention-days: 90
+
+      - name: 上传到 release
+        if: steps.have.outputs.ok == 'true' && env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${RELEASE_TAG}" dist/* --clobber
+
+      - name: 汇总
+        if: steps.have.outputs.ok == 'true'
+        run: |
+          {
+            echo "### ${ASSET}"
+            echo '```'
+            ls -la dist
+            (cd dist && shasum -a 256 ./*)
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
