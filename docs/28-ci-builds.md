@@ -31,12 +31,25 @@
 
 | 平台 | runner | 规格（实测） | 可用磁盘 |
 | --- | --- | --- | --- |
-| macos-arm64 | macos-15 | 3 核 M1，7 GB 内存，Xcode 26.3 | 44 GB，删掉其余 Xcode 和模拟器后更多 |
+| macos-arm64 | macos-15 | 3 核 M1，7 GB 内存，Xcode 26.3 | 44 GB，删掉其余 Xcode 和模拟器后约 90 GB |
 | macos-x64 | macos-15-intel | 4 核，14 GB 内存，Xcode 26.3 | 104 GB |
-| windows-x64 | windows-2022 | 4 核，16 GB 内存，VS 2022 Enterprise，SDK 10.0.26100 | D: 148 GB |
+| windows-x64 | windows-2022 | 4 核，16 GB 内存，VS 2022 Enterprise | D: 148 GB（工作区在 D:） |
 
-预计时长：每段约 5 小时 50 分钟（编译 4 小时 50 分钟左右，其余是解包、打包和上传），
-macOS arm64 约 4–6 段，Intel 与 Windows 约 5–8 段，三个平台并行，总计约 1–2 天。
+Windows 的 SDK 是另一回事：`build/vs_toolchain.py` 的 `SDK_VERSION` 指定确切版本
+（158 是 10.0.28000.0），runner 镜像通常落后一个版本，所以每段开头都按 winget-pkgs 的清单
+下载安装那个版本（约 5 分钟）。
+
+源码包里没有、`tools/ci/chromium-tarball-deps.py` 需要补齐的东西，按 `DEPS` 的条件全取、
+黑名单排除测试数据与远程编译基础设施，并递归处理子项目（devtools-frontend、angle、dawn）
+的 `DEPS`。这一步经过五轮 CI 才齐：自带 CPython（`.gn` 的 `script_executable`）、
+原生 tsc、libclang、7z、angle-metal 着色器缓存、devtools 的 esbuild、dawn 的 go 工具链、
+clang-format（crubit 生成头文件）、以及只在 Windows / macOS 检出的 git 依赖
+（gperf、perl、DirectX-Headers）。白名单每轮都会漏，所以最后改成了黑名单。
+
+预计时长：实测 macos-15（3 核）50 分钟编到 13792/58208 步，约 275 步/分钟，整棵树
+58208 步折合约 3.5 小时，加上末尾 ThinLTO 链接，单平台 5–8 小时。每段编译预算 290 分钟，
+所以 macOS arm64 约 2 段，Intel 与 Windows（4 核）约 1–2 段；再加每段解包与打包（源码树
+11–13 GB，zstd -3 压缩，约 10–20 分钟），三个平台并行，总计半天到一天。
 
 可选 `sccache`：用 GitHub Actions 缓存作后端。缓存每个仓库只有 10 GB，一次全量构建的编译结果
 远大于此，只能命中一部分，默认关闭。
