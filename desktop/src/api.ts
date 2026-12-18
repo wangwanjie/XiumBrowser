@@ -1270,6 +1270,8 @@ export const api = {
     url: string | null;
     download: string | null;
     notes: string | null;
+    /** 该 release 是否带本机的已签名更新包；`null` 表示本平台没有应用内更新。 */
+    signed: boolean | null;
     status: "current" | "available" | "unpublished" | "unreachable";
     message: string | null;
   }> =>
@@ -1281,6 +1283,7 @@ export const api = {
           url: null,
           download: null,
           notes: null,
+          signed: null,
           status: "unreachable" as const,
           message: "Update checks are desktop-only.",
         }),
@@ -1360,6 +1363,12 @@ export const api = {
    *  restarts and the promise never settles. */
   installUpdate: (): Promise<void> => cmd<void>("install_update"),
   updateProgress: (): Promise<UpdateProgress> => cmd<UpdateProgress>("update_progress"),
+  /** 后台下载并校验更新，不安装；返回已就绪的版本号（没有更新时为 null）。 */
+  stageUpdate: (): Promise<string | null> => cmd<string | null>("stage_update"),
+  /** 已在后台下载好的版本号。 */
+  stagedUpdate: (): Promise<string | null> => cmd<string | null>("staged_update"),
+  /** 把「退出时安装已下载的更新」推给壳（壳在退出时读它）。 */
+  setUpdatePolicy: (installOnQuit: boolean): Promise<void> => cmd<void>("set_update_policy", { installOnQuit }),
 
   totpCode: (profileId: string, id: string): Promise<TotpCode> =>
     cmd<TotpCode>("totp_code", { profileId, id }),

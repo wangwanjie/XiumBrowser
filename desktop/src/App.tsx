@@ -34,6 +34,7 @@ import type { Density } from "./workspace/virtual";
 import { useWorkspaceData } from "./hooks/useWorkspaceData";
 import { useBackgroundActivity } from "./hooks/useBackgroundActivity";
 import { useUpdates } from "./hooks/useUpdates";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { useProxyActions } from "./hooks/useProxyActions";
 import { fixRouteOf, showNetworkOf, useRouteGate } from "./routes/routeStore";
 import { useNativeMenu } from "./hooks/useNativeMenu";
@@ -367,6 +368,7 @@ export function App() {
       settings: (tab) => { setSettingsTab(tab); setSettingsOpen(true); },
       palette: () => setPaletteOpen((open) => !open),
       refresh: () => void refreshProfiles(),
+      checkUpdates: () => void updates.checkNow(true),
     },
   });
 
@@ -707,6 +709,19 @@ export function App() {
               />
             ) : null
           }
+        />
+
+        {/* 更新窗口（Sparkle 式）：自动检查发现新版本、手动检查（菜单「检查更新…」/ 设置 → 关于）都在这里。 */}
+        <UpdateDialog
+          updates={updates}
+          onCloseAll={async () => {
+            // 取最新的全部环境（选中项目时 profiles 只含该项目），关闭本机正在运行的。
+            const all = await api.profiles().catch(() => profiles);
+            const targets = [...all, ...shared].filter((p) => isOpenHere(p, actionCtx));
+            if (targets.length > 0) {
+              await ops.closeMany(targets);
+            }
+          }}
         />
 
         <AppNotices

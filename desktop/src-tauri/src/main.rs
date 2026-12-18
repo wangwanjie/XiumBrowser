@@ -189,6 +189,9 @@ fn main() {
             update::check_update,
             update::install_update,
             update::update_progress,
+            update::stage_update,
+            update::staged_update,
+            update::set_update_policy,
             assistants::assistants_state,
             assistants::assistants_connect,
             assistants::assistants_disconnect,
@@ -344,9 +347,12 @@ fn main() {
             // happens to the call, the exit goes on after 1.5 s.
             if let tauri::RunEvent::Exit = event {
                 let (done, wait) = std::sync::mpsc::channel();
+                // 退出时要装已下载的更新：安装需要的时间不止 1.5 秒，等久一点（最多 60 秒）。
+                let quit_install = update::quit_install_pending();
                 std::thread::spawn(move || {
                     if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                         rt.block_on(async {
+                            update::install_staged_on_quit().await;
                             let _ = tokio::time::timeout(
                                 Duration::from_millis(1500),
                                 agent::call::<serde_json::Value>(
@@ -359,7 +365,7 @@ fn main() {
                     }
                     let _ = done.send(());
                 });
-                let _ = wait.recv_timeout(Duration::from_millis(1600));
+                let _ = wait.recv_timeout(if quit_install { Duration::from_secs(60) } else { Duration::from_millis(1600) });
             }
         });
 }
