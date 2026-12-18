@@ -98,4 +98,10 @@ Release 说明依次查找 `release-notes/<tag>.md`、`Distribution/release-note
    （内核不是最近一次 core build 时填 `core_run_id`）。
 4. 跑完后检查 release 页面与 summary：是否正式 release、`latest.json` 实测通过、内核包和 server 包齐全。
 
-`core-build.yml` 与 `release.yml` 里的 `push: branches: [ci/…]` 触发器只用于测试，合并前删除。
+## 5. 测试触发器
+
+`core-build.yml` 与 `release.yml` 都保留了 `push: branches: ["ci/core-**"]` / `["ci/release-**"]`，
+推这种前缀的分支就能整套跑一遍，不用等工作流进默认分支（`workflow_dispatch` 只认默认分支上的工作流）。
+它们是无害的：内核测试只把每段编译预算压到 75 分钟并可按分支名后缀挑单个平台
+（如 `ci/core-test-windows-x64`），客户端测试发的是 tag 为 `ci-test-<run id>` 的**草稿** release
+且不推 ghcr 镜像。测试完记得删掉草稿 release 和测试分支。
