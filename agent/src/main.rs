@@ -609,8 +609,9 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// emulated screen from Chromium itself now (0131).
 ///
 /// XiumBrowser 0.1.0：首个自建内核（Chrome 158.0.8127.89，补丁与上游 0.9.0 相同，品牌改为 XiumBrowser）。
-/// 版本号从 0.1.0 重新起算，下面的 CORE_BUILD_ENGINE 哈希要换成本仓库构建出的内核。
-pub const CORE_BUILD: &str = "0.1.0";
+/// XiumBrowser 0.10.2：版本号与上游对齐，补丁序列为上游 0.10.2（Chrome 159.0.8154.59）。
+/// 本仓库发布对应内核前，下面的 CORE_BUILD_ENGINE 哈希仍是占位，要换成本仓库构建出的内核。
+pub const CORE_BUILD: &str = "0.10.2";
 
 /// `0.2.10` as (0, 2, 10); None for anything else.
 pub fn parse_release(s: &str) -> Option<(u32, u32, u32)> {
