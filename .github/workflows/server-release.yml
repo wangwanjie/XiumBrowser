@@ -21,6 +21,13 @@
 
 name: server release
 
+#
+# XiumBrowser：release.yml 用 GITHUB_TOKEN 创建的 release 不会触发 `release: published`
+# （GitHub 不让 GITHUB_TOKEN 产生的事件再触发工作流），所以 release.yml 通过 workflow_call
+# 直接调用这里，不会重复构建。手动在网页上发布的 release 仍走 `release: published`。
+# workflow_call 的 ref / version / image 供测试发版用：草稿 release 还没有 tag，
+# 测试 tag 也不是版本号，且测试时不能推送 ghcr 镜像。
+
 on:
   release:
     types: [published]
@@ -29,6 +36,24 @@ on:
       tag:
         description: "Release tag, e.g. v0.2.21"
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: "上传到哪个 release 的 tag"
+        type: string
+        required: true
+      ref:
+        description: "检出哪个提交构建，默认同 tag"
+        type: string
+        default: ""
+      version:
+        description: "二进制应报告的版本号，默认取 tag 去掉 v"
+        type: string
+        default: ""
+      image:
+        description: "是否构建并推送 ghcr 镜像"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -36,6 +61,8 @@ permissions:
 
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  REF: ${{ inputs.ref || github.event.release.tag_name || inputs.tag }}
+  VERSION_OVERRIDE: ${{ inputs.version }}
 
 jobs:
   binary:
@@ -51,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.REF }}
 
       - name: musl toolchain
         run: |
@@ -76,11 +103,12 @@ jobs:
           file "$BIN" | grep -qE "statically linked|static-pie linked" || { echo "not static"; exit 1; }
           got="$("$BIN" --version)"
           echo "$got"
-          [ "$got" = "xiumbrowser-server ${TAG#v}" ] || { echo "version mismatch: $got vs ${TAG#v}"; exit 1; }
+          want="${VERSION_OVERRIDE:-${TAG#v}}"
+          [ "$got" = "xiumbrowser-server ${want}" ] || { echo "version mismatch: $got vs ${want}"; exit 1; }
 
       - name: package
         run: |
-          VER="${TAG#v}"
+          VER="${VERSION_OVERRIDE:-${TAG#v}}"
           NAME="xiumbrowser-server-$VER-linux-${{ matrix.arch }}"
           tar -czf "$NAME.tar.gz" -C target/${{ matrix.arch }}-unknown-linux-musl/release xiumbrowser-server
           sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
@@ -100,11 +128,13 @@ jobs:
   image:
     name: container image
     needs: binary
+    # workflow_call 传 image: false 时不推镜像；release / workflow_dispatch 事件里 inputs.image 为空，照常推
+    if: ${{ inputs.image != false }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.REF }}
 
       - uses: actions/download-artifact@v4
         with:

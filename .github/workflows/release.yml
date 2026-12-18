@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# 客户端发版：三平台构建 Agent + Tauri 桌面壳，签名、公证、打包，生成在线更新源，
+# 附上内核包与 server 包，发布为正式 release（不是 pre-release，并标为 latest）。
+#
+# 为什么必须是正式 release：客户端的更新源写死为
+#   https://github.com/wangwanjie/XiumBrowser/releases/latest/download/latest.json
+# `releases/latest` 不包含 pre-release 和草稿，v0.2.0 发成 pre-release 后这个地址 404，
+# 在线更新整体失效；当时 .app.tar.gz 也漏传了。这里两件事都由工作流保证并在最后实测。
+#
+# 触发：
+#   - 推送 v* tag：版本号取 tag，必须与 Cargo.toml 的 workspace 版本一致
+#   - workflow_dispatch：填 tag（如 v0.10.2），可选草稿、指定内核来源
+#   - 推送 ci/release-* 分支（测试用，合并到 main 前删除）：以草稿 release 跑完整流程，
+#     不推 ghcr 镜像；测试结束后手动删除那个草稿 release
+#
+# 产物（与本地发版同名）：
+#   XiumBrowser_<ver>_aarch64.dmg / XiumBrowser_<ver>_x64.dmg            安装镜像
+#   xiumbrowser-<ver>-macos-arm64.app.tar.gz(.sig) / -macos-x86_64...     macOS 更新包
+#   xiumbrowser-<ver>-windows-x64-setup.exe(.sig)                         Windows 安装包兼更新包
+#   latest.json                                                           更新源
+#   xiumbrowser-core-<ver>-<平台>.tar.xz(.sig)                            内核（来自 core-build.yml）
+#   xiumbrowser-server-<ver>-linux-<arch>.tar.gz(.sha256)                 server（server-release.yml）
+#   SHA256SUMS
+#
+# 所需 secrets：TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD（更新签名，必需）；
+# APPLE_CERTIFICATE、APPLE_CERTIFICATE_PASSWORD、APPLE_SIGNING_IDENTITY、APPLE_TEAM_ID（签名）；
+# 公证二选一：APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER，或 APPLE_ID + APPLE_PASSWORD。
+# 缺 Apple secrets 时降级为 ad-hoc 签名并在 summary 里写明。
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    # 测试用，合并到 main 前删除
+    branches: ["ci/release-**"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "发布的 tag，如 v0.10.2（不存在时按当前提交创建）"
+        type: string
+        required: true
+      draft:
+        description: "先发成草稿（确认后再在网页上发布）"
+        type: boolean
+        default: false
+      core_run_id:
+        description: "取哪次 core build 运行的内核包（run id），留空自动找最近一次编完的"
+        type: string
+        default: ""
+      server:
+        description: "附上 server 包与 ghcr 镜像（server-release.yml）"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      draft: ${{ steps.v.outputs.draft }}
+      test: ${{ steps.v.outputs.test }}
+      server: ${{ steps.v.outputs.server }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 版本号与发布方式
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_DRAFT: ${{ inputs.draft }}
+          IN_SERVER: ${{ inputs.server }}
+        run: |
+          set -euo pipefail
+          cargo_version="$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f&&/^version/{gsub(/[^0-9A-Za-z.-]/,"",$3);print $3;exit}' Cargo.toml)"
+          test=false
+          draft=false
+          server=true
+          if [ "${EVENT}" = "push" ] && [ "${REF_TYPE}" = "branch" ]; then
+            # 测试推送：草稿 release，tag 名不占用正式版本号
+            test=true
+            draft=true
+            tag="ci-test-${GITHUB_RUN_ID}"
+          elif [ "${EVENT}" = "push" ]; then
+            tag="${REF_NAME}"
+          else
+            tag="${IN_TAG}"
+            draft="${IN_DRAFT}"
+            server="${IN_SERVER}"
+          fi
+          version="${cargo_version}"
+          if [ "${test}" = "false" ]; then
+            version="${tag#v}"
+            # 安装包、Info.plist 和 latest.json 的版本都来自 Cargo.toml；tag 对不上就是忘了改版本号
+            if [ "${version}" != "${cargo_version}" ]; then
+              echo "!! tag ${tag} 与 Cargo.toml 的版本 ${cargo_version} 不一致" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "draft=${draft}"
+            echo "test=${test}"
+            echo "server=${server}"
+          } >> "${GITHUB_OUTPUT}"
+          {
+            echo "### 发版 ${tag}"
+            echo "- 版本号：\`${version}\`"
+            echo "- 草稿：${draft}（测试：${test}）"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    needs: setup
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            dmg_arch: aarch64
+          - arch: x86_64
+            runner: macos-15-intel
+            dmg_arch: x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos-${{ matrix.arch }}
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      - name: 签名环境
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: tools/ci/apple-signing-setup.sh
+
+      - name: 构建、签名、公证、DMG
+        run: |
+          set -euo pipefail
+          app="target/release/bundle/macos/XiumBrowser.app"
+          dmg="target/release/bundle/dmg/XiumBrowser_${VERSION}_${{ matrix.dmg_arch }}.dmg"
+          if [ "${XIUM_SIGNED}" = "1" ]; then
+            args=(--dmg)
+            if [ "${XIUM_NOTARIZE}" = "1" ]; then
+              args+=(--notarize)
+            fi
+            # 构建（sidecar 先签）→ 校验每个可执行文件的 Team ID → 公证、钉票 → DMG 签名、公证
+            tools/release/sign-shell.sh "${args[@]}"
+          else
+            (cd desktop && npx tauri build --bundles app)
+            # 没有证书：整个包 ad-hoc 签名，至少保证签名封印完整（下载后仍会被 Gatekeeper 拦截）
+            codesign --force --deep --sign - "${app}"
+            codesign --verify --deep --strict "${app}"
+            mkdir -p "$(dirname "${dmg}")"
+            tools/release/make-dmg.sh --app "${app}" --out "${dmg}" --volname XiumBrowser
+          fi
+          said="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app}/Contents/Info.plist")"
+          if [ "${said}" != "${VERSION%%-*}" ]; then
+            echo "!! 应用版本 ${said} 与发布版本 ${VERSION} 不一致" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${dmg}" dist/
+          # 在线更新包：钉过公证票的 .app 打成 tar.gz（与 tools/release/updater-feed.sh 相同）
+          COPYFILE_DISABLE=1 tar -czf "dist/xiumbrowser-${VERSION}-macos-${{ matrix.arch }}.app.tar.gz" \
+            -C "$(dirname "${app}")" XiumBrowser.app
+          ls -la dist
+
+      - name: 更新私钥签名（.sig）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: tools/ci/updater-sign.sh "dist/xiumbrowser-${VERSION}-macos-${{ matrix.arch }}.app.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-macos-${{ matrix.arch }}
+          path: dist/
+          compression-level: 0
+
+  windows:
+    name: Windows x64
+    needs: setup
+    runs-on: windows-2022
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-x64
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      - name: 构建 NSIS 安装包
+        working-directory: desktop
+        run: npx tauri build --bundles nsis
+
+      - name: 改名
+        run: |
+          set -euo pipefail
+          setup="target/release/bundle/nsis/XiumBrowser_${VERSION}_x64-setup.exe"
+          [ -f "${setup}" ] || { echo "!! 没有 ${setup}："; ls target/release/bundle/nsis; exit 1; }
+          mkdir -p dist
+          cp "${setup}" "dist/xiumbrowser-${VERSION}-windows-x64-setup.exe"
+          ls -la dist
+
+      - name: 更新私钥签名（.sig）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: tools/ci/updater-sign.sh "dist/xiumbrowser-${VERSION}-windows-x64-setup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-windows-x64
+          path: dist/
+          compression-level: 0
+
+  core:
+    name: 内核包
+    needs: setup
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.setup.outputs.version }}
+      RUN_ID: ${{ inputs.core_run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 从 core build 取内核包
+        run: tools/ci/collect-core.sh "${RUN_ID}" "${VERSION}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-core
+          path: dist/
+          compression-level: 0
+          if-no-files-found: ignore
+
+  publish:
+    name: 发布
+    needs: [setup, macos, windows, core]
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.release.outputs.url }}
+    env:
+      TAG: ${{ needs.setup.outputs.tag }}
+      VERSION: ${{ needs.setup.outputs.version }}
+      DRAFT: ${{ needs.setup.outputs.draft }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 更新源 latest.json
+        run: |
+          set -euo pipefail
+          python3 tools/ci/updater-feed.py --dir dist --version "${VERSION}" \
+            --base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" \
+            --notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          cat dist/latest.json
+
+      - name: SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name '*.sig' ! -name latest.json -printf '%f\n' \
+            | sort | xargs sha256sum > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 发布 release
+        id: release
+        run: |
+          set -euo pipefail
+          notes=""
+          for candidate in "release-notes/${TAG}.md" "release-notes/v${VERSION}.md" \
+                           "Distribution/release-notes/${TAG}.md" "Distribution/release-notes/v${VERSION}.md" \
+                           "Distribution/release-notes/${VERSION}.md"; do
+            if [ -f "${candidate}" ]; then
+              notes="${candidate}"
+              break
+            fi
+          done
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            echo "==> release ${TAG} 已存在，覆盖上传资产"
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            args=(--title "XiumBrowser ${VERSION}" --target "${GITHUB_SHA}")
+            if [ -n "${notes}" ]; then
+              args+=(--notes-file "${notes}")
+            else
+              args+=(--generate-notes)
+            fi
+            if [ "${DRAFT}" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh release create "${TAG}" dist/* "${args[@]}"
+          fi
+          # 正式发布：明确不是 pre-release，并设为 latest，否则 releases/latest/download/latest.json 会 404
+          if [ "${DRAFT}" != "true" ]; then
+            gh release edit "${TAG}" --draft=false --prerelease=false --latest
+          fi
+          url="$(gh release view "${TAG}" --json url --jq .url)"
+          echo "url=${url}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### 已发布：${url}"
+            echo "- 草稿：${DRAFT}"
+            echo "- 说明：${notes:-自动生成}"
+            echo '```'
+            (cd dist && ls -la)
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: 实测更新源
+        if: needs.setup.outputs.draft != 'true'
+        run: |
+          set -euo pipefail
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
+          for _ in 1 2 3 4 5 6; do
+            if got="$(curl -fsSL "${url}")" && [ "$(jq -r .version <<< "${got}")" = "${VERSION}" ]; then
+              echo "==> ${url} 返回 ${VERSION}"
+              jq -r '.platforms | to_entries[] | .value.url' <<< "${got}" | while read -r asset; do
+                curl -fsSIL -o /dev/null "${asset}" && echo "   ok ${asset}"
+              done
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "!! ${url} 没有返回版本 ${VERSION}，客户端在线更新会失败" >&2
+          exit 1
+
+  server:
+    name: server
+    needs: [setup, publish]
+    if: needs.setup.outputs.server == 'true'
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/server-release.yml
+    with:
+      tag: ${{ needs.setup.outputs.tag }}
+      ref: ${{ github.sha }}
+      version: ${{ needs.setup.outputs.version }}
+      # 草稿（含测试发版）不推镜像，免得 release 还没公开就覆盖 ghcr 上的 latest
+      image: ${{ needs.setup.outputs.draft != 'true' }}
+
+  checksums:
+    name: SHA256SUMS 补上 server 包
+    needs: [setup, server]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.setup.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 合并
+        run: |
+          set -euo pipefail
+          mkdir sums && cd sums
+          gh release download "${TAG}" -R "${GITHUB_REPOSITORY}" -p SHA256SUMS -p '*.sha256'
+          # 按文件名去重：重跑时 server 包的行不会出现两次
+          cat SHA256SUMS ./*.sha256 | sort -k2 -u > merged
+          mv merged SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "${TAG}" -R "${GITHUB_REPOSITORY}" SHA256SUMS --clobber
