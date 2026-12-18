@@ -187,7 +187,7 @@ jobs:
             # 构建（sidecar 先签）→ 校验每个可执行文件的 Team ID → 公证、钉票 → DMG 签名、公证
             tools/release/sign-shell.sh "${args[@]}"
           else
-            (cd desktop && npx tauri build --bundles app)
+            (cd desktop && env -u APPLE_SIGNING_IDENTITY npx tauri build --bundles app)
             # 没有证书：整个包 ad-hoc 签名，至少保证签名封印完整（下载后仍会被 Gatekeeper 拦截）
             codesign --force --deep --sign - "${app}"
             codesign --verify --deep --strict "${app}"

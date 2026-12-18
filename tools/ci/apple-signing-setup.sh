@@ -30,8 +30,8 @@ if [ -z "${APPLE_CERTIFICATE:-}" ]; then
   echo "!! 没有 APPLE_CERTIFICATE：本次只做 ad-hoc 签名，产物不能直接分发（Gatekeeper 会拒绝）"
   env_out XIUM_SIGNED 0
   env_out XIUM_NOTARIZE 0
-  # 证书不在时 identity 也不能留着，否则 Tauri / sidecar.mjs 会去钥匙串里找一个不存在的证书
-  env_out APPLE_SIGNING_IDENTITY ""
+  # 不写 APPLE_SIGNING_IDENTITY：哪怕写成空串，Tauri 也会拿空身份去签名并失败。
+  # secrets 只传给本步骤，后续步骤里这个变量本来就不存在
   summary "> [!WARNING]"
   summary "> $(uname -m) 没有配置 \`APPLE_CERTIFICATE\`，macOS 产物只做了 ad-hoc 签名、未公证，下载后会被 Gatekeeper 拦截。"
   exit 0
