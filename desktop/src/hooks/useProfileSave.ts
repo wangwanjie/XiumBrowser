@@ -2,9 +2,10 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { useCallback, useRef, useState } from "react";
-import { api, type Origin } from "../api";
+import { api, routesApi, type Origin } from "../api";
 import { useI18n } from "../i18n";
 import { redactText } from "../redact";
+import { planNetworkWrite } from "../editor/networkPick";
 import { profilePayload, proxyFingerprint, proxyPayload } from "../editor/form";
 import {
   addApplied,
@@ -92,18 +93,30 @@ export function useProfileSave(ed: ProfileFormState, fallbackName: string, onSav
       const inline = form.proxyMode === "configure" && pxState === "complete";
       const fp = proxyFingerprint(form.px, endpoint, proxyOrigin);
       const proxy = inline ? proxyPayload(form.px, endpoint, pxCheck, "") : null;
+      // 已保存模式下涉及线路的改动：环境保存时保持原 proxy_id，成功后再走绑定接口（后端不接受用保存改写线路绑定）。
+      const chosen = form.proxyMode === "saved" ? form.proxyId : "";
+      const netPlan = form.proxyMode === "saved" ? planNetworkWrite(editing, chosen, form.allowNoProxy) : { saveProxyId: chosen, bind: null };
       const r = await runSave(deps, sessionRef.current, {
         origin: store,
         editingId: editing?.id ?? "",
         proxy: proxy
           ? { payload: proxy as Record<string, unknown>, fingerprint: fp, origin: proxyOrigin, name: String(proxy.name), host: String(proxy.host), port: Number(proxy.port) }
           : null,
-        chosenProxyId: form.proxyMode === "saved" ? form.proxyId : "",
+        chosenProxyId: netPlan.saveProxyId,
         profile: (proxyId) =>
           profilePayload(form, editing ? { ...editing, fp_seed: ed.seed.current } : null, { proxyId, projectId: fileIn, fallbackName, geo: ed.geo }),
       });
       setSession(r.session);
       if (r.kind === "saved") {
+        if (netPlan.bind && editing) {
+          try {
+            await routesApi.bindProfile("local", r.id, netPlan.bind);
+          } catch (e) {
+            // 环境已保存、绑定失败：留在对话框里显示原因，重试会再次保存并绑定。
+            setError({ text: describe(e), step: "profile" });
+            return;
+          }
+        }
         onSaved();
         return;
       }

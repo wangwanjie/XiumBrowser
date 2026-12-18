@@ -31,6 +31,7 @@ import {
   stageRows,
   supportOf,
 } from "../src/routes/routeModel";
+import { chainChoices, planNetworkWrite, plainProxies } from "../src/editor/networkPick";
 import { profileState, type ActionContext } from "../src/profileActions";
 
 const CAPS: RouteCapabilities = {
@@ -331,4 +332,36 @@ test("文案：线路错误码、阶段与失败代码在 18 种语言中齐全"
     }
   }
   assert.equal(languages, 18);
+});
+
+// ── 环境编辑器：已保存列表里的链式代理 ──
+
+test("编辑器链式代理候选：本机才有；未验证、开关关闭写原因并禁用；当前绑定的线路始终可选", () => {
+  const ok = route();
+  const unverified = route({ id: "r2", name: "乙", revs: [{ revision: 1, entry: node("gw", "办公网关"), exit: node("lab", "联调实验室"), checker_url_set: false, check_state: "pending", checked_at: null, created_at: "2026-12-16T00:00:00Z" }] });
+  const list = [ok, unverified, route({ id: "r3", state: "deleted" })];
+  const on = chainChoices(list, "on", "local", null);
+  assert.deepEqual(on.map((c) => [c.route.id, c.block]), [["r1", null], ["r2", "err.routeUnverified"]]);
+  assert.equal(on[0].value, "xbroute-r1");
+  assert.equal(chainChoices(list, "off", "local", null)[0].block, "err.routeExperimentOff");
+  assert.deepEqual(chainChoices(list, "on", "team", null), []);
+  assert.deepEqual(chainChoices(null, "on", "local", null), []);
+  // 当前绑定的线路即使未验证也可选（保持原状）。
+  assert.equal(chainChoices(list, "off", "local", "r1")[0].block, null);
+  assert.deepEqual(plainProxies(NODES).map((p) => p.id).includes("xbroute-r1"), false);
+});
+
+test("编辑器保存计划：新建直接写占位；编辑改选线路保持原 proxy_id 再绑定；普通节点照旧", () => {
+  assert.deepEqual(planNetworkWrite(null, "xbroute-r1"), { saveProxyId: "xbroute-r1", bind: null });
+  const single = profile({ proxy: { id: "gw" } as Profile["proxy"], network: { kind: "single", proxy_id: "gw" } });
+  assert.deepEqual(planNetworkWrite(single, "lab"), { saveProxyId: "lab", bind: null });
+  assert.deepEqual(planNetworkWrite(single, "xbroute-r1"), { saveProxyId: "gw", bind: { kind: "route", route_id: "r1" } });
+  const bound = profile({});
+  assert.deepEqual(planNetworkWrite(bound, "xbroute-r1"), { saveProxyId: "xbroute-r1", bind: null });
+  assert.deepEqual(planNetworkWrite(bound, "xbroute-r2"), { saveProxyId: "xbroute-r1", bind: { kind: "route", route_id: "r2" } });
+  assert.deepEqual(planNetworkWrite(bound, "lab"), { saveProxyId: "xbroute-r1", bind: { kind: "single", proxy_id: "lab" } });
+  assert.deepEqual(planNetworkWrite(bound, ""), { saveProxyId: "xbroute-r1", bind: { kind: "pending" } });
+  assert.deepEqual(planNetworkWrite(bound, "", true), { saveProxyId: "xbroute-r1", bind: { kind: "direct" } });
+  // 团队环境不涉及线路。
+  assert.deepEqual(planNetworkWrite(profile({ origin: "team" } as Partial<Profile>), "x"), { saveProxyId: "x", bind: null });
 });

@@ -277,3 +277,34 @@ export function saveCollapsed(storage: Pick<Storage, "setItem"> | undefined, col
     // 存储不可用（隐私模式、配额满）时只是记不住折叠状态，不影响使用。
   }
 }
+
+// ---- 代理页来源（本机 / 团队）-----------------------------------------------------
+
+/** 代理页上次选择的来源，键带版本号。 */
+export const ORIGIN_KEY = "xiumbrowser.proxies.origin.v1";
+
+/** 读取记住的来源：没有记录或值非法时返回 null。 */
+export function loadProxyOrigin(storage: Pick<Storage, "getItem"> | undefined): "local" | "team" | null {
+  try {
+    const raw = storage?.getItem(ORIGIN_KEY);
+    return raw === "local" || raw === "team" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProxyOrigin(storage: Pick<Storage, "setItem"> | undefined, origin: "local" | "team"): void {
+  try {
+    storage?.setItem(ORIGIN_KEY, origin);
+  } catch {
+    // 存储不可用时只是记不住来源，不影响使用。
+  }
+}
+
+/** 决定代理页初始来源：记住的来源可用才采用，否则（含首次）用本机。团队来源要求已加入团队（canSwitch）。 */
+export function pickInitialOrigin(saved: "local" | "team" | null, canSwitch: boolean): "local" | "team" {
+  if (saved === "team" && canSwitch) {
+    return "team";
+  }
+  return "local";
+}
