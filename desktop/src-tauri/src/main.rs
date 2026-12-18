@@ -227,6 +227,7 @@ fn main() {
             commands::check_proxy,
             commands::diagnose_proxy,
             commands::route_capabilities,
+            commands::set_routes_enabled,
             commands::list_routes,
             commands::save_route,
             commands::delete_route,

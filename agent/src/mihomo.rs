@@ -53,10 +53,10 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const VERSION: &str = "v1.19.34";
+pub const VERSION: &str = "v1.19.35";
 
 /// A release file and the SHA-256 GitHub lists for it (`digest` on the
-/// release asset, read 03.12.2026).
+/// release asset, read 17.12.2026).
 struct Asset {
     name: &'static str,
     sha256: &'static str,
@@ -68,34 +68,34 @@ fn asset() -> Option<Asset> {
     let a = |name, sha256| Some(Asset { name, sha256 });
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => a(
-            "mihomo-darwin-arm64-v1.19.34.gz",
-            "1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c",
+            "mihomo-darwin-arm64-v1.19.35.gz",
+            "82964a173f0c8741e22cf361dd9b78da1e8840c02ec0a1af6b5aa849a684aed7",
         ),
         ("macos", "x86_64") => a(
-            "mihomo-darwin-amd64-v1-v1.19.34.gz",
-            "84af3a9ffd4699e02f14b89859c58b4fc380f6a2135037c6e88e6822347ae657",
+            "mihomo-darwin-amd64-v1-v1.19.35.gz",
+            "567882f7d0d037947046a572c5c89e647f9e1fb4d66274f6ecb3d31e880acc4d",
         ),
         ("windows", "x86_64") => a(
-            "mihomo-windows-amd64-v1-v1.19.34.zip",
-            "703e325bfeee582f874b06d054eaae55ab7c194645d1835411685aafa85da5ea",
+            "mihomo-windows-amd64-v1-v1.19.35.zip",
+            "41c6bb95874d4975a4438e7afbebbb148cfc3167bf81d421a7243ceb9a338962",
         ),
         ("windows", "aarch64") => a(
-            "mihomo-windows-arm64-v1.19.34.zip",
-            "076cb04a21377675bcf009b8d1dd83006ce2464aa537e37bce1faf6d3504f554",
+            "mihomo-windows-arm64-v1.19.35.zip",
+            "1c97ca17a867bad9a5052cb3a3e2773c7ae6da814acb662c6047549ed7c243d2",
         ),
         ("linux", "x86_64") => a(
-            "mihomo-linux-amd64-v1-v1.19.34.gz",
-            "0c07340a01408d033dda4088ea2a4c1e4d82aeed7b2f84f7c046e93b6ff3290c",
+            "mihomo-linux-amd64-v1-v1.19.35.gz",
+            "9380a643f794c115f4ac25ee6a78267e88992290222dea2b3e3523ae5e622ccb",
         ),
         ("linux", "aarch64") => a(
-            "mihomo-linux-arm64-v1.19.34.gz",
-            "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
+            "mihomo-linux-arm64-v1.19.35.gz",
+            "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
         ),
         _ => None,
     }
 }
 
-/// Larger than any Mihomo build (~22 MB packed in v1.19.34).
+/// Larger than any Mihomo build (~22 MB packed in v1.19.35).
 const MAX_DOWNLOAD: usize = 64 * 1024 * 1024;
 
 fn home() -> PathBuf {
@@ -717,9 +717,9 @@ mod tests {
                 tokio::spawn(async move {
                     let mut buf = [0u8; 2048];
                     let _ = c.read(&mut buf).await;
-                    let _ = c
-                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nxiumbrowser-mihomo-ok")
-                        .await;
+                    let body = "xiumbrowser-mihomo-ok";
+                    let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = c.write_all(reply.as_bytes()).await;
                 });
             }
         });

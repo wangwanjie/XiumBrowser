@@ -10,7 +10,7 @@
 //! - 实验开关打开（[`enabled`]）；
 //! - 线路存在、未删除，来源为本机；
 //! - 修订版的两个节点存在、未删除、不是线路占位、彼此不同，口令此机能打开；
-//! - 两个节点的协议组合在 [`CAPABILITIES`] 里（首版只有 https + https）；
+//! - 两个节点的协议组合在 [`CAPABILITIES`] 里；
 //! - 启动时还要求修订版检测通过，且两个节点的配置代次与通过时一致。
 //!
 //! 任何一条不满足都返回带稳定错误码的拒绝，不改用其中一跳，也不直连。
@@ -20,20 +20,44 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::relay::{Credentials, HttpsHop, RelayError, RouteFault, RoutePlan, RouteStage, Upstream};
+use crate::relay::{Credentials, ExitProtocol, RelayError, RouteFault, RouteHop, RoutePlan, RouteStage, Upstream};
 use crate::store::routes::{CheckStage, HopNode, NetworkBinding, RevisionRow, RouteRow, ROUTE_KIND};
 use crate::store::Store;
 
-/// 实验开关的环境变量。值为 `1` 时打开，其他值或缺省为关闭。
+/// 显式环境变量优先，保留部署时强制关闭的能力。
 pub const EXPERIMENT_ENV: &str = "XIUMBROWSER_EXPERIMENT_ROUTES";
 
-/// 实验开关。每次读取环境变量：关闭后新的启动、检测与绑定立即被拒绝。
-pub fn enabled() -> bool {
-    std::env::var(EXPERIMENT_ENV).map(|v| v.trim() == "1").unwrap_or(false)
+fn preference() -> std::path::PathBuf {
+    crate::paths::data_dir().join("routes.enabled")
 }
 
-/// 后端支持的入口 / 出口协议组合。只列经过单独验证的组合。
-pub const CAPABILITIES: &[(&str, &str)] = &[("https", "https")];
+pub fn enabled() -> bool {
+    match std::env::var_os(EXPERIMENT_ENV) {
+        Some(value) => value.to_string_lossy().trim() == "1",
+        None => preference().is_file(),
+    }
+}
+
+/// 只保存开关状态；已发布版本、环境绑定和运行中的连接由各自的生命周期管理。
+pub fn set_enabled(on: bool) -> anyhow::Result<()> {
+    if std::env::var_os(EXPERIMENT_ENV).is_some() {
+        return Err(refused("err.routeInvalid", "An environment variable controls routes."));
+    }
+    if on {
+        if let Err(err) = std::fs::File::create_new(preference()) {
+            if err.kind() != std::io::ErrorKind::AlreadyExists || !preference().is_file() {
+                return Err(err.into());
+            }
+        }
+    } else if let Err(err) = std::fs::remove_file(preference()) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            return Err(err.into());
+        }
+    }
+    Ok(())
+}
+
+pub const CAPABILITIES: &[(&str, &str)] = &[("https", "https"), ("mihomo", "http"), ("mihomo", "socks5")];
 
 /// 能力清单，供 `routes.capabilities` 返回；新壳据此决定展示哪些入口。
 pub fn capabilities() -> serde_json::Value {
@@ -41,6 +65,7 @@ pub fn capabilities() -> serde_json::Value {
         "version": 1,
         "experiment": enabled(),
         "experiment_env": EXPERIMENT_ENV,
+        "can_toggle": std::env::var_os(EXPERIMENT_ENV).is_none(),
         "hops": 2,
         "origins": ["local"],
         "combinations": CAPABILITIES.iter().map(|(e, x)| json!({ "entry": e, "exit": x })).collect::<Vec<_>>(),
@@ -77,6 +102,9 @@ fn usable_hop(node: Option<HopNode>, which: &str) -> anyhow::Result<HopNode> {
     if node.deleted {
         return Err(refused("err.routeNodeMissing", format!("The {which} proxy of this route was deleted.")));
     }
+    if node.disabled {
+        return Err(refused("err.proxyDisabled", "A proxy in this route is disabled."));
+    }
     if node.kind == ROUTE_KIND {
         return Err(refused("err.routeNested", "A route cannot contain another route."));
     }
@@ -89,8 +117,8 @@ fn usable_hop(node: Option<HopNode>, which: &str) -> anyhow::Result<HopNode> {
     Ok(node)
 }
 
-fn https_hop(node: &HopNode) -> HttpsHop {
-    HttpsHop {
+fn proxy_hop(node: &HopNode) -> RouteHop {
+    RouteHop {
         host: node.host.clone(),
         port: node.port,
         auth: match (&node.username, &node.password) {
@@ -107,19 +135,46 @@ pub async fn validate_hops(store: &Store, entry: &str, exit: &str) -> anyhow::Re
     }
     let e = usable_hop(store.hop_node(entry).await?, "entry")?;
     let x = usable_hop(store.hop_node(exit).await?, "exit")?;
-    if !supported(&e.kind, &x.kind) {
-        return Err(refused(
-            "err.routeUnsupported",
-            format!(
-                "This build only supports routes through two HTTPS proxies; this one is {} → {}.",
-                e.kind, x.kind
-            ),
-        ));
+    build_route(&e, &x)?;
+    Ok(())
+}
+
+/// 保存与启动共用校验；从密钥槽读取完整的 Mihomo 节点，配置内容始终留在 Agent 内。
+fn build_route(entry: &HopNode, exit: &HopNode) -> anyhow::Result<RoutePlan> {
+    if !supported(&entry.kind, &exit.kind) {
+        return Err(refused("err.routeUnsupported", "Unsupported route protocol combination."));
     }
-    if e.host.eq_ignore_ascii_case(&x.host) && e.port == x.port {
+    if entry.host.eq_ignore_ascii_case(&exit.host) && entry.port == exit.port {
         return Err(refused("err.routeSameNode", "The entry and the exit point at the same address."));
     }
-    Ok(())
+    if entry.kind == "https" {
+        return RoutePlan::https_pair(proxy_hop(entry), proxy_hop(exit))
+            .map_err(|why| refused("err.routeSameNode", why));
+    }
+    let invalid = || refused("err.routeInvalid", "Invalid Mihomo entry or exit settings.");
+    let value = serde_json::from_str(entry.password.as_deref().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let node = crate::mihomo::Node::from_value(value).map_err(|_| invalid())?;
+    if !node.server().eq_ignore_ascii_case(&entry.host) || node.port() != entry.port {
+        return Err(invalid());
+    }
+    let protocol = match exit.kind.as_str() {
+        "http" => ExitProtocol::Http,
+        "socks5" => ExitProtocol::Socks5,
+        _ => return Err(invalid()),
+    };
+    if exit.host.is_empty() || exit.host.len() > 255 || exit.port == 0 {
+        return Err(invalid());
+    }
+    if matches!(protocol, ExitProtocol::Socks5)
+        && [exit.username.as_ref(), exit.password.as_ref()].into_iter().flatten().any(|s| s.len() > 255)
+    {
+        return Err(invalid());
+    }
+    Ok(RoutePlan::Mihomo {
+        entry: crate::mihomo::Shared::for_node(node),
+        exit: proxy_hop(exit),
+        protocol,
+    })
 }
 
 /// 运行快照：会话实际采用的线路版本与节点配置代次（docs/27b §3.3 `RunSnapshot`）。
@@ -160,15 +215,19 @@ async fn live_route(store: &Store, route_id: &str) -> anyhow::Result<RouteRow> {
 pub async fn revision_state(store: &Store, rev: &RevisionRow) -> anyhow::Result<&'static str> {
     let entry = store.proxy_config_rev(&rev.entry_node_id).await?;
     let exit = store.proxy_config_rev(&rev.exit_node_id).await?;
+    Ok(state_with_revs(rev, entry, exit))
+}
+
+fn state_with_revs(rev: &RevisionRow, entry: Option<i64>, exit: Option<i64>) -> &'static str {
     let fresh = rev.entry_rev.is_some() && rev.entry_rev == entry && rev.exit_rev.is_some() && rev.exit_rev == exit;
-    Ok(match rev.check_state.as_str() {
+    match rev.check_state.as_str() {
         "passed" if fresh => "passed",
         // 通过过，但节点后来改了：需要重新验证。
         "passed" => "stale",
         "failed" => "failed",
         "incomplete" => "incomplete",
         _ => "unverified",
-    })
+    }
 }
 
 /// 为线路构造网络计划。启动、整线检测、诊断与出口查询都走这里。
@@ -191,8 +250,11 @@ pub async fn plan(store: &Store, route_id: &str, purpose: Purpose) -> anyhow::Re
         .route_revision(route_id, revision)
         .await?
         .ok_or_else(|| refused("err.routeMissing", format!("This route has no version {revision}.")))?;
+    let entry = usable_hop(store.hop_node(&rev.entry_node_id).await?, "entry")?;
+    let exit = usable_hop(store.hop_node(&rev.exit_node_id).await?, "exit")?;
     if purpose == Purpose::Launch {
-        match revision_state(store, &rev).await? {
+        // 核对实际用于连接的配置，避免校验后再读一次节点时混入新凭据。
+        match state_with_revs(&rev, Some(entry.config_rev), Some(exit.config_rev)) {
             "passed" => {}
             "stale" => {
                 return Err(refused(
@@ -208,16 +270,7 @@ pub async fn plan(store: &Store, route_id: &str, purpose: Purpose) -> anyhow::Re
             }
         }
     }
-    let entry = usable_hop(store.hop_node(&rev.entry_node_id).await?, "entry")?;
-    let exit = usable_hop(store.hop_node(&rev.exit_node_id).await?, "exit")?;
-    if !supported(&entry.kind, &exit.kind) {
-        return Err(refused(
-            "err.routeUnsupported",
-            format!("This build only supports routes through two HTTPS proxies; this one is {} → {}.", entry.kind, exit.kind),
-        ));
-    }
-    let plan = RoutePlan::https_pair(https_hop(&entry), https_hop(&exit))
-        .map_err(|why| refused("err.routeSameNode", why))?;
+    let plan = build_route(&entry, &exit)?;
     Ok(Plan {
         upstream: Upstream::Route(Arc::new(plan)),
         snapshot: RunSnapshot {
@@ -489,7 +542,10 @@ mod tests {
     }
 
     #[test]
-    fn only_https_into_https_is_offered() {
+    fn supported_pairs_are_explicit() {
+        assert!(supported("mihomo", "http"));
+        assert!(supported("mihomo", "socks5"));
+        assert!(!supported("mihomo", "mihomo"));
         assert!(supported("https", "https"));
         for (e, x) in [("http", "https"), ("https", "socks5"), ("socks5", "socks5"), ("wireguard", "https"), ("https", "mihomo")] {
             assert!(!supported(e, x), "{e} → {x}");

@@ -342,6 +342,8 @@ pub struct Agent {
     /// The shell quit while profiles were open: go once the last one has
     /// closed (and pushed its bundle). See `agent.shutdown`.
     exit_when_idle: std::sync::atomic::AtomicBool,
+    /// 交还主循环后由 Tokio 释放所有任务，保证在途检测持有的 Mihomo 也执行 Drop。
+    shutdown: tokio::sync::Notify,
 }
 
 /// A profile's place in [`Agent::opening`], given back when dropped.
@@ -483,6 +485,7 @@ impl Agent {
             warmer: crate::warm::Warmer::new(),
             farms: Arc::new(Mutex::new(crate::farm::Farms::load(paths::farms_file()))),
             exit_when_idle: std::sync::atomic::AtomicBool::new(false),
+            shutdown: tokio::sync::Notify::new(),
             me: std::sync::OnceLock::new(),
         });
         let _ = agent.me.set(Arc::downgrade(&agent));
@@ -609,7 +612,8 @@ impl Agent {
                 .iter_mut()
                 .all(|(_, e)| e.closing.is_none() && matches!(e.child.try_wait(), Ok(Some(_))))
         };
-        none_open && !self.core_download.lock().await.running
+        let opening = !self.opening.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        none_open && !opening && !self.core_download.lock().await.running
     }
 
     /// Notice browsers the operator closed from their own window.
@@ -654,7 +658,8 @@ impl Agent {
                 // pushed before the process that pushes it goes.
                 if agent.exit_when_idle.load(std::sync::atomic::Ordering::SeqCst) && agent.idle().await {
                     tracing::info!("the last profile closed after the shell quit; exiting");
-                    std::process::exit(0);
+                    agent.shutdown.notify_one();
+                    return;
                 }
             }
         });
@@ -697,7 +702,13 @@ impl Agent {
             // Out of descriptors is waited out, not returned. Returning it
             // ended the process, and with it every open profile's relay: a
             // tester's agent restarted 39 times in a day this way, 18.10.2026.
-            let stream = match listener.accept().await {
+            // 从 serve 返回，Tokio 关闭时会取消在途任务并释放它们持有的子进程句柄。
+            let accepted = tokio::select! {
+                biased;
+                _ = self.shutdown.notified() => return Ok(()),
+                result = listener.accept() => result,
+            };
+            let stream = match accepted {
                 Ok(s) => s,
                 Err(e) if xiumbrowser_platform::is_out_of_descriptors(&e) => {
                     tracing::warn!(error = %e, "agent socket: out of file descriptors, waiting");
@@ -726,12 +737,16 @@ impl Agent {
             if line.trim().is_empty() {
                 continue;
             }
+            let mut stopping = false;
             let response = match serde_json::from_str::<Request>(&line) {
                 Ok(req) => {
                     let id = req.id;
                     let method = req.method.clone();
                     match self.dispatch(&req.method, req.params).await {
-                        Ok(value) => Response { id, ok: Some(value), err: None, code: None },
+                        Ok(value) => {
+                            stopping = method == "agent.shutdown" && value["stopping"] == true;
+                            Response { id, ok: Some(value), err: None, code: None }
+                        }
                         Err(e) => {
                             // Launches and stops also go to the log. Their answer
                             // is the only record of why a profile did not open,
@@ -759,7 +774,14 @@ impl Agent {
             };
             let mut bytes = serde_json::to_vec(&response)?;
             bytes.push(b'\n');
-            write.write_all(&bytes).await?;
+            // 先向调用方回送结果。即使调用方提前断开，也要兑现已接受的退出请求。
+            let written = write.write_all(&bytes).await;
+            if stopping {
+                self.shutdown.notify_one();
+                written?;
+                return Ok(());
+            }
+            written?;
         }
         Ok(())
     }
@@ -1261,24 +1283,18 @@ impl Agent {
                     return Ok(json!({ "stopping": false, "when_idle": true }));
                 }
                 tracing::info!("the shell quit and nothing is open; exiting");
-                tokio::spawn(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    std::process::exit(0);
-                });
                 Ok(json!({ "stopping": true }))
             }
 
             "agent.shutdown" => {
                 let open = self.running.lock().await.len();
+                if !self.opening.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    anyhow::bail!("a profile is still opening");
+                }
                 if open > 0 {
                     anyhow::bail!("{open} profile(s) are open; close them first");
                 }
                 tracing::info!("shutting down on request");
-                // After the answer is written, not before: the caller waits for it.
-                tokio::spawn(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    std::process::exit(0);
-                });
                 Ok(json!({ "stopping": true }))
             }
 
@@ -2045,7 +2061,7 @@ impl Agent {
             "proxies.check" => Box::pin(self.proxies_check(params)).await,
 
             // R9 双跳线路：能力清单、线路的增删改查、整线检测、发布与环境绑定。
-            "routes.capabilities" | "routes.list" | "routes.checks" | "routes.save" | "routes.delete"
+            "routes.capabilities" | "routes.setEnabled" | "routes.list" | "routes.checks" | "routes.save" | "routes.delete"
             | "routes.check" | "routes.publish" | "profiles.bindNetwork" => {
                 Box::pin(self.routes_call(method, params)).await
             }
@@ -3449,6 +3465,14 @@ impl Agent {
             self.running.lock().await.values().filter_map(|r| r.network.clone()).collect();
         match method {
             "routes.capabilities" => Ok(crate::routes::capabilities()),
+            "routes.setEnabled" => {
+                let enabled = params.get("enabled").and_then(|value| value.as_bool()).ok_or_else(|| Coded {
+                    code: "err.routeInvalid",
+                    message: "Missing route toggle value.".into(),
+                })?;
+                crate::routes::set_enabled(enabled)?;
+                Ok(crate::routes::capabilities())
+            }
             // 查看不受开关限制：关闭时现存线路与绑定仍可识别。
             "routes.list" => {
                 let include_deleted = params.get("include_deleted").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -3827,6 +3851,8 @@ impl Agent {
         let relay = crate::relay::Relay::new(upstream).blocking(blocked);
         let start_page = relay.start_url();
         let (relay_port, relay_task) = relay.serve(0).await?;
+        // 启动失败或取消时尚未登记 Running，必须由临时守卫回收中继。
+        let mut relay_guard = AbortOnDrop(Some(relay_task));
         stages.mark("lists_relay");
         // The detect-suite probe, on the relay's own loopback address rather
         // than on `xiumbrowser.invalid`, and the difference is not cosmetic: loopback
@@ -4270,7 +4296,7 @@ impl Agent {
                 // A headless page has no focus either; the page tools give it
                 // one the same way.
                 background: background || headless,
-                relay: relay_task,
+                relay: relay_guard.0.take().expect("relay is transferred once"),
                 server: server.map(|s| (s, pulled_version)),
                 profile_key,
                 key_generation,
@@ -4533,6 +4559,7 @@ impl Agent {
         // failed upload, which used to return before this line and leave a port
         // forwarding to the customer's proxy with nothing behind it.
         entry.relay.abort();
+        let _ = (&mut entry.relay).await;
 
         let mut pushed = serde_json::Value::Null;
         if let Some((srv, base)) = entry.server.take() {
@@ -5248,6 +5275,43 @@ mod exit_check_tests {
         assert!(!agent.is_running("p1").await, "the entry should leave once the process is gone");
         assert!(started.elapsed() < super::CLOSE_TIMEOUT, "a process that exits on SIGHUP was waited out");
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// 退出应答和主循环的退出信号缺一不可，客户端收到应答后可能立即启动新版本。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn shutdown_answers_the_client_and_signals_the_listener() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = crate::tmp::TempDir::new("shutdown");
+        // SAFETY: 测试持有进程环境锁。
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &*home) };
+        let agent = super::Agent::new().await.unwrap();
+        // 只在本测试的独立地址上绑定，避免覆盖外部指定的套接字。
+        assert!(std::env::var_os("XIUMBROWSER_SOCKET").is_none());
+        let endpoint = crate::paths::ipc_endpoint();
+        let mut listener = xiumbrowser_platform::Listener::bind(&endpoint).unwrap();
+        let (client, server) = tokio::join!(xiumbrowser_platform::Stream::connect(&endpoint), listener.accept());
+        let task = tokio::spawn(agent.clone().handle_connection(server.unwrap()));
+        let (read, mut write) = client.unwrap().into_split();
+        let mut lines = BufReader::new(read).lines();
+        let mut opening = super::Opening::take(&agent.opening, "starting");
+        assert!(opening.is_some() && !agent.idle().await);
+        for id in [1, 2] {
+            let request = serde_json::json!({"id": id, "method": "agent.shutdown"});
+            write.write_all(format!("{request}\n").as_bytes()).await.unwrap();
+            let line = tokio::time::timeout(std::time::Duration::from_secs(2), lines.next_line()).await.unwrap().unwrap().unwrap();
+            let response: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(response["id"], id);
+            if id == 1 {
+                assert!(response["err"].is_string());
+                drop(opening.take());
+            } else {
+                assert_eq!(response["ok"]["stopping"], true);
+            }
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(2), agent.shutdown.notified()).await.unwrap();
+        task.await.unwrap().unwrap();
     }
 
     /// The shell quitting with a profile open must not take the profile's

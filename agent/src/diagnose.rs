@@ -287,10 +287,7 @@ fn describe(u: &Upstream) -> String {
         Upstream::Mihomo(m) => format!("Mihomo {} node {}:{}", m.node().kind(), m.node().server(), m.node().port()),
         Upstream::Direct => "no proxy: this machine's own address".to_string(),
         // 线路不经 URL 解析进入这里（整线检测走 routes.rs）；保留描述以防将来复用。
-        Upstream::Route(plan) => format!(
-            "route https proxy {}:{} → https proxy {}:{}",
-            plan.entry.host, plan.entry.port, plan.exit.host, plan.exit.port
-        ),
+        Upstream::Route(plan) => plan.label(),
     }
 }
 

@@ -1689,7 +1689,8 @@ export const ROUTE_PROXY_KIND = "xbroute";
 /** 后端能力清单（`routes.capabilities`）。 */
 export interface RouteCapabilities {
   version: number;
-  /** 实验开关（Agent 进程的 `XIUMBROWSER_EXPERIMENT_ROUTES=1`）。 */
+  /** 本机偏好可由 Agent 环境变量覆盖。 */
+  can_toggle?: boolean;
   experiment: boolean;
   experiment_env: string;
   hops: 2;
@@ -1838,6 +1839,8 @@ export interface RouteRunSnapshot {
 export const routesApi = {
   capabilities: (origin: RouteOrigin): Promise<RouteCapabilities> =>
     cmd("route_capabilities", { origin }),
+  setEnabled: (origin: RouteOrigin, enabled: boolean): Promise<RouteCapabilities> =>
+    cmd("set_routes_enabled", { origin, enabled }),
   list: (origin: RouteOrigin, includeDeleted = false): Promise<RouteList> =>
     cmd("list_routes", { origin, includeDeleted }),
   save: (origin: RouteOrigin, route: RouteDraft): Promise<RouteSummary> =>

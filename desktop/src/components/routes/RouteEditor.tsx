@@ -72,10 +72,19 @@ export function RouteEditor({
 
   const caps = dir.caps;
   const entryOptions = useMemo(() => hopOptions(nodes, caps, unreadable, "entry"), [nodes, caps, unreadable]);
-  const exitOptions = useMemo(() => hopOptions(nodes, caps, unreadable, "exit"), [nodes, caps, unreadable]);
   const byId = useMemo(() => new Map(nodes.map((p) => [p.id, p])), [nodes]);
   const entry = byId.get(entryId);
   const exit = byId.get(exitId);
+  const exitOptions = useMemo(() => hopOptions(nodes, caps, unreadable, "exit", entry?.kind), [nodes, caps, unreadable, entry?.kind]);
+  const canSwap = !!entry && !!exit && caps?.combinations?.some((c) => c.entry === exit.kind && c.exit === entry.kind);
+  const changeEntry = (id: string) => {
+    const next = byId.get(id);
+    if (next && exit && !caps?.combinations?.some((c) => c.entry === next.kind && c.exit === exit.kind)) {
+      setExitId("");
+    }
+    setEntryId(id);
+    setSwapped(false);
+  };
   // 目录里的最新状态（检测、发布会改它）。
   const current = saved ? dir.routes?.find((r) => r.id === saved.id) ?? saved : null;
   const checker = checkerMode === "custom" ? checkerUrl.trim() : "";
@@ -130,6 +139,7 @@ export function RouteEditor({
       return;
     }
     setError(null);
+    setNote(null);
     try {
       await runRouteCheck(target.id, target.head_revision);
     } catch (e) {
@@ -205,10 +215,10 @@ export function RouteEditor({
           <div className="routeHops" role="group" aria-label={t("route.order")}>
             <div className="routeHopRow">
               <span className="routeHopLabel">{t("route.entry")}</span>
-              {picker("entry", entryId, setEntryId, entryOptions)}
+              {picker("entry", entryId, changeEntry, entryOptions)}
             </div>
             <div className="routeSwap">
-              <button type="button" className="ghost" disabled={!enabled || busy || (!entryId && !exitId)} onClick={swap} aria-describedby={swapped ? `${titleId}-swap` : undefined}>
+              <button type="button" className="ghost" disabled={!enabled || busy || !canSwap} onClick={swap} aria-describedby={swapped ? `${titleId}-swap` : undefined}>
                 {t("route.swap")}
               </button>
             </div>
@@ -217,6 +227,9 @@ export function RouteEditor({
               {picker("exit", exitId, setExitId, exitOptions)}
             </div>
           </div>
+          {entry?.kind === "mihomo" && (
+            <p className="hint">{t("route.mihomoHint")}</p>
+          )}
           {swapped && entry && exit && (
             <p id={`${titleId}-swap`} className="hint" role="status">
               {t("route.swapped", { entry: entry.name, exit: exit.name })}

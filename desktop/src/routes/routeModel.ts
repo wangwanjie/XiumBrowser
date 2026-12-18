@@ -38,12 +38,9 @@ export function supportOf(caps: RouteCapabilities | null | undefined): RouteSupp
   return caps.experiment ? "on" : "off";
 }
 
-/** 线路页签是否显示：开关打开时显示；关闭时只要还有线路（或绑定）就显示为只读。 */
-export function showRoutesTab(support: RouteSupport, routeCount: number): boolean {
-  if (support === "on") {
-    return true;
-  }
-  return support === "off" && routeCount > 0;
+/** 即使还没有线路，本机开关也要可见。 */
+export function showRoutesTab(support: RouteSupport): boolean {
+  return support === "on" || support === "off";
 }
 
 // ── 线路占位节点 ──
@@ -109,8 +106,11 @@ export function hopOptions(
   caps: RouteCapabilities | null,
   unreadable: ReadonlySet<string>,
   side: "entry" | "exit",
+  entryKind?: string,
 ): HopOption[] {
-  const kinds = allowedKinds(caps, side);
+  const kinds = side === "exit" && entryKind
+    ? new Set(caps?.combinations?.filter((c) => c.entry === entryKind).map((c) => c.exit))
+    : allowedKinds(caps, side);
   const out = proxies.map((proxy) => ({ proxy, why: hopWhy(proxy, kinds, unreadable) }));
   return out.sort((a, b) => {
     if ((a.why === null) !== (b.why === null)) {
@@ -168,6 +168,9 @@ export function draftProblem(
     if (why === "disabled") {
       return "route.why.disabled";
     }
+  }
+  if (!caps?.combinations?.some((c) => c.entry === entry.kind && c.exit === exit.kind)) {
+    return "err.routeUnsupported";
   }
   return null;
 }

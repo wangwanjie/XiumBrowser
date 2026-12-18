@@ -3303,6 +3303,12 @@ pub async fn route_capabilities(origin: String) -> R<serde_json::Value> {
 }
 
 #[tauri::command]
+pub async fn set_routes_enabled(origin: String, enabled: bool) -> R<serde_json::Value> {
+    route_origin(&origin)?;
+    route_call("routes.setEnabled", serde_json::json!({ "origin": "local", "enabled": enabled })).await
+}
+
+#[tauri::command]
 pub async fn list_routes(origin: String, include_deleted: Option<bool>) -> R<serde_json::Value> {
     route_origin(&origin)?;
     route_call(

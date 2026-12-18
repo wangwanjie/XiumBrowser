@@ -5,8 +5,7 @@ import { useI18n } from "../../i18n";
 
 export type ProxyTab = "nodes" | "routes";
 
-/** 代理页「节点 N / 线路 M」页签（docs/27b §2 线框）。线路页签只在实验打开、
- *  或实验关闭但仍有线路时出现（由调用方决定是否渲染）。方向键在两个页签间切换。 */
+/** 代理页「节点 N / 线路 M」页签（docs/27b §2 线框）。方向键在两个页签间切换。 */
 export function ProxyTabs({ tab, nodes, routes, onTab }: { tab: ProxyTab; nodes: number; routes: number; onTab: (t: ProxyTab) => void }) {
   const { t } = useI18n();
   const items: { id: ProxyTab; label: string }[] = [

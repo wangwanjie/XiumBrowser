@@ -90,6 +90,25 @@ export function RoutesTab({
   }, []);
 
   const enabled = dir.support === "on";
+  const [toggling, setToggling] = useState(false);
+  const toggle = async () => {
+    if (enabled) {
+      const confirm = await ask({ title: t("pxa.disable"), detail: t("err.routeExperimentOff"), confirmLabel: t("pxa.disable"), danger: true });
+      if (confirm === null) {
+        return;
+      }
+    }
+    setToggling(true);
+    setNote(null);
+    try {
+      await routesApi.setEnabled("local", !enabled);
+      await refreshRoutes(true);
+    } catch (e) {
+      setNote(say(e));
+    } finally {
+      setToggling(false);
+    }
+  };
   const routes = dir.routes ?? [];
   const inspected = inspectedId ? routes.find((r) => r.id === inspectedId) ?? null : null;
   // 从环境进入但线路已不在列表里：说明原因，而不是静默打开空白。
@@ -141,6 +160,11 @@ export function RoutesTab({
         <strong className="small">{t("ws.sourceLocal")}</strong>
         <span className="muted small">{t("route.localOnly")}</span>
         <div className="spacer" />
+        {dir.caps?.can_toggle && (
+          <label className="small">
+            <input type="checkbox" role="switch" checked={enabled} disabled={toggling} onChange={() => void toggle()} /> {t("route.toggle")}
+          </label>
+        )}
         {enabled && (
           <button className="primary" onClick={() => setEditing(null)}>
             {t("route.new")}
@@ -148,7 +172,7 @@ export function RoutesTab({
         )}
         <IconButton icon="refresh" label={t("bar.refresh")} onClick={() => { void refreshRoutes(); void facts.load(); }} />
       </div>
-      {dir.support === "off" && <div className="notice warnBar" role="status">{t("route.offBanner", { env: dir.caps?.experiment_env ?? "XIUMBROWSER_EXPERIMENT_ROUTES" })}</div>}
+      {dir.support === "off" && <div className="notice warnBar" role="status">{dir.caps?.can_toggle ? t("err.routeExperimentOff") : t("route.offBanner", { env: dir.caps?.experiment_env ?? "XIUMBROWSER_EXPERIMENT_ROUTES" })}</div>}
       {dir.support === "unsupported" && <div className="notice warnBar" role="status">{t("err.routesUnsupported")}</div>}
       {dir.error !== null && dir.error !== undefined && <div className="notice warnBar">{say(dir.error)}</div>}
       {missingIntent && <div className="notice warnBar">{t("row.routeMissing")}</div>}

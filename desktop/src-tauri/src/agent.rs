@@ -159,7 +159,8 @@ use xiumbrowser_platform::dirs::{data_dir, short_tag};
 /// so an answer, or the agent's own error, always arrives.
 fn answer_within(method: &str) -> Duration {
     match method {
-        "profile.launch" => Duration::from_secs(360),
+        // 首次检测可能需要下载并校验 Mihomo 内核。
+        "profile.launch" | "routes.check" => Duration::from_secs(360),
         // Stopping a team profile uploads it, under the same five-minute bound
         // the agent gives the download. Thirty seconds answered "the agent
         // did not answer" for a large profile on a slow link while the upload

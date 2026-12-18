@@ -196,7 +196,11 @@ export function looksLikeWake(lastTick: number, now: number, periodMs: number): 
 }
 
 /** 合并调度：短时间内多次触发（唤醒、聚焦、上线）只执行一次。 */
-export function createCoalescer(run: () => void, delayMs: number, timers: { set: typeof setTimeout; clear: typeof clearTimeout } = { set: setTimeout, clear: clearTimeout }) {
+export function createCoalescer(run: () => void, delayMs: number, timers: { set: typeof setTimeout; clear: typeof clearTimeout } = {
+  // WebView 校验原生计时器的接收者，直接作为 timers 的方法调用会触发 Illegal invocation。
+  set: globalThis.setTimeout.bind(globalThis),
+  clear: globalThis.clearTimeout.bind(globalThis),
+}) {
   let handle: ReturnType<typeof setTimeout> | null = null;
   return {
     trigger: () => {

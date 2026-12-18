@@ -200,6 +200,7 @@ pub struct HopNode {
     pub deleted: bool,
     /// 口令（若有）此机能否打开。打不开时不构造计划，避免不带口令去连。
     pub readable: bool,
+    pub disabled: bool,
 }
 
 /// 节点的公开摘要：别名、协议、地址、代次。不含登录与口令。
@@ -342,7 +343,7 @@ impl Store {
     /// 线路一跳所用的节点（含软删除的，供说明原因），口令已解密。
     pub async fn hop_node(&self, id: &str) -> anyhow::Result<Option<HopNode>> {
         let row = sqlx::query(
-            "SELECT id, kind, host, port, username, password, config_rev, deleted_at FROM proxies WHERE id = ?",
+            "SELECT id, kind, host, port, username, password, config_rev, deleted_at, disabled_at FROM proxies WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(&self.pool)
@@ -360,6 +361,7 @@ impl Store {
                 config_rev: r.get("config_rev"),
                 deleted: r.get::<Option<String>, _>("deleted_at").is_some(),
                 readable,
+                disabled: r.get::<Option<String>, _>("disabled_at").is_some(),
             }
         }))
     }

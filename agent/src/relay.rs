@@ -119,50 +119,71 @@ pub enum Upstream {
     /// the node.
     Mihomo(std::sync::Arc<crate::mihomo::Shared>),
 
-    /// 双跳线路（docs/27b §3，R9 实验）：固定顺序「入口 → 出口」，两跳都是支持证书
-    /// 校验的 HTTPS 代理。先与入口建立 TLS、经入口 CONNECT 到出口，再在这条隧道里与
-    /// 出口建立第二层 TLS、经出口 CONNECT 到目标。
-    ///
-    /// 任何一步失败都终止本次连接，返回带阶段的 [`RelayError::Route`]；不直连、不跳过
-    /// 某一跳、不换出口、不降级为明文。可接受的协议组合由 `routes::CAPABILITIES` 决定，
-    /// 这里只认 [`RoutePlan`] 里已经校验过的形状。
+    /// 经过验证的双跳线路。任一跳失败即终止，不回退到单跳或直连。
     Route(std::sync::Arc<RoutePlan>),
 }
 
-/// 双跳线路中的一跳：HTTPS 代理的地址与登录。
+/// 双跳线路中 HTTP(S) 或 SOCKS5 代理的地址与登录。
 ///
 /// `Debug` 交给 [`Credentials`] 自己的实现，口令始终显示为省略号。
 #[derive(Debug, Clone)]
-pub struct HttpsHop {
+pub struct RouteHop {
     pub host: String,
     pub port: u16,
     pub auth: Option<Credentials>,
 }
 
-/// 一份经过校验的双跳网络计划：启动、整线检测、诊断与出口查询共用同一份。
-///
-/// 只能由 [`RoutePlan::https_pair`] 构造，构造时已确定两跳都是 HTTPS；
-/// TLS 根证书与单跳 https:// 代理相同（系统信任的根），不提供跳过校验的开关。
-pub struct RoutePlan {
-    pub entry: HttpsHop,
-    pub exit: HttpsHop,
-    tls: Arc<tokio_rustls::rustls::ClientConfig>,
+#[derive(Debug, Clone, Copy)]
+pub enum ExitProtocol {
+    Http,
+    Socks5,
 }
 
+/// 同一入口的线路共享 Mihomo，出口凭据留在各自的计划内。
+pub enum RoutePlan {
+    HttpsPair {
+        entry: RouteHop,
+        exit: RouteHop,
+        tls: Arc<tokio_rustls::rustls::ClientConfig>,
+    },
+    Mihomo {
+        entry: Arc<crate::mihomo::Shared>,
+        exit: RouteHop,
+        protocol: ExitProtocol,
+    },
+}
+
+// 启动和诊断日志会打印计划，避开 TLS 配置和 Mihomo 出口的登录信息。
 impl std::fmt::Debug for RoutePlan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // 只列地址与登录名（口令由 Credentials 的 Debug 屏蔽），不打印 TLS 配置。
-        f.debug_struct("RoutePlan").field("entry", &self.entry).field("exit", &self.exit).finish()
+        match self {
+            Self::HttpsPair { entry, exit, .. } => f.debug_struct("RoutePlan").field("entry", entry).field("exit", exit).finish(),
+            Self::Mihomo { .. } => f.write_str(&self.label()),
+        }
     }
 }
 
 impl RoutePlan {
-    /// 两个 HTTPS 代理组成的线路；入口与出口的地址不能相同（同节点自引用）。
-    pub fn https_pair(entry: HttpsHop, exit: HttpsHop) -> Result<Self, &'static str> {
+    pub fn https_pair(entry: RouteHop, exit: RouteHop) -> Result<Self, &'static str> {
         if entry.host.eq_ignore_ascii_case(&exit.host) && entry.port == exit.port {
             return Err("the entry and the exit are the same proxy");
         }
-        Ok(Self { entry, exit, tls: route_tls_config() })
+        Ok(Self::HttpsPair { entry, exit, tls: route_tls_config() })
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::HttpsPair { entry, exit, .. } => format!(
+                "route https://{}:{} → https://{}:{}", entry.host, entry.port, exit.host, exit.port
+            ),
+            Self::Mihomo { entry, exit, protocol } => {
+                let scheme = match protocol {
+                    ExitProtocol::Http => "http",
+                    ExitProtocol::Socks5 => "socks5",
+                };
+                format!("route mihomo {} → {scheme}://{}:{}", entry.node().kind(), exit.host, exit.port)
+            }
+        }
     }
 }
 
@@ -396,13 +417,7 @@ impl Relay {
             // The node's server is in its config, not a secret, but the kind
             // is what tells the operator which of their proxies this is.
             Upstream::Mihomo(m) => return format!("mihomo {}", m.node().kind()),
-            // 线路按顺序写出两跳的地址，不含登录。
-            Upstream::Route(plan) => {
-                return format!(
-                    "route https://{}:{} → https://{}:{}",
-                    plan.entry.host, plan.entry.port, plan.exit.host, plan.exit.port
-                );
-            }
+            Upstream::Route(plan) => return plan.label(),
             // Named on the start page in the plainest words available, because
             // this is the one mode where the answer to "where does this come
             // out" is "here", and an operator who forgot they ticked it should
@@ -419,8 +434,14 @@ impl Relay {
         let this = Arc::new(self);
 
         let handle = tokio::spawn(async move {
+            // 每条连接都持有中继及共享的 Mihomo。停止监听时一并取消，即使客户端只发了半个请求。
+            let mut clients = tokio::task::JoinSet::new();
             loop {
-                let (client, _) = match listener.accept().await {
+                let accepted = tokio::select! {
+                    _ = clients.join_next(), if !clients.is_empty() => continue,
+                    result = listener.accept() => result,
+                };
+                let (client, _) = match accepted {
                     Ok(v) => v,
                     Err(e) => {
                         tracing::warn!(error = %e, "accept failed");
@@ -433,7 +454,7 @@ impl Relay {
                     }
                 };
                 let this = Arc::clone(&this);
-                tokio::spawn(async move {
+                clients.spawn(async move {
                     if let Err(e) = this.handle_client(client).await {
                         tracing::debug!(error = %e, "client session ended");
                     }
@@ -691,8 +712,7 @@ impl Relay {
             }
             // 双跳线路：逐阶段建立，任一阶段失败即返回带阶段的错误，由调用方回 502。
             Upstream::Route(plan) => {
-                let s = dial_route(plan, host, port, self.tunnel_timeout, &mut |_, _| {}).await?;
-                Ok(Conn::Chain(Box::new(s)))
+                Box::pin(dial_route(plan, host, port, self.tunnel_timeout, &mut |_, _| {})).await
             }
             Upstream::WireGuard(stack, os) => {
                 // Resolved INSIDE the tunnel. Doing it out here would hand this
@@ -1443,18 +1463,32 @@ async fn route_step<T>(
 
 /// 按固定顺序建立双跳连接，每完成一个阶段回调一次（阶段、耗时）。
 ///
-/// 顺序：TCP 到入口 → 与入口 TLS（校验入口证书）→ 经入口 CONNECT 出口（带入口登录）
-/// → 在隧道内与出口 TLS（校验出口证书）→ 经出口 CONNECT 目标（带出口登录）。
-/// 任何一步失败立即返回，后续阶段不执行；这里没有任何回退分支。
+/// Mihomo 的本机 SOCKS 只接收出口地址；目标域名始终交给第二跳解析。
 async fn dial_route(
     plan: &RoutePlan,
     host: &str,
     port: u16,
     tunnel: std::time::Duration,
     on_stage: &mut (dyn FnMut(RouteStage, std::time::Duration) + Send),
-) -> Result<ChainStream, RelayError> {
-    let entry = &plan.entry;
-    let exit = &plan.exit;
+) -> Result<Conn, RelayError> {
+    let (entry, exit, tls) = match plan {
+        RoutePlan::HttpsPair { entry, exit, tls } => (entry, exit, tls),
+        RoutePlan::Mihomo { entry, exit, protocol } => {
+            let started = std::time::Instant::now();
+            // 首次启动可能需要下载内核，使用下载器自己的超时，避免被 TCP 握手时限中断。
+            let socks = entry.socks().await.map_err(|_| RelayError::Route {
+                stage: RouteStage::EntryConnect,
+                fault: RouteFault::Unreachable,
+                detail: "Mihomo could not start".into(),
+            })?;
+            let auth = Credentials { username: socks.username, password: socks.password };
+            let mut stream = connect_upstream("127.0.0.1", socks.port).await
+                .map_err(|e| route_error(RouteStage::EntryConnect, e))?;
+            on_stage(RouteStage::EntryConnect, started.elapsed());
+            tunnel_via_mihomo(&mut stream, &auth, exit, *protocol, (host, port), tunnel, on_stage).await?;
+            return Ok(Conn::Tcp(stream));
+        }
+    };
 
     let started = std::time::Instant::now();
     let tcp = route_step(RouteStage::EntryConnect, CONNECT_TIMEOUT, async {
@@ -1469,7 +1503,7 @@ async fn dial_route(
     let mut outer = route_step(
         RouteStage::EntryTls,
         HANDSHAKE_TIMEOUT,
-        tls_to_proxy_with(tcp, &entry.host, Arc::clone(&plan.tls)),
+        tls_to_proxy_with(tcp, &entry.host, Arc::clone(tls)),
     )
     .await?;
     on_stage(RouteStage::EntryTls, started.elapsed());
@@ -1487,7 +1521,7 @@ async fn dial_route(
     let mut inner = route_step(
         RouteStage::ExitTls,
         HANDSHAKE_TIMEOUT,
-        tls_to_proxy_with(outer, &exit.host, Arc::clone(&plan.tls)),
+        tls_to_proxy_with(outer, &exit.host, Arc::clone(tls)),
     )
     .await?;
     on_stage(RouteStage::ExitTls, started.elapsed());
@@ -1495,7 +1529,39 @@ async fn dial_route(
     let started = std::time::Instant::now();
     route_step(RouteStage::ExitTunnel, tunnel, http_connect(&mut inner, host, port, exit.auth.as_ref())).await?;
     on_stage(RouteStage::ExitTunnel, started.elapsed());
-    Ok(inner)
+    Ok(Conn::Chain(Box::new(inner)))
+}
+
+/// 两次握手复用同一条连接。前置隧道建立之前禁止发送出口凭据。
+async fn tunnel_via_mihomo(
+    stream: &mut TcpStream,
+    local_auth: &Credentials,
+    exit: &RouteHop,
+    protocol: ExitProtocol,
+    target: (&str, u16),
+    tunnel: std::time::Duration,
+    on_stage: &mut (dyn FnMut(RouteStage, std::time::Duration) + Send),
+) -> Result<(), RelayError> {
+    let started = std::time::Instant::now();
+    route_step(RouteStage::EntryTunnel, tunnel, async {
+        socks5_greet(stream, Some(local_auth)).await?;
+        socks5_request(stream, &exit.host, exit.port).await
+    }).await?;
+    on_stage(RouteStage::EntryTunnel, started.elapsed());
+
+    let started = std::time::Instant::now();
+    let (host, port) = target;
+    route_step(RouteStage::ExitTunnel, tunnel, async {
+        match protocol {
+            ExitProtocol::Http => http_connect(stream, host, port, exit.auth.as_ref()).await,
+            ExitProtocol::Socks5 => {
+                socks5_greet(stream, exit.auth.as_ref()).await?;
+                socks5_request(stream, host, port).await
+            }
+        }
+    }).await?;
+    on_stage(RouteStage::ExitTunnel, started.elapsed());
+    Ok(())
 }
 
 /// 整线检测用：经线路向 `host:port` 建立一次连接，返回已完成阶段的耗时，以及失败时
@@ -1970,6 +2036,38 @@ v.textContent=problems.length?problems.join(" · "):"Consistent — the platform
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 同一节点的两个环境各有独立中继。半截请求不能在中继关闭后继续持有节点。
+    #[tokio::test]
+    async fn stopping_a_relay_cancels_its_clients_and_releases_only_its_node_reference() {
+        use std::time::Duration;
+        let node = crate::mihomo::Node::from_value(serde_json::json!({
+            "type": "vmess", "server": "relay-close.example.test", "port": 443,
+        })).unwrap();
+        let shared = crate::mihomo::Shared::for_node(node);
+        let weak = Arc::downgrade(&shared);
+        let (port, first) = Relay::new(Upstream::Mihomo(shared.clone())).serve(0).await.unwrap();
+        let (other_port, second) = Relay::new(Upstream::Mihomo(shared)).serve(0).await.unwrap();
+        let mut pending = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        pending.write_all(b"GET ").await.unwrap();
+        // 同一监听队列的下一条请求已得到答复，前一条连接肯定已被接受。
+        let status = connect_through(port, "127.0.0.1:80").await;
+        assert!(status.starts_with("HTTP/1.1 502"), "{status}");
+        first.abort();
+        let _ = first.await;
+        let mut byte = [0];
+        let result = tokio::time::timeout(Duration::from_secs(2), pending.read(&mut byte)).await.unwrap();
+        assert!(matches!(result, Ok(0) | Err(_)));
+        assert!(weak.upgrade().is_some());
+        assert!(connect_through(other_port, "127.0.0.1:80").await.starts_with("HTTP/1.1 502"));
+        second.abort();
+        let _ = second.await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while weak.strong_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+    }
 
     /// A port that answers whichever of the two greetings it is told to and
     /// behaves like the real thing to the other: an HTTP proxy sits on a SOCKS5
@@ -2955,15 +3053,15 @@ mod route_tests {
     const ENTRY_LOGIN: (&str, &str) = ("entry-user", "XB-R9-ENTRY-SECRET");
     const EXIT_LOGIN: (&str, &str) = ("exit-user", "XB-R9-EXIT-SECRET");
 
-    fn hop(host: &str, port: u16, login: (&str, &str)) -> HttpsHop {
-        HttpsHop {
+    fn hop(host: &str, port: u16, login: (&str, &str)) -> RouteHop {
+        RouteHop {
             host: host.into(),
             port,
             auth: Some(Credentials { username: login.0.into(), password: login.1.into() }),
         }
     }
 
-    fn plan(entry: HttpsHop, exit: HttpsHop) -> Arc<RoutePlan> {
+    fn plan(entry: RouteHop, exit: RouteHop) -> Arc<RoutePlan> {
         Arc::new(RoutePlan::https_pair(entry, exit).unwrap())
     }
 
@@ -2976,6 +3074,85 @@ mod route_tests {
     async fn status_line(s: &mut TcpStream) -> String {
         let (head, _) = read_request_head(s).await.unwrap();
         head.lines().next().unwrap_or_default().to_string()
+    }
+
+    /// 本机监听和出口共用同一条流；用保留域名检查两次 CONNECT 的目标与凭据归属。
+    async fn expect_socks(s: &mut TcpStream, login: (&str, &str), target: Option<(&str, u16)>) {
+        let mut greeting = [0; 4];
+        s.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting, [5, 2, 0, 2]);
+        s.write_all(&[5, 2]).await.unwrap();
+        assert_eq!(s.read_u8().await.unwrap(), 1);
+        for expected in [login.0, login.1] {
+            let mut bytes = vec![0; s.read_u8().await.unwrap() as usize];
+            s.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(bytes, expected.as_bytes());
+        }
+        let Some((host, port)) = target else {
+            s.write_all(&[1, 1]).await.unwrap();
+            return;
+        };
+        s.write_all(&[1, 0]).await.unwrap();
+        let mut request = [0; 4];
+        s.read_exact(&mut request).await.unwrap();
+        assert_eq!(request, [5, 1, 0, 3]);
+        let mut bytes = vec![0; s.read_u8().await.unwrap() as usize];
+        s.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(bytes, host.as_bytes());
+        assert_eq!(s.read_u16().await.unwrap(), port);
+        s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mihomo_requires_both_hops_and_passes_names_to_the_correct_proxy() {
+        for protocol in [ExitProtocol::Http, ExitProtocol::Socks5] {
+            for fail in [None, Some(RouteStage::EntryTunnel), Some(RouteStage::ExitTunnel)] {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut stream = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+                let (mut peer, _) = listener.accept().await.unwrap();
+                let server = tokio::spawn(async move {
+                    let target = (fail != Some(RouteStage::EntryTunnel)).then_some(("exit.example.test", 8888));
+                    expect_socks(&mut peer, ENTRY_LOGIN, target).await;
+                    if target.is_some() {
+                        match protocol {
+                            ExitProtocol::Socks5 => {
+                                expect_socks(&mut peer, EXIT_LOGIN, fail.is_none().then_some(("site.example.test", 443))).await;
+                            }
+                            ExitProtocol::Http => {
+                                let (head, _) = read_request_head(&mut peer).await.unwrap();
+                                assert!(head.starts_with("CONNECT site.example.test:443 HTTP/1.1\r\n"));
+                                let token = base64(format!("{}:{}", EXIT_LOGIN.0, EXIT_LOGIN.1).as_bytes());
+                                assert!(head.contains(&format!("Proxy-Authorization: Basic {token}\r\n")));
+                                let status = if fail.is_some() {
+                                    407
+                                } else {
+                                    200
+                                };
+                                peer.write_all(format!("HTTP/1.1 {status} test\r\n\r\n").as_bytes()).await.unwrap();
+                            }
+                        }
+                    }
+                    // 认证失败时后面不能再有 CONNECT 或出口登录。
+                    assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
+                });
+                let mut stages = Vec::new();
+                let auth = hop("localhost", 1, ENTRY_LOGIN).auth.unwrap();
+                let exit = hop("exit.example.test", 8888, EXIT_LOGIN);
+                let result = tunnel_via_mihomo(
+                    &mut stream, &auth, &exit, protocol, ("site.example.test", 443), HANDSHAKE_TIMEOUT,
+                    &mut |stage, _| stages.push(stage),
+                ).await;
+                drop(stream);
+                server.await.unwrap();
+                if let Some(expected) = fail {
+                    assert!(matches!(result, Err(RelayError::Route { stage, fault: RouteFault::AuthRejected, .. }) if stage == expected));
+                    assert!(!stages.contains(&expected));
+                } else {
+                    result.unwrap();
+                    assert_eq!(stages, [RouteStage::EntryTunnel, RouteStage::ExitTunnel]);
+                }
+            }
+        }
     }
 
     /// 合法双跳：浏览器的 CONNECT 依次经过入口、出口到达目标，两端日志按顺序各一条，
@@ -3103,7 +3280,7 @@ mod route_tests {
     async fn an_untrusted_entry_certificate_is_refused_before_its_login() {
         let log = kit::log();
         let entry = kit::https_proxy("entry", ENTRY_LOGIN, kit::hosts(&[]), kit::Behaviour::Forward, Arc::clone(&log)).await;
-        let route = RoutePlan {
+        let route = RoutePlan::HttpsPair {
             entry: hop("127.0.0.1", entry.port, ENTRY_LOGIN),
             exit: hop("localhost", 9, EXIT_LOGIN),
             tls: proxy_tls_config(),

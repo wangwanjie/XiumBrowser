@@ -85,12 +85,24 @@ test("能力：旧 Agent / 非能力清单按不支持；开关决定 on / off",
   assert.equal(supportOf({ ...CAPS, experiment: false }), "off");
 });
 
-test("页签：开关打开总是显示；关闭时只有还有线路才显示（只读）；不支持时不显示", () => {
-  assert.equal(showRoutesTab("on", 0), true);
-  assert.equal(showRoutesTab("off", 0), false);
-  assert.equal(showRoutesTab("off", 2), true);
-  assert.equal(showRoutesTab("unsupported", 3), false);
-  assert.equal(showRoutesTab("unknown", 3), false);
+test("支持线路的版本常驻显示入口，首次使用也能打开开关", () => {
+  assert.equal(showRoutesTab("on"), true);
+  assert.equal(showRoutesTab("off"), true);
+  assert.equal(showRoutesTab("unsupported"), false);
+  assert.equal(showRoutesTab("unknown"), false);
+});
+
+test("Mihomo 只展示对应出口，草稿按完整组合校验", () => {
+  const caps = { ...CAPS, combinations: [...CAPS.combinations, { entry: "mihomo", exit: "http" }, { entry: "mihomo", exit: "socks5" }] };
+  const nodes = [...NODES, px("mh", "订阅", "mihomo", "node.example.test"), px("web", "出口", "http", "web.example.test")];
+  const options = hopOptions(nodes, caps, UNREADABLE, "exit", "mihomo");
+  assert.deepEqual(options.filter((o) => !o.why).map((o) => o.proxy.kind).sort(), ["http", "socks5"]);
+  const problem = (entry_id: string, exit_id: string) => draftProblem({ name: "双跳", entry_id, exit_id }, nodes, caps, UNREADABLE);
+  assert.equal(problem("mh", "socks"), null);
+  assert.equal(problem("mh", "web"), null);
+  assert.equal(problem("mh", "gw"), "err.routeUnsupported");
+  assert.equal(problem("gw", "socks"), "err.routeUnsupported");
+  assert.equal(problem("gw", "lab"), null);
 });
 
 // ── N08：节点候选与拒绝 ──
@@ -304,7 +316,7 @@ test("文案：线路错误码、阶段与失败代码在 18 种语言中齐全"
     "route.code.entryUnreachable", "route.code.entryTimeout", "route.code.entryCertificate", "route.code.entryProtocol", "route.code.entryTls",
     "route.code.entryAuth", "route.code.entryRefusedExit", "route.code.entryTunnel", "route.code.exitCertificate", "route.code.exitProtocol",
     "route.code.exitTls", "route.code.exitAuth", "route.code.exitTimeout", "route.code.exitTunnel", "route.code.checkerUnreachable",
-    "route.code.checkerUnavailable", "route.code.checkerInvalid",
+    "route.code.checkerUnavailable", "route.code.checkerInvalid", "route.toggle", "route.mihomoHint",
     "route.stage.entry_connect", "route.stage.entry_tls", "route.stage.entry_tunnel", "route.stage.exit_tls", "route.stage.exit_tunnel", "route.stage.verify",
   ];
   let languages = 0;

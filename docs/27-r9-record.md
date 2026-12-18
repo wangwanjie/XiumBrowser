@@ -248,3 +248,33 @@ Tauri 命令（都要求 `origin: "local"`，`api.ts` 的 `routesApi` 已封装�
 - 环境编辑器（`ProfileDialog.tsx`）的网络选择器「单节点 / 线路」分组：本轮按约定没有改；当前编辑器仍会把线路占位当作一个代理列出，改选会被后端拒绝（`err.routeBindingLocked`，已有文案指向批量栏与线路详情）。建议 R5 合入后：选择器过滤 `isRoutePlaceholder`，线路分组的值走 `routesApi.bindProfile`。
 - 原生「通过 → 发布 → 绑定 → 启动」与真实内核经线路访问（N09 第三项）。
 - 线路改名后环境行显示要等下一次目录刷新（环境列表刷新时超过 10 秒重读）。
+
+
+## 13. Mihomo 前置节点与 HTTP、SOCKS5 出口（2026-12-17）
+
+本节更新前文的能力清单、实验开关和入口说明。支持的本机组合为 `mihomo → http`、`mihomo → socks5`、`https → https`。
+
+1. 在「代理 → 节点」中保存 Mihomo 订阅或分享链接中的节点，再保存独立的 HTTP 或 SOCKS5 出口。
+2. 进入「代理 → 链式代理」，切到本机，打开「启用链式代理」。开关默认关闭，状态保存在本机数据目录的 `routes.enabled` 标记文件。显式设置 `XIUMBROWSER_EXPERIMENT_ROUTES` 时由环境变量控制，`1` 开启，其他值关闭。
+3. 新建链式代理，选择前置节点和出口节点，保存并检测整条线路。首次通过的版本自动生效，后续修订需要验证并发布。新建本机环境可直接选择已验证线路；已有环境从线路详情绑定，下一次启动时生效。
+
+Agent 复用同一入口的 Mihomo 进程（固定版本 v1.19.35）。本机 SOCKS5 只向前置节点请求连接出口，Agent 在同一连接里执行 HTTP CONNECT 或 SOCKS5 握手，把目标域名交给出口。保留对导入配置中 `dialer-proxy` 的过滤，出口口令留在 Agent 的连接计划内。HTTP 和 SOCKS5 的出口认证在两跳之间为明文，须信任前置节点及其到出口的网络。两个 TLS 阶段只记录 Agent 自己执行的代理 TLS 握手；由 Mihomo 管理的节点传输层由内核处理。
+
+独立测试使用隔离数据目录、内存 SQLite 和真实 Mihomo，验证 VMess 经两类出口查询 IP、绑定、启动计划、停用与改配置后的拒绝。桌面界面使用模拟数据验证。测试凭据不随仓库保存。
+
+### 13.1 macOS ARM64 验证包（2026-12-17）
+
+- 从签名 DMG 只读挂载的应用中启动 Agent，使用独立数据目录与套接字、已校验的 Mihomo v1.19.35 缓存以及本机 Chromium 158.0.8127.89。通过 IPC 导入 VMess，分别创建 SOCKS5 和 HTTP 出口线路。首次下载和桌面窗口的原生点击路径未覆盖。
+- 两条线路均通过 IPinfo 检测。一个环境在新建时选择线路，另一个通过 `profiles.bindNetwork` 绑定；同时启动两个无头 Chromium 环境，核对 `network_run` 后分别访问 ipify，页面报告的 IP 均与各自出口及 IPinfo 一致。关闭开关后启动请求返回 `err.routeExperimentOff`。
+- 首版验证包：关闭两个环境后立即退出 Agent，观察到一个测试 Mihomo 子进程仍存活。已核对可执行文件路径并手动回收。修复与复测见 §13.2。
+
+### 13.2 共享 Mihomo 的回收与退出复测（2026-12-17）
+
+旧版在中继收到半截 HTTP 请求、代理检测等待上游握手两种情况下均复现残留。独立的客户端任务会继续持有共享节点，Agent 直接退出又跳过了析构。现在每个中继用 `JoinSet` 管理连接，环境启动阶段由临时守卫负责清理，关闭时取消并等待中继监听任务结束。Agent 在写回退出应答后通知主循环返回，由 Tokio 释放在途任务。空闲判定也计入正在启动的环境。
+
+从只读挂载的 `XiumBrowser_0.2.0_chain_fix_aarch64.dmg` 启动 Agent，沿用 §13.1 的隔离配置。应用与镜像通过 Developer ID 签名校验，镜像完整性校验通过，未做 Apple 公证。
+
+- 五组双环境实测：正常退出、保留半截请求后立即退出、最后一个环境关闭后保持 Agent 运行、提前请求 `when_idle` 等待退出、空闲时请求 `when_idle`。每组两个 Chromium 环境共用一个 VMess 入口进程，IPinfo 与 ipify 均确认各自的 SOCKS5、HTTP 出口。关闭第一个环境后另一个中继和共享内核继续运行；保持 Agent 运行时，最后一个环境关闭即释放内核。
+- 两组检测中退出实测：本地模拟上游收取 SOCKS5 握手后暂停响应，分别调用普通退出与 `when_idle`。两组均正常退出并移除 IPC 套接字。
+- 七组均正常退出，测试 Mihomo 进程、相关监听端口和运行目录残留数均为零，未触发脚本兜底清理。
+- 针对性回归 19 项通过、2 项忽略；单独执行 `mihomo_live`，六种协议通过。扩展回归 97 项通过、2 项失败、3 项忽略。`a_listed_private_address_is_dialled_from_this_machine` 和 `with_no_proxy_a_public_name_with_a_private_answer_is_refused` 在修复前后的测试程序中均出现相同的局域网监听计数差异（预期 1，实际 0）。

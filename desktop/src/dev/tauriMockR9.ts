@@ -25,7 +25,8 @@ type Handler = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 const query = new URLSearchParams(location.search);
 const on = query.has("r9") || query.has("r9off");
 const old = query.has("r9old");
-const experiment = query.has("r9") && !query.has("r9off");
+let experiment = query.has("r9") && !query.has("r9off");
+const combinations = [{ entry: "https", exit: "https" }, { entry: "mihomo", exit: "http" }, { entry: "mihomo", exit: "socks5" }];
 const checkMs = Number(query.get("r9checkMs") ?? 900);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const refuse = (code: string, message = code) => ({ status: 0, body: null, message, code });
@@ -38,6 +39,8 @@ const https = (id: string, name: string, host: string, port = 443, extra: Partia
 });
 
 const nodes: LocalProxy[] = [
+  https("r9-entry", "VMess 订阅", "vmess.example.test", 443, { kind: "mihomo" }),
+  https("r9-http", "HTTP 出口", "http.example.test", 8080, { kind: "http" }),
   https("r9-gw", "办公网关", "gw.example.test"),
   https("r9-lab", "联调实验室", "lab.example.test", 8443),
   https("r9-auth", "测试出口", "exit-auth.example.test"),
@@ -171,7 +174,7 @@ function validateHops(entry: string, exit: string) {
   }
   const e = nodes.find((n) => n.id === entry)!;
   const x = nodes.find((n) => n.id === exit)!;
-  if (e.kind !== "https" || x.kind !== "https") {
+  if (!combinations.some((c) => c.entry === e.kind && c.exit === x.kind)) {
     throw refuse("err.routeUnsupported");
   }
   if (e.host === x.host && e.port === x.port) {
@@ -196,6 +199,9 @@ function stagesFor(entry: string, exit: string): { stages: RouteCheckStage[]; ou
     status = "incomplete";
   }
   const stages = STAGES.map((stage, i): RouteCheckStage => {
+    if (entry === "r9-entry" && (stage === "entry_tls" || stage === "exit_tls")) {
+      return { stage, status: "not_run", code: null, duration_ms: null };
+    }
     if (failAt < 0 || i < failAt) {
       return { stage, status: "ok", code: null, duration_ms: ms[i] };
     }
@@ -236,11 +242,15 @@ async function r9Command(cmd: string, args: Record<string, unknown>, base: Handl
     return base(cmd, args);
   }
   switch (cmd) {
+    case "set_routes_enabled":
+      requireLocal(args);
+      experiment = args.enabled === true;
+      return r9Command("route_capabilities", args, base);
     case "route_capabilities":
       requireLocal(args);
       return {
         version: 1, experiment, experiment_env: "XIUMBROWSER_EXPERIMENT_ROUTES", hops: 2, origins: ["local"],
-        combinations: [{ entry: "https", exit: "https" }], certificate_policy: "system_roots", stages: STAGES, fallback: "none",
+        can_toggle: true, combinations, certificate_policy: "system_roots", stages: STAGES, fallback: "none",
       };
     case "list_routes":
       requireLocal(args);
@@ -304,6 +314,9 @@ async function r9Command(cmd: string, args: Record<string, unknown>, base: Handl
       // 检测期间节点被改：结果不算数（state = unverified）。
       const changed = before[0] !== configRev[v.entry] || before[1] !== configRev[v.exit];
       if (!changed) {
+        if (res.outcome === "passed" && r.active === null) {
+          r.active = n;
+        }
         v.check_state = res.outcome;
         v.checked_at = at;
         v.entry_rev = res.outcome === "passed" ? configRev[v.entry] : null;

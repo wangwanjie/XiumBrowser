@@ -137,7 +137,17 @@ async fn a_two_hop_route_end_to_end() {
     // 能力清单与开关关闭时的拒绝。
     let caps = call(&agent, "routes.capabilities", json!({})).await.unwrap();
     assert_eq!(caps["experiment"], false);
-    assert_eq!(caps["combinations"], json!([{ "entry": "https", "exit": "https" }]));
+    assert_eq!(caps["combinations"], json!([
+        { "entry": "https", "exit": "https" },
+        { "entry": "mihomo", "exit": "http" },
+        { "entry": "mihomo", "exit": "socks5" }
+    ]));
+    assert_eq!(caps["can_toggle"], true);
+    for on in [true, true, false, false] {
+        call(&agent, "routes.setEnabled", json!({ "origin": "local", "enabled": on })).await.unwrap();
+        assert_eq!(call(&agent, "routes.capabilities", json!({})).await.unwrap()["experiment"], on);
+    }
+    assert_eq!(refused(&agent, "routes.setEnabled", json!({ "enabled": "false" })).await, "err.routeInvalid");
     let route_body = |entry: &str, exit: &str| json!({ "name": "办公网关 / 联调实验室", "entry_id": entry, "exit_id": exit, "checker_url": checker_url });
     assert_eq!(refused(&agent, "routes.save", route_body(&gw, &lab)).await, "err.routeExperimentOff");
     set_experiment(true);

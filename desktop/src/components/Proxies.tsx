@@ -451,8 +451,8 @@ export function Proxies({
   const onDeleteOne = (p: LocalProxy) => void deleteMany([p], t("row.delete"));
   const busy = checking !== null || groupBusy;
 
-  // 「节点 / 线路」页签（R9）：实验打开、或关闭但仍有线路时显示；从环境进入线路时也显示以便说明原因。
-  const routesVisible = showRoutesTab(routeDir.support, routeDir.routes?.length ?? 0) || routeIntent !== null;
+  // 「节点 / 线路」页签（R9）：支持线路的版本常驻显示；从环境进入线路时也显示以便说明原因。
+  const routesVisible = showRoutesTab(routeDir.support) || routeIntent !== null;
   const tabs = routesVisible ? <ProxyTabs tab={tab} nodes={rows.length} routes={routeDir.routes?.length ?? 0} onTab={setTab} /> : null;
   if (routesVisible && tab === "routes") {
     return (

@@ -43,9 +43,10 @@ function subscribe(fn: () => void) {
 }
 
 /** 重新读取能力清单与线路列表。并发调用合并成一次。 */
-export function refreshRoutes(): Promise<void> {
+export function refreshRoutes(afterToggle = false): Promise<void> {
   if (inflight) {
-    return inflight;
+    // 切换开关前发出的读取可能返回旧值，等待后重新读取一次。
+    return afterToggle ? inflight.then(() => refreshRoutes()) : inflight;
   }
   inflight = (async () => {
     let caps: RouteCapabilities | null = null;
