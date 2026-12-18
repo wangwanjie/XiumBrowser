@@ -57,6 +57,9 @@ keychain_profile="${XIUM_NOTARY_PROFILE}"
 #   XIUMBROWSER_NOTARY_KEY=~/.private_keys/AuthKey_XXXX.p8 XIUMBROWSER_NOTARY_KEY_ID=XXXX XIUMBROWSER_NOTARY_ISSUER=<uuid>
 if [ -n "${XIUMBROWSER_NOTARY_KEY:-}" ] && [ -n "${XIUMBROWSER_NOTARY_KEY_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_ISSUER:-}" ]; then
   notary_auth=(--key "$XIUMBROWSER_NOTARY_KEY" --key-id "$XIUMBROWSER_NOTARY_KEY_ID" --issuer "$XIUMBROWSER_NOTARY_ISSUER")
+elif [ -n "${XIUMBROWSER_NOTARY_APPLE_ID:-}" ] && [ -n "${XIUMBROWSER_NOTARY_PASSWORD:-}" ]; then
+  # CI 上没有钥匙串里的 notarytool 配置：用 Apple ID + App 专用密码（GitHub Actions 的 APPLE_ID / APPLE_PASSWORD）
+  notary_auth=(--apple-id "${XIUMBROWSER_NOTARY_APPLE_ID}" --password "${XIUMBROWSER_NOTARY_PASSWORD}" --team-id "${XIUM_TEAM_ID}")
 else
   notary_auth=(--keychain-profile "$keychain_profile")
 fi
@@ -173,8 +176,14 @@ fi
 # matter are copies and a template, and those still build.
 packaging="$out_dir/XiumBrowser Packaging"
 echo "== assembling the packaging tools (they are not part of \`ninja chrome\`)"
-(cd "$src" && ./third_party/ninja/ninja -C "$(basename "$out_dir" | sed "s|^|out/|")" \
-    chrome/installer/mac:copy_signing chrome:entitlements)
+# XiumBrowser：CI 的编译 job 已经编好这两个目标、只把产物交给签名 job，那里没有完整源码树和 ninja，
+# 设 XIUMBROWSER_PREBUILT_PACKAGING=1 跳过这一步（tools/ci/core-relay.sh product）
+if [ "${XIUMBROWSER_PREBUILT_PACKAGING:-0}" = "1" ]; then
+  echo "   prebuilt (XIUMBROWSER_PREBUILT_PACKAGING=1)"
+else
+  (cd "$src" && ./third_party/ninja/ninja -C "$(basename "$out_dir" | sed "s|^|out/|")" \
+      chrome/installer/mac:copy_signing chrome:entitlements)
+fi
 for f in sign_chrome.py rebrand_chrome.py universalizer.py pkg-dmg pkg_preinstall.in pkg_postinstall.in; do
   cp "$src/chrome/installer/mac/$f" "$packaging/$f"
 done
