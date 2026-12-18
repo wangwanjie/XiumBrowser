@@ -91,8 +91,16 @@ jobs:
           platforms="${IN_PLATFORMS:-macos-arm64,macos-x64,windows-x64}"
           budget="${IN_BUDGET:-290}"
           if [ "${EVENT}" = "push" ]; then
-            # 测试推送：第一段只编几十分钟就交接，尽快验证「打包 → 下一段解包续编」
+            # 测试推送：第一段只编几十分钟就交接，尽快验证「打包 → 下一段解包续编」；
+            # 分支名以平台名结尾（如 ci/core-test-windows-x64）时只编这个平台
             budget=75
+            for p in macos-arm64 macos-x64 windows-x64; do
+              case "${GITHUB_REF_NAME}" in
+                *-"${p}")
+                  platforms="${p}"
+                  ;;
+              esac
+            done
           fi
           # 平台 → runner 与发布包名里的平台段
           matrix="$(python3 - "${platforms}" <<'PY'

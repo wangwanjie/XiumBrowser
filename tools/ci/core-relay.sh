@@ -19,6 +19,10 @@
 # target：macos-arm64 | macos-x64 | windows-x64（与 core/args/<target>.gn 同名）
 set -euo pipefail
 
+# Windows 控制台默认 cp1252，Python 打印中文会直接抛 UnicodeEncodeError
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 core="${here}/core"
 src="${core}/src"
@@ -167,7 +171,12 @@ fetch_tarball() {
     # Windows 上 tar 处理不了源码包里的符号链接，交给 Python 流式解包并把链接换成副本
     python "${here}/tools/ci/extract-tarball.py" "${url}" "${src}"
   else
-    curl -fsSL --retry 5 --retry-delay 10 "${url}" | xz -dc -T0 | tar -x -C "${src}" --strip-components=1
+    if command -v xz >/dev/null 2>&1; then
+      curl -fsSL --retry 5 --retry-delay 10 "${url}" | xz -dc -T0 | tar -x -C "${src}" --strip-components=1
+    else
+      # macOS 自带的 bsdtar 能自己识别 xz
+      curl -fsSL --retry 5 --retry-delay 10 "${url}" | tar -x -C "${src}" --strip-components=1
+    fi
   fi
   [ -f "${src}/DEPS" ] || die "解包后没有 ${src}/DEPS"
   echo "${version}" > "${src}/.xium_chromium_version"
