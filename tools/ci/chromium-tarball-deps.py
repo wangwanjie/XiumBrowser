@@ -52,6 +52,8 @@ SKIPPED = (
     "src/third_party/apache-",
     "src/third_party/blink/renderer/core/css/perftest_data",
     "src/third_party/cpython3/linux-amd64",
+    "src/third_party/dawn/third_party/ninja",
+    "src/third_party/dawn/tools/",
     "src/third_party/enterprise_companion/",
     "src/third_party/js_code_coverage/",
     "src/third_party/node/linux",
@@ -69,7 +71,11 @@ SKIPPED = (
 
 
 def wanted(path):
-    return not path.startswith(SKIPPED)
+    if path.startswith(SKIPPED):
+        return False
+    # 子项目（angle、dawn 等）里的测试数据与性能回放（angle/traces 还是受限包，匿名下载 403）
+    parts = path.split("/")
+    return not any(p in ("test", "tests", "testing", "traces", "perf_tests", "webgpu-cts") for p in parts)
 
 
 
@@ -368,10 +374,17 @@ def fetch_deps(root, scope, env, prefix, host_os, host_cpu, depth):
         if not cond_ok(dep.get("condition"), env):
             continue
         kind = dep.get("dep_type")
-        if kind == "gcs":
-            gcs_dep(root, full, dep, env)
-        elif kind == "cipd":
-            cipd_dep(root, full, dep, env, host_os, host_cpu)
+        try:
+            if kind == "gcs":
+                gcs_dep(root, full, dep, env)
+            elif kind == "cipd":
+                cipd_dep(root, full, dep, env, host_os, host_cpu)
+        except RuntimeError as exc:
+            # 主 DEPS 的依赖必须齐；子项目的依赖多是它自己的开发工具，下不到时记下继续，
+            # 真缺了 ninja 会在编译时指出来
+            if depth == 0:
+                raise
+            print(f"!! 跳过子项目依赖 {full}：{exc}", flush=True)
     if depth >= 2:
         return
     for sub in scope.get("recursedeps", []):
