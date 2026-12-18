@@ -102,14 +102,18 @@ class Missing(dict):
         return False
 
 
-def load_deps(src):
-    path = os.path.join(src, "DEPS")
+def load_deps(directory, parent_vars=None):
+    """执行一个 DEPS 文件。子项目的 DEPS 里 Var() 找不到时回落到父项目的变量。"""
+    path = os.path.join(directory, "DEPS")
     with open(path, encoding="utf-8") as f:
         code = f.read()
     scope = {}
 
     def var(name):
-        return scope["vars"][name]
+        own = scope.get("vars", {})
+        if name in own:
+            return own[name]
+        return (parent_vars or {})[name]
 
     def str_(value):
         return value
@@ -350,6 +354,43 @@ def pgo_profile(root, target):
         f.write(data)
 
 
+def fetch_deps(root, scope, env, prefix, host_os, host_cpu, depth):
+    """下载一个 DEPS 里需要的 gcs / cipd 依赖，再递归处理它的 recursedeps。
+
+    子项目（如 devtools-frontend）自己的 DEPS 里也有二进制依赖，devtools 的 esbuild 就在那里。
+    gclient 的规则：子项目 use_relative_paths 时路径相对子项目目录；变量以父项目为准。
+    """
+    relative = bool(scope.get("use_relative_paths"))
+    for path, dep in scope.get("deps", {}).items():
+        full = os.path.join(prefix, path).replace("\\", "/") if (prefix and relative) else path
+        if not isinstance(dep, dict) or not wanted(full):
+            continue
+        if not cond_ok(dep.get("condition"), env):
+            continue
+        kind = dep.get("dep_type")
+        if kind == "gcs":
+            gcs_dep(root, full, dep, env)
+        elif kind == "cipd":
+            cipd_dep(root, full, dep, env, host_os, host_cpu)
+    if depth >= 2:
+        return
+    for sub in scope.get("recursedeps", []):
+        if isinstance(sub, (list, tuple)):
+            sub = sub[0]
+        sub_full = os.path.join(prefix, sub).replace("\\", "/") if (prefix and relative) else sub
+        sub_dir = os.path.join(root, sub_full)
+        if not wanted(sub_full) or not os.path.isfile(os.path.join(sub_dir, "DEPS")):
+            continue
+        log(f"子项目 {sub_full}")
+        sub_scope = load_deps(sub_dir, parent_vars=dict(env))
+        sub_env = Missing()
+        for key, value in sub_scope.get("vars", {}).items():
+            sub_env[key] = to_bool(value)
+        # 父项目的变量（含 build_with_chromium、host_os 等）覆盖子项目的默认值
+        sub_env.update(env)
+        fetch_deps(root, sub_scope, sub_env, sub_full, host_os, host_cpu, depth + 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--src", required=True, help="Chromium 源码目录（含 DEPS）")
@@ -371,17 +412,7 @@ def main():
     scope = load_deps(src)
     env = make_env(scope, host_os, host_cpu, args.target_os)
 
-    deps = scope.get("deps", {})
-    for path, dep in deps.items():
-        if not isinstance(dep, dict) or not wanted(path):
-            continue
-        if not cond_ok(dep.get("condition"), env):
-            continue
-        kind = dep.get("dep_type")
-        if kind == "gcs":
-            gcs_dep(root, path, dep, env)
-        elif kind == "cipd":
-            cipd_dep(root, path, dep, env, host_os, host_cpu)
+    fetch_deps(root, scope, env, "", host_os, host_cpu, depth=0)
 
     if DRY_RUN:
         # dry-run 只演示依赖解析，后面的单文件下载和自检都需要真实文件
