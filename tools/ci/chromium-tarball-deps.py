@@ -51,7 +51,6 @@ SKIPPED = (
     "src/third_party/blink/renderer/core/css/perftest_data",
     "src/third_party/cpython3/linux-amd64",
     "src/third_party/dawn/third_party/ninja",
-    "src/third_party/dawn/tools/",
     "src/third_party/enterprise_companion/",
     "src/third_party/js_code_coverage/",
     "src/third_party/node/linux",
