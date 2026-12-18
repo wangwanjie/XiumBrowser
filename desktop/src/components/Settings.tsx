@@ -34,6 +34,7 @@ export function Settings({
   shell,
   hasProject,
   onExport,
+  onExportAll,
   onImport,
   onChanged,
   onEnrol,
@@ -47,6 +48,7 @@ export function Settings({
   updates?: ReturnType<typeof useUpdates>;
   hasProject: boolean;
   onExport: () => void;
+  onExportAll: () => void;
   onImport: () => void;
   onChanged: (s: Shell) => void;
   /** Someone handed an invitation has no account to sign in with yet, and the
@@ -283,6 +285,14 @@ export function Settings({
                       }}
                     >
                       {t("nav.export")}
+                    </button>
+                    <button
+                      onClick={() => {
+                        onClose();
+                        onExportAll();
+                      }}
+                    >
+                      {t("nav.exportAll")}
                     </button>
                     <button
                       onClick={() => {

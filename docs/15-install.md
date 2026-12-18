@@ -71,7 +71,7 @@ from, it removes the quarantine flag your browser attached to the download, and
 If it prints a version, it is installed:
 
 ```
-installed XiumBrowser 158.0.8127.89
+installed XiumBrowser 159.0.8154.59
   /Users/you/Library/Application Support/XiumBrowser/core.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser
 ```
 

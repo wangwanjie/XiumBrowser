@@ -70,7 +70,7 @@ macOS-фреймворк, снимает карантинный флаг, кот
 стартует**. Если напечаталась версия, ядро установлено:
 
 ```
-installed XiumBrowser 158.0.8127.89
+installed XiumBrowser 159.0.8154.59
   /Users/you/Library/Application Support/XiumBrowser/core.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser
 ```
 

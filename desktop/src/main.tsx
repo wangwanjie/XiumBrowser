@@ -22,10 +22,15 @@ async function boot() {
   if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) && new URLSearchParams(location.search).has("mock")) {
     await import("./dev/tauriMock");
   }
-  const { App } = await import("./App");
+  // Crash.tsx 依赖 api.ts，同样在模拟层之后加载。
+  // 渲染出错时由 CrashGuard 显示原因并写入 agent.log，避免整窗黑屏（上游 0.10.2）。
+  const [{ App }, { CrashGuard, watchUiErrors }] = await Promise.all([import("./App"), import("./components/Crash")]);
+  watchUiErrors();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <App />
+      <CrashGuard>
+        <App />
+      </CrashGuard>
     </StrictMode>,
   );
 }

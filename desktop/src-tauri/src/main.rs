@@ -132,6 +132,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::shell_state,
+            commands::ui_error,
             commands::download_core,
             commands::set_server,
             commands::invitation,
@@ -301,6 +302,7 @@ fn main() {
             commands::vendor_profile,
             commands::delete_profile,
             commands::export_project,
+            commands::export_all_projects,
             commands::export_dir,
             commands::import_project,
             commands::trash,
