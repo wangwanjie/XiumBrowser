@@ -45,6 +45,17 @@ WANTED = (
     "src/third_party/node/mac",
     "src/third_party/node/mac_arm64",
     "src/third_party/node/win",
+    # .gn 的 script_executable 指向这个自带的 CPython，gn gen 第一步就要
+    "src/third_party/cpython3/host",
+    # WebUI 的 TypeScript 编译用原生 tsc（源码包里只有 linux-amd64）
+    "src/third_party/typescript/mac-arm64/src",
+    "src/third_party/typescript/mac-amd64/src",
+    "src/third_party/typescript/windows-amd64/src",
+    # rust bindgen 用的 libclang
+    "src/third_party/llvm-libclang",
+    # Windows 打包资源用的 7z
+    "src/third_party/lzma_sdk/bin/host_platform",
+    "src/third_party/lzma_sdk/bin/win64",
 )
 
 
@@ -383,6 +394,7 @@ def main():
         f"src/third_party/rust-toolchain/bin/rustc{exe}",
         f"src/buildtools/{'win' if host_os == 'win' else 'mac'}/gn{exe}",
         f"src/third_party/ninja/ninja{exe}",
+        f"src/third_party/cpython3/host/bin/python3{exe}",
     ]
     bad = [p for p in must if not os.path.isfile(os.path.join(root, p))]
     if bad:
