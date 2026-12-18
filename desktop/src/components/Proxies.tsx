@@ -12,7 +12,7 @@ import { sortRows, useSort } from "../sort";
 import { SortTh } from "./SortTh";
 import { proxyActionKey, proxyExit } from "../proxyAction";
 import { ProxyGroupHeader, SubscriptionUpdate } from "./ProxyGroups";
-import { UNGROUPED, groupKey, groupProxies, loadCollapsed, newGroupId, saveCollapsed, type ProxyGroupView } from "../proxyGroups";
+import { UNGROUPED, groupKey, groupProxies, loadCollapsed, loadProxyOrigin, newGroupId, pickInitialOrigin, saveCollapsed, saveProxyOrigin, type ProxyGroupView } from "../proxyGroups";
 import {
   checkView,
   deletePreview,
@@ -83,7 +83,27 @@ export function Proxies({
   const [routeIntent] = useState(() => takeRouteIntent());
   const [tab, setTab] = useState<ProxyTab>(routeIntent ? "routes" : "nodes");
   const routeDir = useRouteDirectory();
-  const [origin, setOrigin] = useState<ProxyOrigin>(() => (intent && (canSwitch || intent.origin === "local") ? intent.origin : local ? "local" : "team"));
+  const [origin, setOrigin] = useState<ProxyOrigin>(() => {
+    if (intent && (canSwitch || intent.origin === "local")) {
+      return intent.origin;
+    }
+    // 记住用户上次选的来源；首次或来源不可用（未加入团队）时回退到本机。
+    return pickInitialOrigin(loadProxyOrigin(typeof localStorage === "undefined" ? undefined : localStorage), canSwitch);
+  });
+  const originChosen = useRef(intent !== null);
+  // 用户主动切换来源时写入偏好；初始回退不覆盖已记住的值。
+  const chooseOrigin = useCallback((o: ProxyOrigin) => {
+    originChosen.current = true;
+    setOrigin(o);
+    saveProxyOrigin(typeof localStorage === "undefined" ? undefined : localStorage, o);
+  }, []);
+  // 账号信息晚于首屏加载时，canSwitch 稍后才变为 true：此时若记住的是团队来源且用户尚未手动选择，再切过去。
+  useEffect(() => {
+    if (canSwitch && !originChosen.current && loadProxyOrigin(typeof localStorage === "undefined" ? undefined : localStorage) === "team") {
+      originChosen.current = true;
+      setOrigin("team");
+    }
+  }, [canSwitch]);
   const sessionKey = `${shell.mode}|${shell.server_url ?? ""}|${me?.org_id ?? ""}|${me?.user_id ?? ""}`;
   const assets = useProxyAssets(origin, sessionKey, say);
   const { rows, refs, unreadable } = assets;
@@ -459,7 +479,7 @@ export function Proxies({
       <RoutesTab
         tabs={tabs}
         origin={origin}
-        onLocal={() => setOrigin("local")}
+        onLocal={() => chooseOrigin("local")}
         initialRouteId={routeIntent}
         onShowNode={(id) => {
           setOrigin("local");
@@ -477,7 +497,7 @@ export function Proxies({
       <ProxyToolbar
         origin={origin}
         canSwitch={canSwitch}
-        onOrigin={setOrigin}
+        onOrigin={chooseOrigin}
         total={rows.length}
         shown={shownRows.length}
         checking={checking}

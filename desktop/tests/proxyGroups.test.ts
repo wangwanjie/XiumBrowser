@@ -164,3 +164,18 @@ test("折叠状态：带版本号的键，坏数据读作全部展开", () => {
   assert.equal(loadCollapsed(storage).size, 0);
   assert.equal(loadCollapsed(undefined).size, 0);
 });
+
+test("代理页来源：记住上次选择，首次与不可用时回退本机", async () => {
+  const { ORIGIN_KEY, loadProxyOrigin, saveProxyOrigin, pickInitialOrigin } = await import("../src/proxyGroups");
+  const mem = new Map<string, string>();
+  const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+  assert.equal(loadProxyOrigin(storage), null);
+  assert.equal(pickInitialOrigin(null, true), "local");
+  saveProxyOrigin(storage, "team");
+  assert.equal(mem.get(ORIGIN_KEY), "team");
+  assert.equal(pickInitialOrigin(loadProxyOrigin(storage), true), "team");
+  assert.equal(pickInitialOrigin(loadProxyOrigin(storage), false), "local");
+  mem.set(ORIGIN_KEY, "garbage");
+  assert.equal(loadProxyOrigin(storage), null);
+  assert.equal(loadProxyOrigin(undefined), null);
+});
