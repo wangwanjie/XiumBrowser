@@ -2339,3 +2339,54 @@ button.dateDay.chosen:hover {
   padding: 2px var(--s-2);
   font-size: 12px;
 }
+
+/* 更新窗口（components/UpdateDialog）：说明区可滚动，按钮栏固定在底部。 */
+.updateDialog .form h2 {
+  margin: 0 0 var(--s-2);
+  font-size: 17px;
+  font-weight: 620;
+}
+
+.updateNotesHead {
+  margin: var(--s-4) 0 var(--s-2);
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.updateNotesBox {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 6px);
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.updateNotes h4 {
+  margin: var(--s-3) 0 var(--s-1);
+  font-size: 13px;
+}
+
+.updateNotes h4:first-child {
+  margin-top: 0;
+}
+
+.updateNotes p {
+  margin: var(--s-1) 0;
+}
+
+.updateNotes ul {
+  margin: var(--s-1) 0;
+  padding-left: var(--s-5);
+}
+
+.updateActions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-5);
+  border-top: 1px solid var(--line);
+}

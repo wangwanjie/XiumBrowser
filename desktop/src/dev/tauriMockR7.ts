@@ -339,7 +339,7 @@ let installing: { startedAt: number; fail: string | null } | null = null;
 async function updateCommand(cmd: string, args: Record<string, unknown>, base: Handler): Promise<unknown> {
   switch (cmd) {
     case "check_update":
-      return { current: "0.1.0", latest: "v0.2.0", url: "https://example.test/release", download: "https://example.test/release/XiumBrowser.dmg", notes: null, status: "available", message: null };
+      return { current: "0.1.0", latest: "v0.2.0", url: "https://example.test/release", download: "https://example.test/release/XiumBrowser.dmg", notes: null, signed: true, status: "available", message: null };
     case "install_update": {
       installs += 1;
       const fail = updfail === "signature" ? "signature verification failed: the archive is not signed by the release key" : installs === 1 ? "error sending request for url (https://example.test/release/XiumBrowser.app.tar.gz): connection reset by peer" : null;

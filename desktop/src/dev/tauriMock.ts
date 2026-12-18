@@ -18,7 +18,8 @@
  *  - `slowProject=p-team&slowMs=3000`：该项目的列表请求变慢（`slowFail=1` 时慢请求最后以失败返回）；
  *  - `fail=id-5,id-7&failTimes=1`：这些环境的启动前 N 次失败；`launchMs=800` 启动耗时；
  *  - `core=missing|stale`：内核缺失 / 版本偏旧，点下载后 10 秒内逐步完成；
- *  - `update=1`：有可用的应用更新（安装过程 8 秒后以失败结束）；
+ *  - `update=1|current|unpublished|unsigned|nonotes|fail`：应用更新检查结果（启动 15 秒后自动弹窗；安装 4 秒，
+ *    第一次下载中断、第二次成功；`updscn=feed|nosigned|profiles` 让安装以对应错误码失败）；
  *  - `recovery=1`：团队里有一个账号恢复尝试（安全提醒，可取消）；
  *  - `agentDownAt=2000&agentDownMs=8000`：载入后第 2 秒起 Agent 断连 8 秒（模拟重启）。
  *  运行时控制：`window.__mockCtl`（profilesDelay、sharedFail、agentDownUntil），
@@ -384,6 +385,9 @@ const core = {
   dl: null as null | { running: boolean; downloaded: number; total: number; installed: string | null; error: string | null; startedAt: number },
 };
 let updateInstall: null | { startedAt: number } = null;
+let updateInstalls = 0;
+let updateStaged: string | null = null;
+const MOCK_NOTES = "## 新增\n- **在线更新**：启动后自动检查，发现新版本弹出更新窗口\n- 支持 `跳过此版本` 与「稍后提醒」\n\n## 修复\n- 修复代理列表在切换项目后短暂显示旧数据\n\n<script>alert(1)</script>普通段落，含 [链接](https://example.test)。";
 const attempts = query.has("recovery")
   ? [{ id: "rec-1", email: "qa@example.test", factor: "wait" as const, created_at: "2026-12-17T01:00:00Z", ready_at: "2026-12-18T01:00:00Z", ip: "203.0.113.9", machine_name: "Unknown-PC" }]
   : [];
@@ -662,20 +666,61 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     case "download_core":
       core.dl = { running: true, downloaded: 0, total: 140_000_000, installed: null, error: null, startedAt: Date.now() };
       return null;
-    case "check_update":
-      return query.has("update")
-        ? { current: "0.1.0", latest: "v0.2.0", url: "https://example.test/release", download: null, notes: null, status: "available", message: null }
-        : null;
-    case "install_update":
+    case "check_update": {
+      // update=1 有新版本；update=current 已是最新；update=unpublished 尚无正式发布；
+      // update=unsigned 有新版本但无签名包；update=nonotes 无说明；update=fail 检查失败。
+      const u = query.get("update");
+      const base = { current: "0.10.2", latest: "v0.10.3", url: "https://example.test/release", download: "https://example.test/release/XiumBrowser.dmg", notes: MOCK_NOTES, signed: true as boolean | null, status: "available", message: null as string | null };
+      if (u === null) {
+        return null;
+      }
+      switch (u) {
+        case "current":
+          return { ...base, latest: "v0.10.2", status: "current" };
+        case "unpublished":
+          return { ...base, latest: null, url: null, download: null, notes: null, signed: null, status: "unpublished" };
+        case "fail":
+          return { ...base, latest: null, url: null, download: null, notes: null, signed: null, status: "unreachable", message: "Could not reach the release feed: connection timed out" };
+        case "unsigned":
+          return { ...base, signed: false };
+        case "nonotes":
+          return { ...base, notes: null };
+        default:
+          return base;
+      }
+    }
+    case "stage_update":
+      await sleep(1200);
+      updateStaged = "0.10.3";
+      return updateStaged;
+    case "staged_update":
+      return updateStaged;
+    case "set_update_policy":
+      (window as unknown as { __mockUpdatePolicy?: unknown }).__mockUpdatePolicy = args.installOnQuit;
+      return null;
+    case "install_update": {
+      // updscn=feed|nosigned|profiles：安装直接以对应错误码失败；默认：第一次下载中断，第二次成功。
+      const scn = query.get("updscn");
+      updateInstalls += 1;
+      if (scn === "feed" || scn === "nosigned") {
+        throw { status: 0, body: null, message: "mock", code: scn === "feed" ? "feed_unavailable" : "no_signed_update" };
+      }
+      if (scn === "profiles" && updateInstalls === 1) {
+        throw { status: 0, body: null, message: "1 profile(s) are open; close them first", code: "profiles_open" };
+      }
       updateInstall = { startedAt: Date.now() };
-      await sleep(8000);
+      await sleep(4000);
       updateInstall = null;
-      throw { status: 0, body: null, message: "模拟：签名校验未通过，安装已中止" };
+      if (!scn && updateInstalls === 1) {
+        throw { status: 0, body: null, message: "error sending request: connection reset by peer", code: "update_failed" };
+      }
+      return null;
+    }
     case "update_progress": {
       const u = updateInstall;
       const total = 90_000_000;
       return u
-        ? { stage: "downloading", received: Math.min(total, Math.round(((Date.now() - u.startedAt) / 8000) * total)), total, error: null }
+        ? { stage: "downloading", received: Math.min(total, Math.round(((Date.now() - u.startedAt) / 4000) * total)), total, error: null }
         : { stage: "idle", received: 0, total: null, error: null };
     }
     case "recovery_status":

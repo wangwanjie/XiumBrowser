@@ -6,6 +6,7 @@ import { api, type Me, type Shell } from "../../api";
 import { languageNames, useI18n, type Key } from "../../i18n";
 import { OUR_SERVERS, versionNewer } from "../../defaults";
 import type { useUpdates } from "../../hooks/useUpdates";
+import { showReminder } from "../../workspace/updatePolicy";
 import { nextRecoveredAt, placeNotices, systemEntries, type SystemEntry } from "../../workspace/notices";
 
 /** What the browser build the agent asks for changes, for the bar that offers
@@ -91,9 +92,10 @@ export function useSystemActivity({ shell, me, updates }: { shell: Shell | null;
     return () => clearTimeout(timer);
   }, [recoveredAt]);
 
-  const { update, dismissedUpdate, installing, installError } = updates;
+  const { update, skipped, dialog, installing, installError } = updates;
+  // 更新窗口开着时它就是入口，不再重复出现提醒卡；「稍后提醒」之后这张卡留作回到窗口的入口。
   const appUpdate: "none" | "available" | "installing" | "failed" =
-    update && update.status === "available" && update.latest !== dismissedUpdate
+    showReminder(update, skipped) && dialog?.kind !== "available"
       ? installing
         ? "installing"
         : installError
@@ -144,7 +146,7 @@ export function SystemCard({
   const { t, say, resolved } = useI18n();
   const dl = shell.core_download ?? null;
   const { coreBusy, setCoreBusy } = sys;
-  const { update, installing, installError, installUpdate, dismissUpdate, dismissServer, failure } = updates;
+  const { update, installing, installError, openDialog, dismissServer } = updates;
 
   // A button rather than a command to paste. The browser is a second, 134 MB
   // download — that split is deliberate and stays. Only ever on press: an
@@ -254,8 +256,7 @@ export function SystemCard({
       if (!update) {
         return null;
       }
-      // A newer XiumBrowser, checked at start and every six hours; dismissed per
-      // version. The button installs a signed build and restarts (src-tauri/update.rs).
+      // 有新版本且窗口已被「稍后提醒」收起时的入口：点「查看更新」回到更新窗口（Sparkle 式）。
       return (
         <div className={cls} role="status" data-sys="appUpdate">
           <div className="sysText">
@@ -265,29 +266,13 @@ export function SystemCard({
                 ? installing.stage === "downloading" && installing.total
                   ? t("app.updateStage.downloading", { percent: Math.min(100, Math.round((installing.received / installing.total) * 100)) })
                   : t(`app.updateStage.${installing.stage === "downloading" ? "downloadingNoSize" : installing.stage}`)
-                : (installError ?? t("app.updateHow"))}
+                : installError}
             </div>
             {installing?.stage === "downloading" && installing.total ? <progress value={installing.received} max={installing.total} className="sysProgress" /> : null}
           </div>
           <div className="sysActions">
-            {update.url && (
-              <button className="ghost" onClick={() => void api.openUrl(update.url!)}>
-                {t("app.updateNotes")}
-              </button>
-            )}
-            {installError && (update.download ?? update.url) && (
-              <button className="ghost" onClick={() => void api.openUrl(update.download ?? update.url!)}>
-                {t("app.updateDownload")}
-              </button>
-            )}
-            {/* 失败后同一个按钮重试（下载中断、安装未完成）；签名未通过时不再提供重试，只留手动下载核对。 */}
-            {failure !== "signature" && (
-              <button className="primary" disabled={!!installing} onClick={() => void installUpdate()}>
-                {installError ? t("upd.retry") : t("app.updateInstall")}
-              </button>
-            )}
-            <button className="ghost" disabled={!!installing} onClick={() => dismissUpdate(update.latest)}>
-              {t("app.updateLater")}
+            <button className="primary" onClick={openDialog}>
+              {t("upd.viewUpdate")}
             </button>
           </div>
         </div>

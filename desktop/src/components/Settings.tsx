@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type DomainList, type KeptPersona, type LocalApiStatus, type Shell } from "../api";
 import { RecoveryKey } from "./RecoveryKey";
 import { SecondFactor } from "./SecondFactor";
-import { languageNames, languages, useI18n, type Key, type Language } from "../i18n";
+import { languageNames, languages, useI18n, type Language } from "../i18n";
 import type { useUpdates } from "../hooks/useUpdates";
 import { type Theme, themes, useTheme } from "../theme";
 import { useWhenStyle, when, whenStyles } from "../when";
@@ -483,11 +483,8 @@ function SelfHosting() {
   );
 }
 
-type Check = Awaited<ReturnType<typeof api.checkUpdate>>;
-
 function About({ shell, updates }: { shell: Shell; updates?: ReturnType<typeof useUpdates> }) {
   const { t } = useI18n();
-  const [check, setCheck] = useState<Check | null>(null);
   const [autoCheck, setAutoCheck] = useState(() => {
     try {
       return localStorage.getItem("xiumbrowser.update.auto") !== "off";
@@ -495,7 +492,6 @@ function About({ shell, updates }: { shell: Shell; updates?: ReturnType<typeof u
       return true;
     }
   });
-  const [busy, setBusy] = useState(false);
 
   return (
     <>
@@ -514,81 +510,21 @@ function About({ shell, updates }: { shell: Shell; updates?: ReturnType<typeof u
         </dl>
         {shell.log_file && <p className="hint">{t("about.logWhy")}</p>}
 
+        {/* 检查结果（有新版本、已是最新、失败原因）、更新说明与安装都在更新窗口里（components/UpdateDialog），
+            与应用菜单「检查更新…」是同一个入口。 */}
         <div className="row">
-          <button
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                setCheck(await api.checkUpdate());
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? t("about.checking") : t("about.checkUpdates")}
+          <button disabled={!updates || updates.checking} onClick={() => void updates?.checkNow(true)}>
+            {updates?.checking ? t("about.checking") : t("about.checkUpdates")}
           </button>
+          {updates?.update?.status === "available" && (
+            <>
+              <span className="hint" data-update="about">
+                {t("app.updateAvailable", { version: (updates.update.latest ?? "").replace(/^v/, ""), current: updates.update.current })}
+              </span>
+              <button className="primary" onClick={updates.openDialog}>{t("upd.viewUpdate")}</button>
+            </>
+          )}
         </div>
-
-        {/* 已知有新版本时直接在这里安装，复用活动中心那份状态：进度、失败原因与重试一致（docs/27 A18）。
-            安装仍走 src-tauri/update.rs 的下载、签名校验与安装，这里只是另一个入口。 */}
-        {updates?.update?.status === "available" && (
-          <div className="updateBox" data-update="about">
-            <p style={{ margin: 0 }}>
-              {t("app.updateAvailable", { version: (updates.update.latest ?? "").replace(/^v/, ""), current: updates.update.current })}
-            </p>
-            {updates.installing && (
-              <p className="hint" style={{ margin: 0 }}>
-                {updates.installing.stage === "downloading" && updates.installing.total
-                  ? t("app.updateStage.downloading", { percent: Math.min(100, Math.round((updates.installing.received / updates.installing.total) * 100)) })
-                  : t(`app.updateStage.${updates.installing.stage === "downloading" ? "downloadingNoSize" : updates.installing.stage}` as Key)}
-              </p>
-            )}
-            {updates.installError && <p className="error" role="alert" style={{ margin: 0 }}>{updates.installError}</p>}
-            <div className="row">
-              {updates.failure !== "signature" && (
-                <button className="primary" disabled={!!updates.installing} onClick={() => void updates.installUpdate()}>
-                  {updates.installError ? t("upd.retry") : t("app.updateInstall")}
-                </button>
-              )}
-              {updates.installError && (updates.update.download ?? updates.update.url) && (
-                <button className="ghost" onClick={() => void api.openUrl(updates.update!.download ?? updates.update!.url!)}>
-                  {t("app.updateDownload")}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {check && (
-          <p className={check.status === "available" ? "" : "hint"}>
-            {check.status === "available" && (
-              <>
-                {t("about.available", { version: check.latest ?? "" })}{" "}
-                {check.url && (
-                  <a
-                    href={check.url}
-                    onClick={(e) => {
-                      // The href stays for the address it shows on hover and
-                      // for a right-click copy; the click is handled, because
-                      // in a Tauri window the navigation itself goes nowhere.
-                      e.preventDefault();
-                      void api.openUrl(check.url!);
-                    }}
-                  >
-                    {t("about.openRelease")}
-                  </a>
-                )}
-              </>
-            )}
-            {check.status === "current" && t("about.upToDate")}
-            {/* Nothing published yet is the honest state of a project before
-                its first release, and saying "you are up to date" would be a
-                claim the feed did not make. */}
-            {check.status === "unpublished" && t("about.noReleases")}
-            {check.status === "unreachable" && (check.message ?? t("about.unreachable"))}
-          </p>
-        )}
 
         {/* On by default since 0.2.18: a check nobody presses is a check that
             does not happen. Off for whoever does not want the application to
@@ -609,11 +545,23 @@ function About({ shell, updates }: { shell: Shell; updates?: ReturnType<typeof u
           />
           {t("about.autoCheck")}
         </label>
+        {/* 可选：后台下载并校验，退出时安装。仍是你开的开关；有环境在运行时更新会等到下次。 */}
+        <label className="row" style={{ marginTop: "var(--s-2)" }}>
+          <input
+            type="checkbox"
+            style={{ width: 14, height: 14, accentColor: "var(--accent)" }}
+            checked={updates?.autoDownload ?? false}
+            disabled={!updates}
+            onChange={(e) => updates?.setAutoDownload(e.target.checked)}
+          />
+          {t("upd.autoDownload")}
+        </label>
+        <p className="hint">{t("upd.autoDownloadHint")}</p>
 
         {/* Said plainly rather than implied by a missing button: an application
             that could silently replace itself is exactly what this one must not
             be, and people running accounts deserve to know which it is. */}
-        <p className="hint">{t("about.noAutoInstall")}</p>
+        {!updates?.autoDownload && <p className="hint">{t("about.noAutoInstall")}</p>}
       </div>
 
 

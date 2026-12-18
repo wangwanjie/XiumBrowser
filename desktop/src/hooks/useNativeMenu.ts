@@ -21,6 +21,8 @@ export interface NativeMenuHandlers {
   settings: (tab: "general" | "about") => void;
   palette: () => void;
   refresh: () => void;
+  /** 菜单「检查更新…」：手动检查，结果（新版本 / 已是最新 / 失败）显示在更新窗口里。 */
+  checkUpdates: () => void;
 }
 
 interface Deps {
@@ -163,8 +165,8 @@ export function useNativeMenu(deps: Deps) {
           break;
         }
         case "checkUpdates": {
-          // 「关于」页里有检查更新与安装，菜单只负责把人带过去。
-          d.run.settings("about");
+          // 手动检查：有新版本弹更新窗口，没有则提示「已是最新版本」。
+          d.run.checkUpdates();
           break;
         }
         case "palette": {
