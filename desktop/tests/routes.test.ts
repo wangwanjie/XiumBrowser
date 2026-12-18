@@ -365,3 +365,16 @@ test("编辑器保存计划：新建直接写占位；编辑改选线路保持�
   // 团队环境不涉及线路。
   assert.deepEqual(planNetworkWrite(profile({ origin: "team" } as Partial<Profile>), "x"), { saveProxyId: "x", bind: null });
 });
+
+test("编辑器：已绑线路的环境改选另一条已验证线路——候选可选，保存保持原占位再绑定新线路", () => {
+  const r1 = route();
+  const r2 = route({ id: "r2", name: "乙" });
+  const bound = profile({});
+  const choices = chainChoices([r1, r2], "on", "local", profileRouteId(bound));
+  assert.deepEqual(choices.map((c) => [c.value, c.block]), [["xbroute-r1", null], ["xbroute-r2", null]]);
+  // 开关关闭时：当前线路仍可保持，另一条被禁用，选不到就不会产生绑定。
+  assert.deepEqual(chainChoices([r1, r2], "off", "local", "r1").map((c) => c.block), [null, "err.routeExperimentOff"]);
+  assert.deepEqual(planNetworkWrite(bound, choices[1].value), { saveProxyId: "xbroute-r1", bind: { kind: "route", route_id: "r2" } });
+  // 选回当前线路：不绑定，环境照常保存。
+  assert.deepEqual(planNetworkWrite(bound, choices[0].value), { saveProxyId: "xbroute-r1", bind: null });
+});
