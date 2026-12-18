@@ -7,7 +7,8 @@ import { countryPrefix } from "../../flag";
 import { useI18n } from "../../i18n";
 import { resultLabel, type ProxyTarget, type Translate } from "../../proxyDiagnostics";
 import { groupSuffix } from "../../proxyGroups";
-import { isRoutePlaceholder, launchable, routeIdOfPlaceholder } from "../../routes/routeModel";
+import { chainChoices, plainProxies } from "../../editor/networkPick";
+import { profileRouteId } from "../../routes/routeModel";
 import { useRouteDirectory } from "../../routes/routeStore";
 import { spreadPastedProxy } from "../../proxyLine";
 import { redactText } from "../../redact";
@@ -55,10 +56,10 @@ export function NetworkSection({ ed, compact, savedProxy }: { ed: ProfileFormSta
   const { t, say } = useI18n();
   const { form, set, setPx, proxies, needsProxy, pxDraft, pxCheck } = ed;
   const dir = useRouteDirectory();
-  // 新环境可首次绑定已验证的线路。已有环境改绑必须走专用绑定命令。
-  const chains = !ed.editing && ed.target === "local" && dir.support === "on"
-    ? (dir.routes ?? []).filter(launchable)
-    : [];
+  // 链式代理（R9 线路）：新建与编辑都可选；未验证、实验开关关闭等不可用的线路列出原因并禁用。
+  // 编辑已有环境时，保存会走 profiles.bindNetwork（见 useProfileSave / planNetworkWrite）。
+  const currentRoute = ed.editing ? profileRouteId(ed.editing) : null;
+  const chains = chainChoices(dir.routes, dir.support, ed.target, currentRoute);
   const px = form.px;
   const wg = px.kind === "wireguard";
   const mh = px.kind === "mihomo";
@@ -112,14 +113,7 @@ export function NetworkSection({ ed, compact, savedProxy }: { ed: ProfileFormSta
         </div>
       )}
 
-      {form.proxyMode === "saved" && ed.editing && routeIdOfPlaceholder(form.proxyId) ? (
-        // 绑定了双跳线路（R9）：线路占位不是普通代理，不能在这里改选；
-        // 改绑走批量栏的代理菜单或线路详情，与后端 err.routeBindingLocked 的说法一致。
-        <div className="field">
-          <label>{t("px.saved")}</label>
-          <p className="hint">{t("err.routeBindingLocked")}</p>
-        </div>
-      ) : form.proxyMode === "saved" ? (
+      {form.proxyMode === "saved" ? (
         <div className="field">
           <label htmlFor="p-proxy">{t("px.saved")}</label>
           <div>
@@ -134,13 +128,16 @@ export function NetworkSection({ ed, compact, savedProxy }: { ed: ProfileFormSta
               <option value="">{t("pd.proxyNone")}</option>
               {chains.length > 0 && (
                 <optgroup label={t("route.group")}>
-                  {chains.map((r) => (
-                    <option key={r.id} value={`xbroute-${r.id}`}>{t("route.netRoute", { name: r.name })}</option>
+                  {chains.map((c) => (
+                    <option key={c.route.id} value={c.value} disabled={c.block !== null}>
+                      {t("route.netRoute", { name: c.route.name })}
+                      {c.block ? ` · ${t(c.block)}` : ""}
+                    </option>
                   ))}
                 </optgroup>
               )}
               {/* 线路占位（R9）不作为单节点列出 */}
-              {proxies.filter((p) => !isRoutePlaceholder(p)).map((p) => (
+              {plainProxies(proxies).map((p) => (
                 <option key={p.id} value={p.id}>
                   {countryPrefix(p.last_country)}
                   {p.name}
