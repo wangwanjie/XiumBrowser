@@ -35,28 +35,43 @@ import zipfile
 GCS = "https://storage.googleapis.com"
 CIPD = "https://chrome-infra-packages.appspot.com/dl"
 
-# 只取编译 chrome 必需的依赖目录；其余 gcs/cipd 依赖（测试数据、Android SDK 等）一律不碰
-WANTED = (
-    "src/third_party/llvm-build/Release+Asserts",
-    "src/third_party/rust-toolchain",
-    "src/third_party/ninja",
-    "src/buildtools/mac",
-    "src/buildtools/win",
-    "src/third_party/node/mac",
-    "src/third_party/node/mac_arm64",
-    "src/third_party/node/win",
-    # .gn 的 script_executable 指向这个自带的 CPython，gn gen 第一步就要
-    "src/third_party/cpython3/host",
-    # WebUI 的 TypeScript 编译用原生 tsc（源码包里只有 linux-amd64）
-    "src/third_party/typescript/mac-arm64/src",
-    "src/third_party/typescript/mac-amd64/src",
-    "src/third_party/typescript/windows-amd64/src",
-    # rust bindgen 用的 libclang
-    "src/third_party/llvm-libclang",
-    # Windows 打包资源用的 7z
-    "src/third_party/lzma_sdk/bin/host_platform",
-    "src/third_party/lzma_sdk/bin/win64",
+# 按条件取 DEPS 里全部 gcs / cipd 依赖，只排除下面这些与编译 chrome 无关的：测试数据、
+# 其他平台的工具、更新器与企业组件的预编译包、远程编译 / 测试基础设施。
+# 起初只按白名单取，结果每轮 CI 都会在 gn gen 或 ninja 时撞上一个新漏掉的依赖
+# （自带 CPython、angle-metal 着色器缓存……），所以改成黑名单。
+SKIPPED = (
+    "src/base/tracing/test/",
+    "src/buildtools/reclient",
+    "src/buildtools/linux64",
+    "src/buildtools/mac-format",
+    "src/buildtools/mac_arm64-format",
+    "src/buildtools/win-format",
+    "src/chrome/test/",
+    "src/components/variations/test_data/",
+    "src/content/test/",
+    "src/third_party/apache-",
+    "src/third_party/blink/renderer/core/css/perftest_data",
+    "src/third_party/cpython3/linux-amd64",
+    "src/third_party/enterprise_companion/",
+    "src/third_party/js_code_coverage/",
+    "src/third_party/node/linux",
+    "src/third_party/opus/tests/",
+    "src/third_party/screen-ai/",
+    "src/third_party/siso/",
+    "src/third_party/test_fonts/",
+    "src/third_party/typescript/linux-amd64/",
+    "src/third_party/updater/",
+    "src/tools/luci-go",
+    "src/tools/perf/",
+    "src/tools/resultdb",
+    "src/tools/skia_goldctl/",
 )
+
+
+def wanted(path):
+    return not path.startswith(SKIPPED)
+
+
 
 
 def log(msg):
@@ -357,9 +372,8 @@ def main():
     env = make_env(scope, host_os, host_cpu, args.target_os)
 
     deps = scope.get("deps", {})
-    for path in WANTED:
-        dep = deps.get(path)
-        if not isinstance(dep, dict):
+    for path, dep in deps.items():
+        if not isinstance(dep, dict) or not wanted(path):
             continue
         if not cond_ok(dep.get("condition"), env):
             continue
