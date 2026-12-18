@@ -62,7 +62,8 @@ permissions:
   actions: write
 
 env:
-  TARGET: ${{{{ inputs.target }}}}
+  # 不能叫 TARGET：Chromium 的 run_bindgen.py 见到环境变量 TARGET 会直接报错退出
+  XIUM_TARGET: ${{{{ inputs.target }}}}
   XIUM_TARBALL_FLAVOR: ${{{{ inputs.tarball_flavor }}}}
   XIUM_EXTRA_GN_ARGS: ${{{{ inputs.extra_gn_args }}}}
   XIUM_NINJA_JOBS: ${{{{ inputs.ninja_jobs }}}}
@@ -120,12 +121,12 @@ STAGE = """\
 {restore}
       - name: 编译到本段截止时间
         id: build
-        run: tools/ci/core-relay.sh build "${{TARGET}}" "${{DEADLINE}}"
+        run: tools/ci/core-relay.sh build "${{XIUM_TARGET}}" "${{DEADLINE}}"
 
       - name: 打包源码树给下一段
         if: steps.build.outputs.finished == 'false'
         run: |
-          tools/ci/core-relay.sh pack "${{TARGET}}" "${{STATE_DIR}}"
+          tools/ci/core-relay.sh pack "${{XIUM_TARGET}}" "${{STATE_DIR}}"
           df -h .
 
       - name: 上传接力状态
@@ -141,7 +142,7 @@ STAGE = """\
 
       - name: 收集产物
         if: steps.build.outputs.finished == 'true'
-        run: tools/ci/core-relay.sh product "${{TARGET}}" "${{RUNNER_TEMP}}/product"
+        run: tools/ci/core-relay.sh product "${{XIUM_TARGET}}" "${{RUNNER_TEMP}}/product"
 
       - name: 上传产物
         if: steps.build.outputs.finished == 'true'
@@ -157,7 +158,7 @@ STAGE = """\
 
 PREPARE = """\
       - name: 下载源码包、补工具链、打补丁、gn gen
-        run: tools/ci/core-relay.sh prepare "${TARGET}" "${{ inputs.chromium_version }}"
+        run: tools/ci/core-relay.sh prepare "${XIUM_TARGET}" "${{ inputs.chromium_version }}"
 """
 
 RESTORE = """\
@@ -169,7 +170,7 @@ RESTORE = """\
 
       - name: 解包上一段的源码树
         run: |
-          tools/ci/core-relay.sh unpack "${TARGET}" "${STATE_DIR}"
+          tools/ci/core-relay.sh unpack "${XIUM_TARGET}" "${STATE_DIR}"
           df -h .
 """
 
