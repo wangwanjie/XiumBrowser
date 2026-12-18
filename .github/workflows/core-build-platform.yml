@@ -52,6 +52,8 @@ env:
   XIUM_TARBALL_FLAVOR: ${{ inputs.tarball_flavor }}
   XIUM_EXTRA_GN_ARGS: ${{ inputs.extra_gn_args }}
   XIUM_NINJA_JOBS: ${{ inputs.ninja_jobs }}
+  # core-relay.sh 在 Windows 上用 gh 查 winget-pkgs 里 Windows SDK 安装包的地址
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
   stage1:

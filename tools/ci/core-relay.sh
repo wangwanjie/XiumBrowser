@@ -135,6 +135,37 @@ latest_xcode() {
   echo "${best}"
 }
 
+# Windows：装上 Chromium 指定版本的 Windows SDK（build/vs_toolchain.py 的 SDK_VERSION）。
+# runner 镜像通常落后一个版本（windows-2022 实测只有 10.0.26100），而 setup_toolchain.py
+# 只认这个确切版本。安装包地址从 winget-pkgs 的清单里取，免得写死；每段都是新机器，每段都要装。
+ensure_windows_sdk() {
+  local want build kits
+  want="$(sed -n "s/^SDK_VERSION = '\(.*\)'/\1/p" "${src}/build/vs_toolchain.py" | head -1)"
+  [ -n "${want}" ] || die "读不到 build/vs_toolchain.py 里的 SDK_VERSION"
+  kits="/c/Program Files (x86)/Windows Kits/10"
+  if [ -d "${kits}/Include/${want}/um" ] && [ -f "${kits}/Debuggers/x64/dbghelp.dll" ]; then
+    say "Windows SDK ${want} 已安装"
+    return 0
+  fi
+  build="$(echo "${want}" | cut -d. -f3)"
+  local dir="manifests/m/Microsoft/WindowsSDK/10/0/${build}"
+  local ver
+  ver="$(gh api "repos/microsoft/winget-pkgs/contents/${dir}" --jq '.[].name' | sort -V | tail -1)"
+  [ -n "${ver}" ] || die "winget-pkgs 里没有 Windows SDK ${build}"
+  local url
+  url="$(gh api "repos/microsoft/winget-pkgs/contents/${dir}/${ver}/Microsoft.WindowsSDK.10.0.${build}.installer.yaml" \
+    --jq .content | base64 -d | sed -n 's/^ *InstallerUrl: *//p' | head -1)"
+  [ -n "${url}" ] || die "Windows SDK ${ver} 的清单里没有 InstallerUrl"
+  say "安装 Windows SDK ${ver}（${url}）"
+  local setup="${RUNNER_TEMP:-/tmp}/winsdksetup.exe"
+  curl -fsSL --retry 5 -o "${setup}" "${url}"
+  # 只装桌面 C++ 头文件与库、调试工具（Chromium 要其中的 dbghelp.dll）
+  powershell.exe -NoProfile -Command "\$p = Start-Process -Wait -PassThru -FilePath '$(cygpath -w "${setup}")' -ArgumentList '/features OptionId.DesktopCPPx64 OptionId.DesktopCPPx86 OptionId.WindowsDesktopDebuggers /quiet /norestart /ceip off'; exit \$p.ExitCode" \
+    || die "Windows SDK 安装失败"
+  [ -d "${kits}/Include/${want}/um" ] || die "装完仍没有 ${kits}/Include/${want}/um"
+  say "Windows SDK ${want} 安装完成"
+}
+
 # macOS：选 runner 上最新的 Xcode，各段必须一致，否则 gn 记下的 SDK 路径会变
 setup_macos_env() {
   local xcode
@@ -151,6 +182,9 @@ setup_macos_env() {
 setup_env() {
   if [ "${target_os}" = "win" ]; then
     setup_windows_env
+    if [ -f "${src}/build/vs_toolchain.py" ]; then
+      ensure_windows_sdk
+    fi
   else
     setup_macos_env
   fi
@@ -198,6 +232,10 @@ cmd_prepare() {
   # 不单独 init 的话 git 会把补丁路径当成相对 XiumBrowser 仓库根目录，补丁全部打不上
   if [ ! -d "${src}/.git" ]; then
     git -C "${src}" init -q
+  fi
+
+  if [ "${target_os}" = "win" ]; then
+    ensure_windows_sdk
   fi
 
   say "补齐工具链（clang / rust / gn / ninja / node / PGO）"
