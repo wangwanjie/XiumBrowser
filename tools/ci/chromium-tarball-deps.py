@@ -26,6 +26,7 @@ import os
 import platform
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import time
@@ -360,6 +361,37 @@ def pgo_profile(root, target):
         f.write(data)
 
 
+def git_dep(root, path, url):
+    """源码包是在 Linux 上导出的，只在 Windows / macOS 检出的 git 依赖（gperf、perl、
+    microsoft_dxheaders 等）不在包里，按 DEPS 钉住的提交浅拉取。"""
+    dest = os.path.join(root, path)
+    repo, _, rev = url.partition("@")
+    key = f"git:{repo}@{rev}"
+    if already(dest, key):
+        log(f"{path}: 已存在")
+        return
+    log(f"{path}: git 拉取 {repo} @ {rev[:12]}")
+    if DRY_RUN:
+        return
+    os.makedirs(dest, exist_ok=True)
+
+    def git(*args):
+        subprocess.run(["git", "-C", dest, *args], check=True)
+
+    if not os.path.isdir(os.path.join(dest, ".git")):
+        git("init", "-q")
+    for attempt in range(1, 6):
+        try:
+            git("fetch", "-q", "--depth", "1", repo, rev)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 5:
+                raise RuntimeError(f"拉取失败：{repo}@{rev}")
+            time.sleep(10 * attempt)
+    git("checkout", "-q", "-f", "FETCH_HEAD")
+    mark(dest, key)
+
+
 def fetch_deps(root, scope, env, prefix, host_os, host_cpu, depth):
     """下载一个 DEPS 里需要的 gcs / cipd 依赖，再递归处理它的 recursedeps。
 
@@ -375,7 +407,12 @@ def fetch_deps(root, scope, env, prefix, host_os, host_cpu, depth):
             continue
         kind = dep.get("dep_type")
         try:
-            if kind == "gcs":
+            if depth == 0 and "url" in dep and "dep_type" not in dep:
+                # 只补按平台条件检出的 git 依赖；无条件的那些源码包里本来就有
+                cond = dep.get("condition", "")
+                if ("checkout_win" in cond or "checkout_mac" in cond) and "internal" not in cond:
+                    git_dep(root, full, dep["url"])
+            elif kind == "gcs":
                 gcs_dep(root, full, dep, env)
             elif kind == "cipd":
                 cipd_dep(root, full, dep, env, host_os, host_cpu)
