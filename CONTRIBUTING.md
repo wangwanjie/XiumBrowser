@@ -149,5 +149,5 @@ No CLA. Keep your copyright.
 
 ## Getting hold of me
 
-[@shapovalovbogdan](https://t.me/shapovalovbogdan) on Telegram, or the issue
-tracker. A detection report is worth interrupting me for.
+The [issue tracker](https://github.com/wangwanjie/XiumBrowser/issues). A
+detection report is worth interrupting me for.

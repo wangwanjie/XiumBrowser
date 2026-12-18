@@ -604,9 +604,14 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// only where something platform-dependent was drawn and keyed by content
 /// (0030), navigator and screen getters read the persona once (0010, 0012,
 /// 0020). anti.bot, pixelscan and BrowserScan measured it.
+///
+/// 0.10.0 moves both to Chrome 159.0.8154.59. Child frames take the
+/// emulated screen from Chromium itself now (0131).
+///
 /// XiumBrowser 0.1.0：首个自建内核（Chrome 158.0.8127.89，补丁与上游 0.9.0 相同，品牌改为 XiumBrowser）。
-/// 版本号从 0.1.0 重新起算，下面的 CORE_BUILD_ENGINE 哈希要换成本仓库构建出的内核。
-pub const CORE_BUILD: &str = "0.1.0";
+/// XiumBrowser 0.10.2：版本号与上游对齐，补丁序列为上游 0.10.2（Chrome 159.0.8154.59）。
+/// 本仓库发布对应内核前，下面的 CORE_BUILD_ENGINE 哈希仍是占位，要换成本仓库构建出的内核。
+pub const CORE_BUILD: &str = "0.10.2";
 
 /// `0.2.10` as (0, 2, 10); None for anything else.
 pub fn parse_release(s: &str) -> Option<(u32, u32, u32)> {
@@ -663,12 +668,12 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 #[cfg(target_os = "macos")]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
-    "3d5ace02543a13d3eb1c6aae046d9e591cb9d9d75980e9f035ca6fe22bf76ef4",
+    "dac90d48b82c25d28f0013844206564cacb388b7ec7949703e6a4800669979f6",
 ));
 #[cfg(windows)]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "chrome.dll",
-    "30b7b02af65abe592a22acd483998cf4e956cb3e4c4b0aee3201d569862c1f01",
+    "e072045bee4e90ad2b96635937da1a78af33e9cad3780c4230ab9d9933f437c7",
 ));
 #[cfg(not(any(target_os = "macos", windows)))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = None;
@@ -918,8 +923,8 @@ fn core_leaves() -> &'static [&'static str] {
 
 /// The core this agent expects to drive. Read from core/CHROMIUM_VERSION at
 /// build time would be better; hard-coded until the two are built together.
-pub const CHROME_MAJOR: u32 = 158;
-pub const CHROME_FULL_VERSION: &str = "158.0.8127.89";
+pub const CHROME_MAJOR: u32 = 159;
+pub const CHROME_FULL_VERSION: &str = "159.0.8154.59";
 
 fn cmd_check_fingerprint(args: &[String]) -> anyhow::Result<()> {
     let path = args

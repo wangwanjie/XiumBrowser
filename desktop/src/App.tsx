@@ -370,7 +370,7 @@ export function App() {
     },
   });
 
-  const { exportProject, importProject } = useProjectTransfer({ active, ask, t, say, setError, reload: load, notify: (text) => setNotice({ text, forProfile: null }) });
+  const { exportProject, exportAllProjects, importProject } = useProjectTransfer({ active, ask, t, say, setError, reload: load, notify: (text) => setNotice({ text, forProfile: null }) });
 
   // 手动刷新：列表与目录一起（引用稳定，记忆化的工具行不因此重画）。
   const refreshAll = useCallback(() => {
@@ -968,6 +968,7 @@ export function App() {
             initialTab={settingsTab}
             hasProject={active !== null}
             onExport={exportProject}
+            onExportAll={exportAllProjects}
             onImport={importProject}
             onChanged={setShell}
             onEnrol={() => {

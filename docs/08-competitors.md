@@ -592,7 +592,7 @@ AdsPower (сентябрь): ограничения доступа к «чувс
 | «Вставить как ввод человека» | нет | Incogniton |
 | Прогрев с глубиной, числом URL, временем на URL, выбором поисковика | нет (5.2) | Linken Sphere, Octo |
 | Массовая загрузка cookies с раскладкой по профилям | нет — импорт по одному | Linken Sphere |
-| Docker / headless режим без UI | нет, Linux — не цель ([README](../README.ru.md)) | Multilogin, Kameleo, CloakBrowser-Manager |
+| Docker / headless режим без UI | нет, Linux — не цель ([README](../README.md)) | Multilogin, Kameleo, CloakBrowser-Manager |
 | Блокировка Local Network Access | по построению: весь трафик уходит в релей и дальше в апстрим-прокси, до LAN не доходит. **Не измерено** | Dolphin — как функция |
 
 ### 11. Что изменилось в расстановке

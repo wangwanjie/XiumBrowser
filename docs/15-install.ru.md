@@ -2,7 +2,7 @@
 
 > **Релизы есть; для macOS они подписаны, для Windows — нет.** На странице
 > [Releases](https://github.com/wangwanjie/XiumBrowser/releases)
-> сборки лежат с 18.08.2026; текущая — 0.1.0 для Windows x64 и macOS
+> сборки лежат с 18.08.2026; текущая — 0.10.2 для Windows x64 и macOS
 > на Apple Silicon. К каждой приложены `SHA256SUMS` и
 > `REPORT.md` — измерение, которое ядро прошло перед публикацией. С 21.09.2026
 > приложение, ядро и образ диска для macOS подписаны Developer ID и
@@ -70,7 +70,7 @@ macOS-фреймворк, снимает карантинный флаг, кот
 стартует**. Если напечаталась версия, ядро установлено:
 
 ```
-installed XiumBrowser 158.0.8127.89
+installed XiumBrowser 159.0.8154.59
   /Users/you/Library/Application Support/XiumBrowser/core.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser
 ```
 
