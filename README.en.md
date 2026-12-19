@@ -10,6 +10,18 @@
 
 > XiumBrowser is an open-source edition maintained by one person: non-commercial and not for profit. No paid tier, no per-profile pricing, no telemetry; the source and the build of every release are public in this repository.
 
+## Upstream and improvements
+
+XiumBrowser is a derivative of [Fury Browser](https://github.com/furyteamtop/fury-antidetect-browser) (by Bogdan Shapovalov and the Fury authors, AGPL-3.0-or-later). Many thanks to the upstream team. Fury's copyright and license notices are kept in [NOTICE](NOTICE) and [LICENSE](LICENSE); this project is not affiliated with or endorsed by the upstream team. Main improvements over upstream:
+
+- Localization: Simplified Chinese UI and docs, with an English README alongside
+- Independent branding and endpoints: fully renamed; update checks, core downloads and the team server point at this project's own release source
+- In-app updates: checked at launch and periodically, with release notes in a dialog; install and restart, remind later, or skip this version
+- Build and release: the core and the client are built in segments on GitHub Actions, signed and notarized; every release ships a full source archive and SHA256SUMS
+- Proxies: chained proxies can put a Mihomo node in front of an HTTP / SOCKS5 exit, with one shared entry process across profiles; saved chain routes can be picked directly while editing a profile
+- Projects and backup: export all projects at once and bulk-import from a folder
+- Stability and messages: render crashes explain the cause in the window; login rejections show a message per error code
+
 ## Features
 
 | Feature | Details |
