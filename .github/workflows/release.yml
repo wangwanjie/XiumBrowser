@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       core_run_id:
-        description: "取哪次 core build 运行的内核包（run id），留空自动找最近一次编完的"
+        description: "取哪次 core build 运行的内核包（run id，可逗号分隔多个，按平台取第一个有包的），留空自动找最近一次编完的"
         type: string
         default: ""
       server:

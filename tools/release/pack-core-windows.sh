@@ -67,7 +67,7 @@ fi
 files=(
   chrome.exe chrome_proxy.exe chrome_pwa_launcher.exe notification_helper.exe
   chrome.dll chrome_elf.dll chrome_wer.dll
-  d3dcompiler_47.dll dxcompiler.dll dxil.dll
+  d3dcompiler_47.dll dxcompiler.dll
   libEGL.dll libGLESv2.dll vk_swiftshader.dll vulkan-1.dll vk_swiftshader_icd.json
   eventlog_provider.dll
   msvcp140.dll msvcp140_atomic_wait.dll vccorlib140.dll vcruntime140.dll vcruntime140_1.dll
@@ -113,6 +113,17 @@ if [ ! -f "$manifest" ]; then
   exit 1
 fi
 files+=("$manifest")
+
+# XiumBrowser：dxil.dll 改为可选。Chromium 159 的 chrome.release 只列 dxcompiler.dll
+# （DXC 已内置验证器），干净的构建目录里不再生成 dxil.dll；旧版本地构建里的那份是
+# 增量构建目录残留。存在时照旧打进包，缺失不再中断打包。
+for f in dxil.dll; do
+  if [ -f "$f" ]; then
+    files+=("$f")
+  else
+    echo "== optional, not in build output: $f"
+  fi
+done
 
 missing=0
 for f in "${files[@]}"; do

@@ -4,7 +4,9 @@
 # 发版时取内核包：从 core-build.yml 某次运行的 artifact（core-macos-arm64 等）下载，
 # 改成本次发布的版本号放进输出目录。内核编一次要一两天，发版不等它，复用最近编好的。
 #
-# 用法：collect-core.sh <run-id|空> <发布版本号> <输出目录>
+# 用法：collect-core.sh <run-id[,run-id...]|空> <发布版本号> <输出目录>
+#   可给多个 run id（逗号分隔），每个平台取第一个带该平台内核包的运行，
+#   便于某个平台单独重编后与其他平台的旧运行组合发版。
 #   run-id 为空时，从最近的 core build 运行里找第一个带内核包的（优先三个平台齐全的）。
 #
 # 一个都找不到时不失败：release 不带内核包，Agent 会从更早的 release 里找内核
@@ -53,17 +55,26 @@ if [ -z "${run_id}" ]; then
   exit 0
 fi
 
+IFS=',' read -r -a run_ids <<< "${run_id}"
 echo "==> 内核来自 core build 运行 ${run_id}"
-summary "### 内核包来自 [core build ${run_id}](https://github.com/${repo}/actions/runs/${run_id})"
+summary "### 内核包来自 core build 运行 ${run_id}"
 tmp="$(mktemp -d)"
-have="$(artifacts_of "${run_id}")"
 for asset in "${assets[@]}"; do
-  if ! grep -qx "core-${asset}" <<< "${have}"; then
-    echo "!! 运行 ${run_id} 没有 core-${asset}"
+  # 按给出的顺序找第一个带该平台内核包的运行
+  src=""
+  for id in "${run_ids[@]}"; do
+    if artifacts_of "${id}" | grep -qx "core-${asset}"; then
+      src="${id}"
+      break
+    fi
+  done
+  if [ -z "${src}" ]; then
+    echo "!! 运行 ${run_id} 都没有 core-${asset}"
     summary "- ${asset}：缺失"
     continue
   fi
-  gh run download "${run_id}" -R "${repo}" -n "core-${asset}" -D "${tmp}/${asset}"
+  echo "==> ${asset} 取自运行 ${src}"
+  gh run download "${src}" -R "${repo}" -n "core-${asset}" -D "${tmp}/${asset}"
   pkg="$(ls "${tmp}/${asset}"/xiumbrowser-core-*-"${asset}".tar.xz | head -1)"
   name="xiumbrowser-core-${version}-${asset}.tar.xz"
   mv "${pkg}" "${out}/${name}"
