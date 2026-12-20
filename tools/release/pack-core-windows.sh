@@ -147,5 +147,8 @@ du -sh "$here/dist-core/XiumBrowser" | cut -f1
 
 echo "== packing"
 mkdir -p "$dist"
-tar -cJf "$dist/xiumbrowser-core-windows.tar.xz" -C "$here/dist-core" XiumBrowser
+# XiumBrowser：归档写到标准输出再重定向。CI 上 DIST 是 RUNNER_TEMP（D:\a\_temp\...），
+# Git Bash 的 GNU tar 会把 -f 参数里的「D:」当成远程主机名（rmt），报
+# "Cannot connect to D: resolve failed"。用 -f - 不经过 tar 的文件名解析。
+tar -cJf - -C "$here/dist-core" XiumBrowser > "$dist/xiumbrowser-core-windows.tar.xz"
 ls -la "$dist/xiumbrowser-core-windows.tar.xz" | awk '{printf "   %.0f MB\n", $5/1000000}'
