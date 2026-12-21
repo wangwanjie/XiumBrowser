@@ -231,7 +231,7 @@ fn tag_from_release_url(url: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+mod page_tests {
     use super::tag_from_release_url;
 
     #[test]
