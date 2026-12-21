@@ -844,7 +844,7 @@ button.rowMore,
 @keyframes inspectorIn {
   from {
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(24px);
   }
 }
 
@@ -855,7 +855,7 @@ button.rowMore,
 @keyframes inspectorInRtl {
   from {
     opacity: 0;
-    transform: translateX(-12px);
+    transform: translateX(-24px);
   }
 }
 
@@ -968,17 +968,26 @@ button.rowMore,
   animation-name: popInUp;
 }
 
+/* 菜单从触发点"长"出来：位移 + 轻微缩放，原点贴着触发按钮一侧。 */
+.pop {
+  transform-origin: top center;
+}
+
+.pop.up {
+  transform-origin: bottom center;
+}
+
 @keyframes popIn {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(-6px) scale(0.96);
   }
 }
 
 @keyframes popInUp {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px) scale(0.96);
   }
 }
 

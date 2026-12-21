@@ -668,7 +668,7 @@ const ProfileRow = memo(function ProfileRow({
   // 使用状态：与操作列、筛选计数、批量栏同源（profileState）。
   const presence = (() => {
     if (state.presence === "pending") {
-      return <span className="state free">{t(state.pending === "stop" ? "row.closing" : "row.opening")}</span>;
+      return <span className="state free pending">{t(state.pending === "stop" ? "row.closing" : "row.opening")}</span>;
     }
     if (open) {
       return <span className="state mineLock">{t("row.openHere")}</span>;

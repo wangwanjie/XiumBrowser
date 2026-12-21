@@ -14,6 +14,8 @@ import "./styles/workspace.css";
 import "./styles/flows.css";
 // 环境编辑器与导入（R5）。
 import "./styles/editor.css";
+// 动效层（过渡、进入动画、视图切换），最后加载以覆盖前面的静态规则。
+import "./styles/motion.css";
 
 async function boot() {
   // 开发期验收：`vite dev` 下地址带 ?mock 且不在 Tauri 内时，先装上模拟层（见 dev/tauriMock.ts）。

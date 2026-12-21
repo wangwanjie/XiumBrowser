@@ -19,6 +19,7 @@ import { Enrol } from "./components/Enrol";
 import { Signup } from "./components/Signup";
 import { Sidebar, type View } from "./components/Sidebar";
 import { useTheme } from "./theme";
+import { withViewTransition } from "./motion";
 import { exitSharing } from "./consistency";
 import { proxyActionKey } from "./proxyAction";
 import { TitleRow } from "./components/workspace/TitleRow";
@@ -187,7 +188,17 @@ export function App() {
   }, [data.sessionKey]);
   const [warmFor, setWarmFor] = useState<Profile[] | null>(null);
   const { mirror, setMirror, setMirrorNote } = activity;
-  const [view, setView] = useState<View>("profiles");
+  const [view, setViewNow] = useState<View>("profiles");
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
+  // 切换页面时走 View Transitions：主内容区旧页淡出、新页上浮淡入（见 motion.ts / motion.css）。
+  // 点击当前所在页面不触发过渡，避免无意义的闪动。
+  const setView = useCallback((next: View) => {
+    if (next === viewRef.current) {
+      return;
+    }
+    withViewTransition(() => setViewNow(next));
+  }, []);
   const [openOnly, setOpenOnly] = useState(false);
   // 导航形态（docs/27a 空间预算）：宽窗口记住用户的折叠选择；窄窗口默认窄栏，展开时覆盖。
   const windowWidth = useWindowWidth();

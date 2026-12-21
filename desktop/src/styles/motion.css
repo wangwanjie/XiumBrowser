@@ -1,0 +1,291 @@
+/* 动效层：在所有样式之后加载，只补"过程"，不改布局与配色。
+ *
+ * 原则（docs/27a §6 延伸）：
+ *  - 只动画 transform、opacity、颜色与阴影，避免触发重排；
+ *  - 进入用减速曲线，按下用短反馈，小元素才允许轻微回弹；
+ *  - 系统开启"减少动态效果"时，tokens.css 已把所有动画与过渡压到 0.01ms，
+ *    视图切换的 View Transitions 也在 motion.ts 里直接跳过。 */
+
+/* ---- 按钮：悬停颜色渐变，按下轻微下沉 --------------------------------- */
+
+button,
+.linky {
+  transition:
+    background-color var(--dur-swap) var(--ease-feedback),
+    border-color var(--dur-swap) var(--ease-feedback),
+    color var(--dur-swap) var(--ease-feedback),
+    box-shadow var(--dur-swap) var(--ease-feedback),
+    opacity var(--dur-swap) var(--ease-feedback),
+    transform var(--dur-press) var(--ease-feedback);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* 宽按钮（导航、下拉框、页签、菜单项）缩放同样比例会"缩"得太明显，改为极轻的下沉。 */
+.nav:active:not(:disabled),
+button.selectBtn:active:not(:disabled),
+.tab:active:not(:disabled),
+.tabs button:active:not(:disabled),
+.paletteRow:active:not(:disabled),
+.menuItem:active:not(:disabled),
+.login button:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* 主按钮悬停：浮起一层同色光晕，提示"这里是主要动作"。 */
+button.primary:hover:not(:disabled) {
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--action-bg) 70%, transparent);
+}
+
+button.primary:active:not(:disabled) {
+  box-shadow: 0 1px 4px -1px color-mix(in srgb, var(--action-bg) 60%, transparent);
+}
+
+/* 图标按钮：图标本身在悬停时轻微放大，按下时回落。 */
+button.icon svg {
+  transition: transform var(--dur-swap) var(--ease-spring);
+}
+
+button.icon:hover:not(:disabled) svg {
+  transform: scale(1.1);
+}
+
+button.icon:active:not(:disabled) svg {
+  transform: scale(0.92);
+}
+
+/* ---- 导航 -------------------------------------------------------------- */
+
+.nav svg {
+  transition: transform var(--dur-swap) var(--ease-spring), color var(--dur-swap) var(--ease-feedback);
+}
+
+.nav:hover:not(:disabled):not(.active) svg {
+  transform: scale(1.08);
+}
+
+/* 当前位置的强调条：切换时从中间伸展出来。 */
+.nav.active::before {
+  animation: navMark var(--dur-panel-in) var(--ease-spring);
+  transform-origin: center;
+}
+
+@keyframes navMark {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+}
+
+.sidebar .sectionToggle svg,
+.groupChevron {
+  transition: transform var(--dur-swap) var(--ease-out-soft);
+}
+
+/* ---- 页签与分段控件 ---------------------------------------------------- */
+
+.tab,
+.tabs button {
+  transition:
+    color var(--dur-swap) var(--ease-feedback),
+    border-color var(--dur-swap) var(--ease-feedback),
+    transform var(--dur-press) var(--ease-feedback);
+}
+
+.segmented button[aria-pressed="true"] {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  animation: segIn var(--dur-swap) var(--ease-out-soft);
+}
+
+@keyframes segIn {
+  from {
+    opacity: 0.6;
+    transform: scale(0.94);
+  }
+}
+
+/* ---- 输入控件 ---------------------------------------------------------- */
+
+input,
+select,
+textarea,
+button.selectBtn {
+  transition:
+    border-color var(--dur-swap) var(--ease-feedback),
+    box-shadow var(--dur-swap) var(--ease-feedback),
+    background-color var(--dur-swap) var(--ease-feedback);
+}
+
+/* 聚焦时在边框外渐显一圈柔和光环，比单纯换边框色更容易看出焦点落在哪。 */
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent);
+}
+
+/* 下拉框的箭头随展开平滑翻转。 */
+button.selectBtn::after {
+  transition: transform var(--dur-menu-in) var(--ease-out-soft);
+}
+
+/* 勾选时轻轻弹一下。 */
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  animation: checkPop var(--dur-swap) var(--ease-spring);
+}
+
+@keyframes checkPop {
+  from {
+    transform: scale(0.8);
+  }
+}
+
+/* ---- 表格与列表 -------------------------------------------------------- */
+
+/* 行悬停、勾选的底色渐变，鼠标扫过列表时更顺滑。 */
+.grid td {
+  transition: background-color var(--dur-swap) var(--ease-feedback);
+}
+
+.paletteRow,
+.selectOption,
+.menuItem {
+  transition: background-color var(--dur-press) var(--ease-feedback), color var(--dur-press) var(--ease-feedback),
+    transform var(--dur-press) var(--ease-feedback);
+}
+
+/* ---- 状态点 ------------------------------------------------------------ */
+
+/* 本机正在运行：状态点外扩一圈呼吸光晕。 */
+.state.mineLock::before {
+  animation: statePulse 2.4s var(--ease-out-soft) infinite;
+}
+
+@keyframes statePulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+/* 正在打开 / 关闭：状态点闪烁，表示仍在进行。 */
+.state.pending::before {
+  animation: statePending 1s ease-in-out infinite;
+}
+
+@keyframes statePending {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+}
+
+/* ---- 对话框与命令面板 -------------------------------------------------- */
+
+.scrim {
+  animation: fadeIn var(--dur-modal) var(--ease-out-soft);
+}
+
+.scrim > .modal,
+.scrim > .palette {
+  animation: modalIn var(--dur-modal) var(--ease-out-soft);
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+/* ---- 浮层、下拉与日历 -------------------------------------------------- */
+
+.selectPop {
+  animation: selectIn var(--dur-menu-in) var(--ease-out-soft);
+}
+
+@keyframes selectIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* ---- 检查器与侧栏抽屉：换用更柔和的减速曲线 --------------------------- */
+
+.inspector.side,
+.inspector.overlay,
+.sidebar.overlay {
+  animation-timing-function: var(--ease-out-soft);
+}
+
+/* ---- 提示条 ------------------------------------------------------------ */
+
+.notice {
+  animation: noticeIn var(--dur-panel-in) var(--ease-out-soft);
+}
+
+@keyframes noticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* ---- 登录与引导页 ------------------------------------------------------ */
+
+.login {
+  animation: modalIn 360ms var(--ease-out-soft);
+}
+
+/* ---- 视图切换（View Transitions，见 src/motion.ts）--------------------- */
+
+/* 只让主内容区参与切换：侧栏保持不动，右侧旧页淡出、新页上浮淡入。 */
+.main {
+  view-transition-name: xb-main;
+}
+
+::view-transition-group(xb-main) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(xb-main) {
+  animation: viewOut calc(var(--dur-view) * 0.5) var(--ease-exit) both;
+}
+
+::view-transition-new(xb-main) {
+  animation: viewIn var(--dur-view) var(--ease-out-soft) both;
+}
+
+@keyframes viewOut {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes viewIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* ---- 减少动态效果 ------------------------------------------------------ */
+
+/* 循环动画在 tokens.css 中已被压成一次；这里把按下缩放与光晕也一并关掉。 */
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled),
+  button.icon:hover:not(:disabled) svg,
+  .nav:hover:not(:disabled):not(.active) svg {
+    transform: none;
+  }
+  .state.mineLock::before,
+  .state.pending::before {
+    animation: none;
+  }
+}
