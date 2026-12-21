@@ -55,6 +55,25 @@ Windows 实测源码包解包 6.5 分钟（62.5 万个文件）、源码树 15 G
 可选 `sccache`：用 GitHub Actions 缓存作后端。缓存每个仓库只有 10 GB，一次全量构建的编译结果
 远大于此，只能命中一部分，默认关闭。
 
+首次 159 正式构建（2026-12-19 至 21）的实际段数：macOS arm64 4 段、macOS x86_64 6 段、
+Windows x64 3 段，比上面的估算多，每段约 5 小时。
+
+### 续编（resume_run_id）
+
+某个平台编完了却在收集产物或打包时失败，不必从源码包重编。v0.10.2 的 Windows 内核就因此
+重编了两轮（先是缺 `dxil.dll`，后是 GNU tar 把 `D:\` 当成远程主机），每轮约 15 小时。
+
+- 编完但收集或上传产物失败时，该段会把编好的源码树打包成 `core-state-<平台>` 上传；
+  没编完就失败时，保留的是上一段的接力状态。
+- 接力状态只在编完时删除，失败的运行保留 3 天（artifact retention）。
+- 修好打包或签名脚本、推送后：Actions → core build → Run workflow，`platforms` 只填失败的
+  平台，`resume_run_id` 填失败的那次 run id。第 1 段跳过「下载源码包、打补丁、gn gen」，
+  直接解包状态续编；编完时失败的情况下 ninja 无事可做，大约半小时进入收集产物。
+- 状态里是已经打过补丁的源码树和 out 目录，只适合修打包、签名、上传类问题。补丁、
+  gn 参数或 Chromium 版本变了，要留空 `resume_run_id` 从头编。
+- 只重编了部分平台时，发版的 `core_run_id` 可以逗号分隔多个 run id，按平台取第一个有包的，
+  例如 `<Windows 新 run>,<macOS 旧 run>`。
+
 ## 2. 客户端发版
 
 `release.yml` 构建 macOS arm64（macos-15）、macOS x86_64（macos-15-intel）、Windows x64（windows-2022），

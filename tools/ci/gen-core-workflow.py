@@ -52,6 +52,10 @@ on:
       ninja_jobs:
         type: string
         default: ""
+      resume_run_id:
+        description: "从这次 core build 运行留下的接力状态（core-state-<target>）续编；留空从源码包开始"
+        type: string
+        default: ""
     outputs:
       finished:
         description: "是否编完（true 时 core-product-<target> artifact 可用）"
@@ -154,11 +158,49 @@ STAGE = """\
           overwrite: true
           if-no-files-found: error
 
+      # 编完了但收集或上传产物失败（打包脚本问题）：把编好的源码树存成接力状态，
+      # 修好脚本后用 resume_run_id 续编，ninja 无事可做，直接进入收集产物，不必重编
+      - name: 收尾失败时保存编好的源码树
+        id: save_on_failure
+        if: failure() && steps.build.outputs.finished == 'true'
+        run: |
+          rm -rf "${{RUNNER_TEMP}}/product"
+          tools/ci/core-relay.sh pack "${{XIUM_TARGET}}" "${{STATE_DIR}}"
+
+      - name: 上传编好的源码树
+        if: failure() && steps.save_on_failure.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-state-${{{{ inputs.target }}}}
+          path: ${{{{ env.STATE_DIR }}}}/state.tar.zst.*
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
+
 """
 
 PREPARE = """\
       - name: 下载源码包、补工具链、打补丁、gn gen
+        if: inputs.resume_run_id == ''
         run: tools/ci/core-relay.sh prepare "${XIUM_TARGET}" "${{ inputs.chromium_version }}"
+
+      # 续编：取指定运行留下的接力状态。状态里是已打过补丁的源码树和 out 目录，
+      # 只适合修打包 / 签名脚本后重跑；补丁或 gn 参数改了要从源码包重新开始。
+      - name: 续编：下载指定运行的接力状态
+        if: inputs.resume_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: core-state-${{ inputs.target }}
+          path: ${{ env.STATE_DIR }}
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: 续编：解包源码树
+        if: inputs.resume_run_id != ''
+        run: |
+          tools/ci/core-relay.sh unpack "${XIUM_TARGET}" "${STATE_DIR}"
+          df -h .
 """
 
 RESTORE = """\
@@ -205,8 +247,9 @@ RESULT = """\
             exit 1
           fi
 
+      # 只在编完时删除；没编完或失败时保留（retention 3 天），供 resume_run_id 续编
       - name: 删除接力状态 artifact（几十 GB，留着只占配额）
-        if: always()
+        if: always() && steps.check.outputs.finished == 'true'
         env:
           GH_TOKEN: ${{{{ github.token }}}}
         run: |

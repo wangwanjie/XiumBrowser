@@ -53,6 +53,10 @@ on:
         description: "用 sccache（GitHub Actions 缓存，仓库上限 10 GB，只能命中一部分）"
         type: boolean
         default: false
+      resume_run_id:
+        description: "续编：取这次 core build 运行留下的接力状态（保留 3 天），只适合修打包/签名脚本后重跑；补丁变了要留空从头编"
+        type: string
+        default: ""
   # 测试用：推送 ci/core-* 分支时以短预算跑一遍（只为验证接力机制），合并到 main 前删除
   push:
     branches: ["ci/core-**"]
@@ -83,6 +87,7 @@ jobs:
           IN_VERSION: ${{ inputs.version }}
           IN_PLATFORMS: ${{ inputs.platforms }}
           IN_BUDGET: ${{ inputs.budget_minutes }}
+          IN_RESUME: ${{ inputs.resume_run_id }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -129,6 +134,9 @@ jobs:
             echo "- 发布版本号：\`${version}\`"
             echo "- 平台：\`${platforms}\`"
             echo "- 每段编译预算：${budget} 分钟"
+            if [ -n "${IN_RESUME}" ]; then
+              echo "- 续编自运行：[${IN_RESUME}](https://github.com/${GITHUB_REPOSITORY}/actions/runs/${IN_RESUME})"
+            fi
           } >> "${GITHUB_STEP_SUMMARY}"
           # 源码包存在才继续，免得几个平台各自排队后才发现版本号写错
           url="https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${chromium}-lite.tar.xz"
@@ -148,6 +156,7 @@ jobs:
       tarball_flavor: ${{ inputs.tarball_flavor || 'lite' }}
       budget_minutes: ${{ fromJSON(needs.setup.outputs.budget) }}
       sccache: ${{ inputs.sccache == true }}
+      resume_run_id: ${{ inputs.resume_run_id || '' }}
 
   package:
     name: package ${{ matrix.target }}
