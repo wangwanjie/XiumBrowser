@@ -94,29 +94,63 @@ const RELEASES: &str =
 /// 换密钥时两处一起改；签名由 tools/release/sign-core-asset.sh 生成。
 const CORE_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5QzQyNUU5NzExNTM3RDgKUldUWU54Vng2U1hFcWNNRVhDSnBDVEdBdGd5VVZwK3JwMy8zUFVTQ1dYaVJCMjZYUjZpbHhHd2MK";
 
+/// The web page, not the API: GitHub answers it with a redirect to the newest
+/// release's tag, and it is not counted against the API's limit.
+// XiumBrowser：与 RELEASES 同一个仓库
+const LATEST_PAGE: &str = "https://github.com/wangwanjie/XiumBrowser/releases/latest";
+const DOWNLOAD_BASE: &str = "https://github.com/wangwanjie/XiumBrowser/releases/download";
+
+const AGENT_UA: &str = concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION"));
+
 /// The newest core asset for this platform: its name, download URL, and the
 /// URL of its detached minisign signature (`<name>.sig` in the same release).
 ///
-/// `/releases/latest` is deliberately not used: it excludes pre-releases, and
-/// every release this project has made so far is one. Asking for the list and
-/// taking the first entry gets the newest either way.
+/// The API first, because it sees every release and its real asset names. It
+/// allows 60 unauthenticated requests an hour per IP, and a shared proxy or VPN
+/// exit spends that on everybody behind it: a user in upstream #71 (19.12.2026)
+/// got 403 through every proxy mode they tried. When the API refuses, the
+/// release page still answers, so the name is built from the tag it redirects to.
 async fn newest_asset(client: &reqwest::Client) -> Result<(String, String, String)> {
-    let releases: serde_json::Value = client
+    let api_err = match newest_asset_api(client).await {
+        Ok(found) => return Ok(found),
+        Err(e) => e,
+    };
+    tracing::warn!(error = %format!("{api_err:#}"), "release list refused; trying the releases page");
+    match newest_asset_page(client).await {
+        Ok(found) => Ok(found),
+        Err(page_err) => Err(page_err.context(format!(
+            "{api_err:#}; the releases page did not help either"
+        ))),
+    }
+}
+
+/// `/releases/latest` is deliberately not used here: it excludes pre-releases.
+/// Asking for the list and taking the first entry gets the newest either way.
+async fn newest_asset_api(client: &reqwest::Client) -> Result<(String, String, String)> {
+    let response = client
         .get(RELEASES)
         // GitHub rejects requests with no user agent. Naming the product and
         // version rather than pretending to be a browser: this request is the
         // agent asking for its own updates, and saying so is honest and also
         // what makes a rate-limit complaint traceable to us.
-        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", AGENT_UA)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .context("asking GitHub for the release list")?
-        .error_for_status()
-        .context("GitHub refused the release list")?
-        .json()
-        .await
-        .context("reading the release list")?;
+        .context("asking GitHub for the release list")?;
+    let status = response.status();
+    if !status.is_success() {
+        // GitHub says why in the body ("API rate limit exceeded for ..."); the
+        // bare status alone left #71 guessing at proxies.
+        let body = response.text().await.unwrap_or_default();
+        let why = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("message")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        anyhow::bail!("GitHub refused the release list: {status} {why}");
+    }
+    let releases: serde_json::Value =
+        response.json().await.context("reading the release list")?;
 
     let infix = asset_infix();
     let assets = releases
@@ -164,6 +198,75 @@ async fn newest_asset(client: &reqwest::Client) -> Result<(String, String, Strin
     )
 }
 
+/// The newest release's tag from where `/releases/latest` redirects, and the
+/// core's URL built from it the way package.sh names it.
+///
+/// HEAD, so the page itself is not fetched. Only the Latest release is seen this
+/// way, which is fine: every release since 0.2.23 is marked Latest when cut.
+async fn newest_asset_page(client: &reqwest::Client) -> Result<(String, String, String)> {
+    let response = client
+        .head(LATEST_PAGE)
+        .header("User-Agent", AGENT_UA)
+        .send()
+        .await
+        .context("asking GitHub for the latest release page")?
+        .error_for_status()
+        .context("GitHub refused the latest release page")?;
+    let tag = tag_from_release_url(response.url().as_str()).with_context(|| {
+        format!("the latest release page went to {}, not to a release", response.url())
+    })?;
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let name = format!("xiumbrowser-core-{version}-{}.tar.xz", asset_infix());
+    let url = format!("{DOWNLOAD_BASE}/{tag}/{name}");
+    // 签名与内核包同在一个 release，名字固定为 `<内核包>.sig`；拿不到签名时 run() 会拒绝安装
+    let sig_url = format!("{url}.sig");
+    Ok((name, url, sig_url))
+}
+
+/// `https://github.com/o/r/releases/tag/v0.10.2` -> `v0.10.2`.
+fn tag_from_release_url(url: &str) -> Option<&str> {
+    let tag = url.split("/releases/tag/").nth(1)?;
+    let tag = tag.split(['?', '#', '/']).next()?;
+    (!tag.is_empty()).then_some(tag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tag_from_release_url;
+
+    #[test]
+    fn tag_from_redirect() {
+        assert_eq!(
+            tag_from_release_url(
+                "https://github.com/wangwanjie/XiumBrowser/releases/tag/v0.10.2"
+            ),
+            Some("v0.10.2")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/o/r/releases/tag/v1.2.3?x=1"),
+            Some("v1.2.3")
+        );
+        assert_eq!(tag_from_release_url("https://github.com/o/r/releases"), None);
+        assert_eq!(tag_from_release_url("https://github.com/o/r/releases/tag/"), None);
+    }
+
+    /// Network, so not in the normal run: `cargo test -- --ignored page_fallback`.
+    #[tokio::test]
+    #[ignore]
+    async fn page_fallback_finds_a_real_asset() {
+        let client = reqwest::Client::new();
+        let (name, url, _sig) = super::newest_asset_page(&client).await.unwrap();
+        eprintln!("{name} {url}");
+        let r = client
+            .head(&url)
+            .header("User-Agent", super::AGENT_UA)
+            .send()
+            .await
+            .unwrap();
+        assert!(r.status().is_success(), "{} for {url}", r.status());
+    }
+}
+
 /// Download the newest core for this platform and install it.
 ///
 /// Spawned rather than awaited by the caller: 134 MB is minutes, and an IPC
@@ -206,7 +309,7 @@ async fn run(shared: &Shared) -> Result<PathBuf> {
     // 先取签名：签名都拿不到就没必要下载 100 多 MB
     let signature = client
         .get(&sig_url)
-        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", AGENT_UA)
         .send()
         .await
         .context("fetching the core's signature")?
@@ -218,7 +321,7 @@ async fn run(shared: &Shared) -> Result<PathBuf> {
 
     let mut response = client
         .get(&url)
-        .header("User-Agent", concat!("xiumbrowser-agent/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", AGENT_UA)
         .send()
         .await
         .context("starting the download")?
