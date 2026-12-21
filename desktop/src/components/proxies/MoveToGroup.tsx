@@ -6,6 +6,7 @@ import type { LocalProxy } from "../../api";
 import { useI18n } from "../../i18n";
 import { planGroupMove, type GroupTarget } from "../../proxyAssets";
 import { useInitialFocus, useOverlayLayer } from "../../workspace/overlay";
+import { Scrim } from "../Scrim";
 
 /** 移入分组（用户补充需求）：选中的节点移到已有分组、新建分组，或移出分组。
  *
@@ -50,7 +51,7 @@ export function MoveToGroup({
   const plan = useMemo(() => (target ? planGroupMove(chosen, target, rows, lockOf, () => "\u0000preview") : null), [target, chosen, rows, lockOf]);
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className="modal" style={{ height: "auto", maxHeight: "88vh", width: 460 }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modalHead">
           <h2 id={titleId}>{t("pxa.moveTitle", { n: chosen.length })}</h2>
@@ -109,6 +110,6 @@ export function MoveToGroup({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

@@ -16,6 +16,7 @@ import { watchAutomationJob } from "../hooks/automationWatch";
 import { profileKey } from "../profileActions";
 import { applyJob, redactLines, takeRunFocus, targetNames } from "../workspace/automationRuns";
 import { redactText } from "../redact";
+import { Scrim } from "./Scrim";
 
 export function AutomationsView({
   profiles,
@@ -652,7 +653,7 @@ export function AutomationsView({
 
       {/* Docs Modal */}
       {viewingDocs && (
-        <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && setViewingDocs(null)}>
+        <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && setViewingDocs(null)}>
           <div
             className="modal"
             style={{ width: "min(640px, 94vw)", height: "auto", maxHeight: "80vh" }}
@@ -689,7 +690,7 @@ export function AutomationsView({
               <button className="primary" onClick={() => setViewingDocs(null)}>{t("ui.close")}</button>
             </div>
           </div>
-        </div>
+        </Scrim>
       )}
 
       {/* Action Logs Modal */}
@@ -704,7 +705,7 @@ export function AutomationsView({
           (matchingJobs.length > 0 ? matchingJobs[matchingJobs.length - 1] : null);
 
         return (
-          <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && setViewingLogs(null)}>
+          <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && setViewingLogs(null)}>
             <div
               className="modal"
               style={{
@@ -936,7 +937,7 @@ export function AutomationsView({
                 </div>
               </div>
             </div>
-          </div>
+          </Scrim>
         );
       })()}
     </div>

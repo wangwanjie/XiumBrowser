@@ -21,6 +21,7 @@ import {
 import { useDraftCheck } from "../hooks/useDraftCheck";
 import { WireGuardConf } from "./WireGuardConf";
 import { MihomoNodeField } from "./MihomoNodeField";
+import { Scrim } from "./Scrim";
 
 const KINDS = ["socks5", "http", "https", "wireguard", "mihomo"] as const;
 
@@ -157,7 +158,7 @@ export function ProxyForm({
   }, [recheck]);
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{locked ? t("px.view") : editing ? t("px.edit") : t("px.new")}</h2>
@@ -362,6 +363,6 @@ export function ProxyForm({
           </button>}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

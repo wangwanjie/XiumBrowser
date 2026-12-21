@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type Extension, type ExtensionPackage, type Profile, type Usage } from "../api";
 import { useI18n } from "../i18n";
 import { keyNote, PackageButtons, packageError } from "./ExtensionPackage";
+import { Scrim } from "./Scrim";
 
 /** Extensions in one profile, and how much disk the profile takes.
  *
@@ -79,7 +80,7 @@ export function Extensions({
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("ext.title", { name: profile.name })}</h2>
@@ -193,7 +194,7 @@ export function Extensions({
           <button onClick={onClose}>{t("ui.close")}</button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api, type MihomoRead } from "../api";
 import { useI18n } from "../i18n";
 import { defaultGroupName, newGroupId } from "../proxyGroups";
+import { Scrim } from "./Scrim";
 
 /** Mihomo nodes from a subscription (issue #60): an address, or the text
  *  itself pasted (a Clash config, a base64 list, share links).
@@ -98,7 +99,7 @@ export function MihomoImport({ origin, onClose, onSaved }: { origin?: "local" | 
     });
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("mh.importTitle")}</h2>
@@ -191,6 +192,6 @@ export function MihomoImport({ origin, onClose, onSaved }: { origin?: "local" | 
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

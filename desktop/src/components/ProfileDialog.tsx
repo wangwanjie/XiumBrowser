@@ -18,6 +18,7 @@ import { FingerprintOverview } from "./editor/FingerprintOverview";
 import { GeneralSection, NameField, PlaceFields } from "./editor/GeneralSection";
 import { AdvancedSection, MachineSection } from "./editor/MachineSection";
 import { NetworkSection } from "./editor/NetworkSection";
+import { Scrim } from "./Scrim";
 
 export type Tab = LegacyTab;
 // CsvImport 等仍从这里取本机系统判断。
@@ -197,7 +198,7 @@ export function ProfileDialog({
   );
 
   return (
-    <div className="scrim editorScrim" onMouseDown={(e) => e.target === e.currentTarget && requestClose()}>
+    <Scrim className="scrim editorScrim" onMouseDown={(e) => e.target === e.currentTarget && requestClose()}>
       <div
         ref={modalRef}
         className={`modal editor ${mode} ${layout}`}
@@ -294,7 +295,7 @@ export function ProfileDialog({
         </div>
 
         {sheet && (
-          <div className="scrim sheetScrim" onMouseDown={(e) => e.target === e.currentTarget && setSheet(false)}>
+          <Scrim className="scrim sheetScrim" onMouseDown={(e) => e.target === e.currentTarget && setSheet(false)}>
             <aside className="editorSheet" role="dialog" aria-modal="true" aria-label={t("pe5.changes")}>
               <div className="row sheetHead">
                 <div className="spacer" />
@@ -305,7 +306,7 @@ export function ProfileDialog({
               {summary}
               <FingerprintOverview ed={ed} />
             </aside>
-          </div>
+          </Scrim>
         )}
 
         {leaving && (
@@ -323,6 +324,6 @@ export function ProfileDialog({
           />
         )}
       </div>
-    </div>
+    </Scrim>
   );
 }

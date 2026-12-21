@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api, type Profile } from "../api";
 import { useI18n } from "../i18n";
 import { parseCookieCell } from "../csv";
+import { Scrim } from "./Scrim";
 
 /** Cookies in and out of one profile.
  *
@@ -43,7 +44,7 @@ export function Cookies({
   const ready = text.trim() !== "" && parsed() !== null;
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("ck.title", { name: profile.name })}</h2>
@@ -132,6 +133,6 @@ export function Cookies({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

@@ -17,6 +17,7 @@ import {
   type MergePlan,
   type ProxyGroupView,
 } from "../proxyGroups";
+import { Scrim } from "./Scrim";
 
 /** 分组表头：一整行横跨表格。折叠、勾选本组、检测本组、更新订阅、改名、删除。 */
 export function ProxyGroupHeader({
@@ -235,7 +236,7 @@ export function SubscriptionUpdate({
   const goneImpact = plan ? impactOf(plan.gone) : null;
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("pg.updateTitle", { name: group.name ?? "" })}</h2>
@@ -336,7 +337,7 @@ export function SubscriptionUpdate({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

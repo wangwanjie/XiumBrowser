@@ -14,6 +14,7 @@ import {
   type Translate,
 } from "../proxyDiagnostics";
 import { redactText } from "../redact";
+import { Scrim } from "./Scrim";
 
 /** What the world sees when this proxy is used, and — when it cannot be used —
  *  which step failed, in a sentence that names the fix.
@@ -81,7 +82,7 @@ export function NetworkReport({
   }, [targetKey, checkerUrl]);
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh", width: 560 }} role="dialog" aria-modal="true"
         aria-labelledby={titleId} aria-describedby={subtitleId}>
         <div className="modalHead">
@@ -116,7 +117,7 @@ export function NetworkReport({
           <button onClick={onClose}>{t("ui.close")}</button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

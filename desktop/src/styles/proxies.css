@@ -142,7 +142,8 @@
   box-shadow: inset -3px 0 0 var(--action-bg);
 }
 
-/* 代理页的对话框层：覆盖式检查器的遮罩是 z-index 25，对话框（含确认框）要在它之上。 */
+/* 代理页的对话框层：覆盖式检查器的遮罩是 z-index 25，对话框（含确认框）要在它之上。
+   对话框现已经 Scrim 组件挂到 <body> 下，.scrim 自身是 30；这一层保留给仍就地渲染的内容。 */
 .pxaLayer {
   position: relative;
   z-index: 30;

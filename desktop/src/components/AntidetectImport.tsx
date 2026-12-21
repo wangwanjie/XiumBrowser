@@ -9,6 +9,7 @@ import type { Activity } from "../hooks/useActivity";
 import { verdictsByName } from "../workspace/imports";
 import { BatchResult } from "./editor/BatchResult";
 import { Select } from "./Select";
+import { Scrim } from "./Scrim";
 
 /** Profiles and their cookies out of another anti-detect browser, through
  *  its own API (agent/src/import_antidetect/ says what is read and why).
@@ -235,7 +236,7 @@ export function AntidetectImport({
   const allShown = shown.length > 0 && shown.every((p) => picked.has(p.id));
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal importDialog" style={{ height: "auto", maxHeight: "90vh", width: "min(760px, 96vw)" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("gl.title", { vendor: spec.name })}</h2>
@@ -378,6 +379,6 @@ export function AntidetectImport({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

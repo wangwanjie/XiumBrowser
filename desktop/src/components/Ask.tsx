@@ -4,6 +4,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { isComposing, useOverlayLayer } from "../workspace/overlay";
+import { Scrim } from "./Scrim";
 
 interface Request {
   title: string;
@@ -59,7 +60,7 @@ export function useAsk(): {
   useOverlayLayer(request !== null, () => settle(null), { modal: true, element: () => formRef.current?.parentElement ?? null });
 
   const dialog = request ? (
-    <div
+    <Scrim
       className="scrim"
       onMouseDown={(e) => e.target === e.currentTarget && settle(null)}
     >
@@ -132,7 +133,7 @@ export function useAsk(): {
           </button>
         </div>
       </form>
-    </div>
+    </Scrim>
   ) : null;
 
   return { ask, dialog };

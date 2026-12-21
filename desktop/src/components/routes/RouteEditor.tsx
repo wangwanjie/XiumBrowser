@@ -17,6 +17,7 @@ import {
 import { forgetRouteReport, refreshRoutes, runRouteCheck, useRouteDirectory } from "../../routes/routeStore";
 import { Select } from "../Select";
 import { RouteCheckResult } from "./RouteCheckResult";
+import { Scrim } from "../Scrim";
 
 /** 自定义检测地址只显示主机名：路径与查询里可能带密钥，用户名口令更不能上屏。 */
 export function checkerHost(url: string): string | null {
@@ -199,7 +200,7 @@ export function RouteEditor({
   const checkerLabel = checker ? checkerHost(checker) ?? t("route.checkerCustom") : head?.checker_url_set && checkerMode === "custom" ? t("route.checkerSaved") : t("route.checkerDefault");
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className="modal routeEditor" style={{ height: "auto", maxHeight: "90vh", width: 560 }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modalHead">
           <h2 id={titleId}>{route ? t("route.editTitle") : t("route.newTitle")}</h2>
@@ -297,6 +298,6 @@ export function RouteEditor({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

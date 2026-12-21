@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Profile } from "../api";
 import { useI18n } from "../i18n";
+import { Scrim } from "./Scrim";
 
 /** Give profiles to somebody, and take them back.
  *
@@ -224,7 +225,7 @@ export function ShareDialog({
   );
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>
@@ -335,6 +336,6 @@ export function ShareDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

@@ -12,6 +12,7 @@ import { TeamDomainLists } from "./TeamDomainLists";
 import type { OrgDomainList } from "../api";
 import { useAsk } from "./Ask";
 import { Select } from "./Select";
+import { Scrim } from "./Scrim";
 
 type Members = Awaited<ReturnType<typeof api.orgMembers>>;
 type Grants = Awaited<ReturnType<typeof api.grants>>;
@@ -299,7 +300,7 @@ export function Users({
     <div className="teamPane">
       {dialog}
       {admitting && (
-        <div
+        <Scrim
           className="scrim"
           onMouseDown={(e) => e.target === e.currentTarget && setAdmitting(null)}
         >
@@ -407,7 +408,7 @@ export function Users({
               </button>
             </div>
           </form>
-        </div>
+        </Scrim>
       )}
       {error && <p className="error">{error}</p>}
 

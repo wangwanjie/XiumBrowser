@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { isComposing, useOverlayLayer } from "../workspace/overlay";
+import { Scrim } from "./Scrim";
 
 export interface Command {
   id: string;
@@ -95,7 +96,7 @@ export function CommandPalette({
   }, [cursor]);
 
   return (
-    <div className="scrim paletteScrim" ref={rootRef} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim paletteScrim" ref={rootRef} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="palette" role="dialog" aria-modal="true" aria-label={t("cmd.placeholder")}>
         <input
           className="paletteInput"
@@ -133,6 +134,6 @@ export function CommandPalette({
           ))}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

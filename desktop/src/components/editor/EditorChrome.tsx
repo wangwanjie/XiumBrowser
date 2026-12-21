@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useI18n, type Key } from "../../i18n";
 import { SECTIONS, type Blocker, type Change, type SectionId } from "../../editor/form";
 import type { AppliedItem } from "../../editor/saveFlow";
+import { Scrim } from "../Scrim";
 
 export const SECTION_LABEL: Record<SectionId, Key> = {
   general: "pd.tabGeneral",
@@ -202,7 +203,7 @@ export function LeavePrompt({
     stay.current?.focus();
   }, []);
   return (
-    <div className="scrim leaveScrim" onMouseDown={(e) => e.target === e.currentTarget && onStay()}>
+    <Scrim className="scrim leaveScrim" onMouseDown={(e) => e.target === e.currentTarget && onStay()}>
       <div className="leavePrompt" role="alertdialog" aria-modal="true" aria-labelledby="leave-title" data-leave-prompt>
         <h3 id="leave-title">{dirty ? t("pe5.leaveDirty", { n: changes }) : t("pe5.leaveApplied")}</h3>
         {dirty && <p className="small muted">{t("pe5.leaveDirtyHint")}</p>}
@@ -227,6 +228,6 @@ export function LeavePrompt({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

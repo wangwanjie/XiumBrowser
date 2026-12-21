@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { dictionary, useI18n } from "../i18n";
+import { Scrim } from "./Scrim";
 
 type Result = Awaited<ReturnType<typeof api.importProxies>>;
 
@@ -43,7 +44,7 @@ export function ProxyPaste({
   }).length;
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("pp.title")}</h2>
@@ -174,6 +175,6 @@ export function ProxyPaste({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

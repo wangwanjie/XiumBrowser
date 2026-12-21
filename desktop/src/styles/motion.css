@@ -245,8 +245,10 @@ input[type="radio"]:checked {
 
 /* ---- 视图切换（View Transitions，见 src/motion.ts）--------------------- */
 
-/* 只让主内容区参与切换：侧栏保持不动，右侧旧页淡出、新页上浮淡入。 */
-.main {
+/* 只让主内容区参与切换：侧栏保持不动，右侧旧页淡出、新页上浮淡入。
+   名字只在过渡期间挂上（motion.ts 给 <html> 加 .xb-view-transition）：view-transition-name
+   会让 .main 形成层叠上下文，常驻的话主内容区里的对话框会被侧栏盖住。 */
+:root.xb-view-transition .main {
   view-transition-name: xb-main;
 }
 

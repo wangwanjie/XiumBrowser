@@ -7,6 +7,7 @@ import { useI18n, type Key } from "../i18n";
 import type { useUpdates } from "../hooks/useUpdates";
 import { bare } from "../workspace/updatePolicy";
 import { UpdateNotes } from "./UpdateNotes";
+import { Scrim } from "./Scrim";
 
 /** 更新窗口（Sparkle 式）：当前版本、新版本、更新说明；
  *  「安装并重启」「稍后提醒」「跳过此版本」；下载 / 校验 / 安装进度；失败原因与重试。
@@ -108,7 +109,7 @@ export function UpdateDialog({
   const canInstall = dialog.kind === "available" && update?.signed !== false && !manualOnly && !needsClose && failure !== "signature";
   return (
     // 压在设置页等其他对话框之上：从「设置 → 关于」手动检查时也要看得到结果。
-    <div className="scrim" style={{ zIndex: 40 }} onMouseDown={(e) => e.target === e.currentTarget && !busy && updates.closeDialog()}>
+    <Scrim className="scrim" style={{ zIndex: 40 }} onMouseDown={(e) => e.target === e.currentTarget && !busy && updates.closeDialog()}>
       <div className="modal updateDialog" style={{ height: "auto", maxHeight: "88vh", width: 520 }} role="dialog" aria-modal="true" data-update="dialog">
         <div className="form" style={{ overflowY: "auto" }}>{body()}</div>
         <div className="updateActions">
@@ -131,6 +132,6 @@ export function UpdateDialog({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

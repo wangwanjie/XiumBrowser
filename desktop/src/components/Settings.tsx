@@ -11,6 +11,7 @@ import { type Theme, themes, useTheme } from "../theme";
 import { useWhenStyle, when, whenStyles } from "../when";
 import { Select } from "./Select";
 import { DEFAULT_SERVER } from "../defaults";
+import { Scrim } from "./Scrim";
 
 // XiumBrowser：移除了上游的「其他产品」与「合作伙伴」标签页
 const TABS = ["general", "team", "data", "about"] as const;
@@ -76,7 +77,7 @@ export function Settings({
   const [error, setError] = useState<string | null>(null);
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("set.title")}</h2>
@@ -335,7 +336,7 @@ export function Settings({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

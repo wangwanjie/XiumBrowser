@@ -15,6 +15,7 @@ import { keyNote, PackageButtons, packageError, skipReason } from "./ExtensionPa
 import { Select } from "./Select";
 import { SuggestInput } from "./SuggestInput";
 import { groupSuffix } from "../proxyGroups";
+import { Scrim } from "./Scrim";
 
 // `created` is only ever counted. Locally the agent returns ids; on a team
 // server each entry is whatever the create endpoint answered, and pinning that
@@ -248,7 +249,7 @@ export function BulkProfiles({
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{cloning ? t("bp.cloneTitle", { name: cloneOf.name }) : t("bp.title")}</h2>
@@ -615,6 +616,6 @@ export function BulkProfiles({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

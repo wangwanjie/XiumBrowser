@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type Profile } from "../api";
 import { useI18n } from "../i18n";
 import { setStage } from "../status";
+import { Scrim } from "./Scrim";
 
 /** Warm a batch of profiles: visit a list of sites in each so the jar is not
  *  empty when the account first logs in. Now, once — or on a schedule, a few
@@ -100,7 +101,7 @@ export function WarmDialog({
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" style={{ height: "auto", maxHeight: "88vh", width: 620 }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("warm.title", { n: profiles.length })}</h2>
@@ -234,6 +235,6 @@ export function WarmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

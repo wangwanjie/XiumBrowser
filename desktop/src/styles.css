@@ -851,7 +851,11 @@ input::placeholder {
   place-items: center;
   background: var(--scrim);
   backdrop-filter: blur(3px);
-  z-index: 10;
+  /* 对话框经 Scrim 组件挂在 <body> 下（components/Scrim.tsx），只和顶层浮层比高低：
+     要盖过覆盖式检查器的遮罩（25）与窄窗口展开的侧栏（30，后打开的对话框在其后插入），
+     低于菜单与下拉（.pop 40、.selectPop 1000）。所有对话框共用这一个层级，
+     嵌套的确认框靠插入顺序（后打开的在后）叠在上面，不要再给某类对话框单独加 z-index。 */
+  z-index: 30;
 }
 
 .modal {

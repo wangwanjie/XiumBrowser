@@ -23,6 +23,7 @@ import {
   SECRET_FIELDS,
   splitMulti,
 } from "../csv";
+import { Scrim } from "./Scrim";
 
 const ALL_FIELDS: Field[] = [
   "name", "proxy", "tags", "status", "notes", "start_urls", "timezone", "languages", "persona", ...ACCOUNT_FIELDS,
@@ -343,7 +344,7 @@ export function CsvImport({
   const recognised = parsed?.fields.filter(Boolean).length ?? 0;
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div className="modal importDialog" style={{ height: "auto", maxHeight: "90vh", width: "min(760px, 96vw)" }} role="dialog" aria-modal="true">
         <div className="modalHead">
           <h2>{t("csv.title")}</h2>
@@ -531,6 +532,6 @@ export function CsvImport({
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

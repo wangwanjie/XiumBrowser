@@ -13,6 +13,7 @@ import {
 import { useI18n } from "../i18n";
 import { fieldTypes, keepableValues, loadForm, saveForm } from "../automationForm";
 import { WARMUP_BIG_BASE } from "../warmupSites";
+import { Scrim } from "./Scrim";
 
 export const DEMO_URL_PRESETS: Record<string, string[]> = {
   news: [
@@ -542,7 +543,7 @@ export function AutomationRunDialog({
   const hasDeclaredInputs = manifest.inputs && manifest.inputs.length > 0;
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         className="modal"
         style={{ width: "min(640px, 94vw)", height: "auto", maxHeight: "88vh" }}
@@ -837,6 +838,6 @@ export function AutomationRunDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

@@ -7,6 +7,7 @@ import { useI18n } from "../../i18n";
 import { useInitialFocus, useOverlayLayer } from "../../workspace/overlay";
 import { activeRevision, bindBlock, profileRouteId } from "../../routes/routeModel";
 import { useRouteDirectory } from "../../routes/routeStore";
+import { Scrim } from "../Scrim";
 
 /** 把本机环境绑定到一条线路（docs/27b §3.2 第 3 条：首次绑定要求当前版本通过验证）。
  *
@@ -89,7 +90,7 @@ export function RouteBindDialog({
   };
 
   return (
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Scrim className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className="modal" style={{ height: "auto", maxHeight: "88vh", width: 500 }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modalHead">
           <h2 id={titleId}>{t("route.bindTitle", { name: route.name })}</h2>
@@ -136,6 +137,6 @@ export function RouteBindDialog({
           </button>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
