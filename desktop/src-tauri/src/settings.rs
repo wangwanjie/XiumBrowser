@@ -111,6 +111,19 @@ pub struct Settings {
     /// when the person has said so.
     #[serde(default)]
     pub assistants_team: bool,
+
+    /// 开了快速登录（Touch ID / Windows Hello）的账户：服务器与邮箱。
+    ///
+    /// 只是标记，密码本身在钥匙串里（biometric.rs、commands.rs 的 quick_unlock_*）。
+    /// 单独记一份是为了判断「有没有开」时不必读钥匙串——读钥匙串可能弹系统对话框。
+    #[serde(default)]
+    pub quick_unlock: Vec<QuickUnlockMark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickUnlockMark {
+    pub server: String,
+    pub email: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +167,7 @@ impl Settings {
                 remember_org_key: true,
                 pending_recovery: None,
                 assistants_team: false,
+                quick_unlock: Vec::new(),
                 server_url: None,
                 machine_id: new_machine_id(),
             },

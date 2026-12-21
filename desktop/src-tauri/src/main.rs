@@ -16,6 +16,7 @@
 mod agent;
 mod assistants;
 mod automations;
+mod biometric;
 mod broker;
 mod commands;
 mod crypto;
@@ -101,6 +102,7 @@ fn main() {
                 locks: Default::default(),
                 org_key: Default::default(),
                 recovery: Default::default(),
+                quick_pending: Default::default(),
             });
             // Team profiles for an AI assistant; answers only while the
             // person has allowed it. See broker.rs.
@@ -148,6 +150,11 @@ fn main() {
             commands::save_server_kit,
             commands::login,
             commands::login_totp,
+            commands::quick_unlock_status,
+            commands::quick_unlock_enable,
+            commands::quick_unlock_disable,
+            commands::quick_unlock_login,
+            commands::quick_unlock_login_totp,
             commands::recovery_status,
             commands::recovery_create,
             commands::recovery_cancel,

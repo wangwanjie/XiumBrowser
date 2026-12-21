@@ -24,6 +24,8 @@
  *  - `agentDownAt=2000&agentDownMs=8000`：载入后第 2 秒起 Agent 断连 8 秒（模拟重启）。
  *  运行时控制：`window.__mockCtl`（profilesDelay、sharedFail、agentDownUntil），
  *  `login` / `logout` 可切换账号：邮箱以 other 开头的登录为另一个组织的另一个用户。
+ *  快速登录：`quick=off|on|cancel|stale|totp`（默认本机支持 Touch ID、未开启；on 已开启；
+ *  cancel 验证被取消；stale 已存的密码被拒；totp 登录还要验证码）；`quickKind=windows_hello` 换验证方式。
  *
  *  R6（docs/27b §2、N05–N07）样本开关 `&r6`，可组合：
  *  - 本机多一个项目「本地回归」（回归-B1、回归-B2 用 HK-01），回收站里有引用 HK-01 的环境与引用已删节点的「缺节点-T2」；
@@ -358,7 +360,14 @@ const calls: Record<string, number> = {};
 let me: typeof ME | typeof OTHER = query.has("member") ? { ...ME, role: "member" as const } as unknown as typeof ME : ME;
 /** 每次启动请求的环境 id，按发出顺序（A10「前两项只打开一次」）。 */
 const launches: string[] = [];
-let signedIn = !local;
+let signedIn = !local && query.get("signedOut") === null;
+// 快速登录的模拟状态（见文件头的 quick 参数）。
+let quickEmail: string | null = query.get("quick") && query.get("quick") !== "off" ? ME.email : null;
+function quickStatus() {
+  const kind = query.get("quickKind") ?? "touch_id";
+  const available = kind !== "none";
+  return { available, kind: available ? kind : null, email: quickEmail };
+}
 const t0 = Date.now();
 const ctl = {
   profilesDelay: 0,
@@ -663,6 +672,40 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
     case "logout":
       signedIn = false;
       return null;
+    case "quick_unlock_status":
+      return quickStatus();
+    case "quick_unlock_enable":
+      await sleep(400);
+      if (String(args.password ?? "") === "wrong") {
+        throw { status: 0, code: "err.wrongPassword", message: "That is not the password of this account." };
+      }
+      quickEmail = me.email;
+      return quickStatus();
+    case "quick_unlock_disable":
+      quickEmail = null;
+      return quickStatus();
+    case "quick_unlock_login": {
+      await sleep(600);
+      const q = query.get("quick");
+      if (q === "cancel") {
+        throw { status: 0, code: "err.quickUnlockCancelled", message: "Verification was cancelled." };
+      }
+      if (q === "stale") {
+        quickEmail = null;
+        throw { status: 0, code: "err.quickUnlockStale", message: "The saved password was refused." };
+      }
+      if (q === "totp") {
+        return { me: null, challenge: "mock-challenge", must_enrol_totp: false };
+      }
+      signedIn = true;
+      return { me, challenge: null, must_enrol_totp: false };
+    }
+    case "quick_unlock_login_totp":
+      if (String(args.code) !== "123456") {
+        throw { status: 401, message: "wrong code" };
+      }
+      signedIn = true;
+      return { me, challenge: null, must_enrol_totp: false };
     case "download_core":
       core.dl = { running: true, downloaded: 0, total: 140_000_000, installed: null, error: null, startedAt: Date.now() };
       return null;

@@ -244,6 +244,51 @@ impl Session {
     }
 }
 
+/// 快速登录用的账户密码在钥匙串里的账户名：按服务器与邮箱区分。
+fn quick_unlock_account(server_url: &str, email: &str) -> String {
+    format!("pw:{server_url}|{email}")
+}
+
+/// 存入（或覆盖）快速登录的密码。放在独立线程上，理由同上面读令牌：钥匙串可能弹框。
+pub fn store_quick_unlock(server_url: &str, email: &str, password: &str) -> Result<(), String> {
+    let account = quick_unlock_account(server_url, email);
+    let password = password.to_string();
+    run_bounded(move || {
+        keyring::Entry::new(SERVICE, &account)
+            .and_then(|e| e.set_password(&password))
+            .map_err(|e| e.to_string())
+    })
+    .unwrap_or_else(|| Err("keychain did not answer".into()))
+}
+
+/// 取出快速登录的密码；没有、读不到或超时都是 None。
+pub fn load_quick_unlock(server_url: &str, email: &str) -> Option<String> {
+    let account = quick_unlock_account(server_url, email);
+    run_bounded(move || keyring::Entry::new(SERVICE, &account).ok().and_then(|e| e.get_password().ok())).flatten()
+}
+
+/// 删除快速登录的密码；本来就没有也算成功。
+pub fn forget_quick_unlock(server_url: &str, email: &str) {
+    let account = quick_unlock_account(server_url, email);
+    let _ = run_bounded(move || {
+        if let Ok(e) = keyring::Entry::new(SERVICE, &account) {
+            match e.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(err) => eprintln!("session: could not forget the quick-unlock password: {err}"),
+            }
+        }
+    });
+}
+
+/// 在独立线程上跑一次钥匙串操作，最多等一分钟（用户可能正在回答系统的钥匙串对话框）。
+fn run_bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(60)).ok()
+}
+
 fn entry(account: &str) -> Option<keyring::Entry> {
     if account.is_empty() {
         return None;

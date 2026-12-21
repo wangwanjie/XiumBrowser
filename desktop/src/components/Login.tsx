@@ -2,12 +2,12 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { Brand } from "./Brand";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { RecoveryFlow } from "./RecoveryFlow";
 import { ServerSetup } from "./ServerSetup";
 import { AuthSteps } from "./AuthSteps";
-import { api, type Shell } from "../api";
+import { api, type LoginOutcome, type QuickUnlockStatus, type Shell } from "../api";
 import { classifyAuthFailure } from "../workspace/authFlow";
 
 export function Login({
@@ -19,7 +19,10 @@ export function Login({
   awaitingKey,
   lastEmail,
   version,
+  onHold,
 }: {
+  /** 登录已成功、正在询问是否开启快速登录时为 true：请 App 先别离开登录页。 */
+  onHold?: (hold: boolean) => void;
   /** This build's version, shown under the name (Brand). */
   version?: string;
   onSuccess: () => void;
@@ -91,6 +94,143 @@ export function Login({
   // 上一次失败是否已清掉秘密输入（凭据被拒）；用于告诉用户为何密码框空了。
   const [cleared, setCleared] = useState(false);
 
+  // ---- 快速登录（Touch ID / Windows Hello，src-tauri/src/biometric.rs）----
+  // 本机能否快速登录、为哪个账户开着；null 表示还没问到。
+  const [quick, setQuick] = useState<QuickUnlockStatus | null>(null);
+  useEffect(() => {
+    void api.quickUnlockStatus().then(setQuick, () => setQuick(null));
+  }, []);
+  // 当前这次二次验证是快速登录发起的：密码在 Rust 里，界面上不需要也没有密码。
+  const [viaQuick, setViaQuick] = useState(false);
+  // 密码登录成功后询问是否开启快速登录：此时密码还在手里，开启不必再输一次。
+  const [offer, setOffer] = useState(false);
+  // 打开登录页时自动弹一次本人验证；取消后不再自动弹，免得反复打扰。
+  const autoTried = useRef(false);
+  const quickEmail = quick?.available ? quick.email : null;
+  const method = quick?.kind ? t(`quick.kind.${quick.kind}`) : "";
+  // 解锁时只认同一个账户；普通登录时按快速登录记住的账户登录。
+  const showQuick = !!quickEmail && !challenge && (!unlockFor || unlockFor === quickEmail);
+  const offerDeclinedKey = (address: string) => `xiumbrowser.quickOffer.declined.v1:${address.trim().toLowerCase()}`;
+
+  /** 登录（或二次验证）完成后的共同收尾；返回 false 表示还停在本页。 */
+  const finish = async (outcome: LoginOutcome, password: string | null): Promise<boolean> => {
+    if (outcome.must_enrol_totp) {
+      // Told, not blocked: the sign-in stands, and Settings has the
+      // enrolment. Locking people out the day a policy changes is how
+      // policies get turned off.
+      sessionStorage.setItem("xiumbrowser.mustEnrolTotp", "1");
+    }
+    // Unlocking is not the same as signing in, and it is only the second one
+    // that this call finishing means. A member whose key has not been handed
+    // over signs in perfectly and unlocks nothing — so before reporting
+    // success, ask what the shell now holds. Without this the screen simply
+    // reappeared, blank, after a password that was in fact correct, which
+    // reads as the button not working.
+    if (unlockFor) {
+      const after = await api.shell();
+      if (!after.org_key_ready) {
+        setError(t("auth.stillNoKey"));
+        return false;
+      }
+    }
+    // 用密码登录成功，本机支持快速登录、这个账户还没开、也没说过「以后再说」：先问一句再进去。
+    if (password !== null && quick?.available && quick.email?.toLowerCase() !== email.trim().toLowerCase()) {
+      let declined = false;
+      try {
+        declined = localStorage.getItem(offerDeclinedKey(email)) === "1";
+      } catch {
+        declined = false;
+      }
+      if (!declined) {
+        onHold?.(true);
+        setOffer(true);
+        return false;
+      }
+    }
+    onSuccess();
+    return true;
+  };
+
+  /** 用快速登录：系统弹出本人验证，通过后 Rust 用钥匙串里的密码登录。 */
+  const quickSignIn = async () => {
+    if (!quickEmail) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setCleared(false);
+    setEmail(quickEmail);
+    try {
+      const outcome = await api.quickUnlockLogin(t("quick.reasonSignIn"));
+      if (outcome.challenge) {
+        // 组织要求验证码：密码留在 Rust 里，这里只要验证码。
+        setViaQuick(true);
+        setChallenge(outcome.challenge);
+        setCode("");
+        return;
+      }
+      await finish(outcome, null);
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      if (code === "err.quickUnlockCancelled") {
+        // 用户自己取消：安静地留在密码框。
+        return;
+      }
+      if (code === "err.quickUnlockStale") {
+        // 已存的密码失效，Rust 已关掉快速登录；刷新状态，按钮随之消失。
+        void api.quickUnlockStatus().then(setQuick, () => {});
+      }
+      // 带代码的错误来自本机（状态码为 0），按代码给出说明；不能当成网络不通。
+      if (code) {
+        setError(say(e));
+      } else {
+        setError(classifyAuthFailure(e, "password").kind === "network" ? t("flow.failNetwork") : say(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!showQuick || autoTried.current || awaitingKey) {
+      return;
+    }
+    autoTried.current = true;
+    void quickSignIn();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showQuick, awaitingKey]);
+
+  /** 「开启」：用刚验证过的密码开启快速登录；失败不挡登录，只是这次没开成。 */
+  const acceptOffer = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.quickUnlockEnable(password, t("quick.reasonEnable"));
+      setPassword("");
+      onSuccess();
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      if (code === "err.quickUnlockCancelled") {
+        // 取消了本人验证：留在询问页，可以再点一次或选「以后再说」。
+        return;
+      }
+      setError(say(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 「以后再说」：记住这个账户不再自动询问（设置里随时可以开）。 */
+  const declineOffer = () => {
+    try {
+      localStorage.setItem(offerDeclinedKey(email), "1");
+    } catch {
+      // 存不下也无妨，下次再问一次而已。
+    }
+    setPassword("");
+    onSuccess();
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -98,33 +238,16 @@ export function Login({
     setCleared(false);
     try {
       const outcome = challenge
-        ? await api.loginTotp(email, password, challenge, code)
+        ? viaQuick
+          ? await api.quickUnlockLoginTotp(challenge, code)
+          : await api.loginTotp(email, password, challenge, code)
         : await api.login(email, password);
       if (outcome.challenge) {
         setChallenge(outcome.challenge);
         setCode("");
         return;
       }
-      if (outcome.must_enrol_totp) {
-        // Told, not blocked: the sign-in stands, and Settings has the
-        // enrolment. Locking people out the day a policy changes is how
-        // policies get turned off.
-        sessionStorage.setItem("xiumbrowser.mustEnrolTotp", "1");
-      }
-      // Unlocking is not the same as signing in, and it is only the second one
-      // that this call finishing means. A member whose key has not been handed
-      // over signs in perfectly and unlocks nothing — so before reporting
-      // success, ask what the shell now holds. Without this the screen simply
-      // reappeared, blank, after a password that was in fact correct, which
-      // reads as the button not working.
-      if (unlockFor) {
-        const after = await api.shell();
-        if (!after.org_key_ready) {
-          setError(t("auth.stillNoKey"));
-          return;
-        }
-      }
-      onSuccess();
+      await finish(outcome, viaQuick ? null : password);
     } catch (e) {
       // The server answers identically for an unknown address and a wrong
       // password, so this message must not distinguish them either — saying
@@ -304,6 +427,24 @@ export function Login({
     );
   }
 
+  if (offer) {
+    // 密码登录已经成功，这里只多问一句；两个按钮都会进入应用。
+    return (
+      <div className="login">
+        <Brand version={version} />
+        <h2 className="center quickOfferTitle">{t("quick.offerTitle", { method })}</h2>
+        <p className="muted small center">{t("quick.offerBody", { method })}</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button type="button" className="primary" disabled={busy} autoFocus onClick={() => void acceptOffer()}>
+          {t("quick.offerYes")}
+        </button>
+        <button type="button" className="quiet" disabled={busy} onClick={declineOffer}>
+          {t("quick.offerNo")}
+        </button>
+      </div>
+    );
+  }
+
   if (changingServer) {
     // 换服务器沿用首次设置页；新地址保存成功后按新的 Shell 重新判断该显示哪一屏。
     return (
@@ -346,6 +487,18 @@ export function Login({
         next={challenge ? t("flow.nextCode") : unlockFor ? t("flow.nextUnlock") : t("flow.nextPassword")}
       />
       {unlockFor && <p className="muted center">{t("auth.unlockWhy")}</p>}
+      {showQuick && (
+        <>
+          <button type="button" className="primary quickUnlock" disabled={busy} onClick={() => void quickSignIn()}>
+            <QuickIcon />
+            {t(unlockFor ? "quick.unlock" : "quick.signIn", { method })}
+          </button>
+          <p className="hint small center">{quickEmail}</p>
+          <div className="quickDivider" role="separator">
+            <span>{t("quick.orPassword")}</span>
+          </div>
+        </>
+      )}
       <input
         type="email"
         placeholder={t("auth.email")}
@@ -353,14 +506,14 @@ export function Login({
         autoFocus
         onChange={(e) => setEmail(e.target.value)}
       />
-      <input
+      {!viaQuick && <input
         type="password"
         placeholder={t("auth.password")}
         value={password}
         autoComplete="current-password"
         disabled={challenge !== null}
         onChange={(e) => setPassword(e.target.value)}
-      />
+      />}
       {cleared && !challenge && <p className="hint small">{t("flow.secretCleared")}</p>}
       {challenge && (
         <>
@@ -377,11 +530,12 @@ export function Login({
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <button type="submit" disabled={busy || !email || !password || (challenge !== null && code.length !== 6)}>
+      {/* 有快速登录按钮时它才是主操作，密码登录退为次要样式，避免两个实心按钮并列。 */}
+      <button type="submit" className={showQuick ? "alt" : undefined} disabled={busy || !email || (!password && !viaQuick) || (challenge !== null && code.length !== 6)}>
         {busy ? t("auth.signingIn") : challenge ? t("auth.confirmCode") : unlockFor ? t("auth.unlock") : t("auth.signIn")}
       </button>
       {challenge && (
-        <button type="button" className="quiet" onClick={() => { setChallenge(null); setCode(""); setError(null); }}>
+        <button type="button" className="quiet" onClick={() => { setChallenge(null); setCode(""); setError(null); setViaQuick(false); }}>
           {t("ui.cancel")}
         </button>
       )}
@@ -436,5 +590,19 @@ export function Login({
         </>
       )}
     </form>
+  );
+}
+
+/** 快速登录按钮上的指纹图标（线条风格与 Icon.tsx 一致）。 */
+function QuickIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 11v3a8 8 0 0 1-1.2 4.2" />
+      <path d="M8.5 9.5A3.5 3.5 0 0 1 15.5 11v1.5a12 12 0 0 1-.6 3.8" />
+      <path d="M5.6 7.5A7.5 7.5 0 0 1 19.5 11v1a16 16 0 0 1-.4 3.5" />
+      <path d="M5 11v1.5a7 7 0 0 1-.8 3.2" />
+      <path d="M8.4 13.5a9 9 0 0 1-1.6 5.2" />
+      <path d="M8.2 4.2A9.5 9.5 0 0 1 17 5.3" />
+    </svg>
   );
 }

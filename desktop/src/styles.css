@@ -780,6 +780,38 @@ input::placeholder {
   font-weight: 500;
 }
 
+/* 快速登录（Touch ID / Windows Hello）：图标与文字同一行居中。 */
+.login button.quickUnlock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+}
+
+/* 「或使用密码」分隔线：两侧细线，中间文字。 */
+.login .quickDivider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-1) 0;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.login .quickDivider::before,
+.login .quickDivider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  content: "";
+}
+
+.login .quickOfferTitle {
+  margin: var(--s-3) 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
 .login button.alt:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--hover);

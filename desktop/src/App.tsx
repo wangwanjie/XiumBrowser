@@ -189,6 +189,13 @@ export function App() {
   const [warmFor, setWarmFor] = useState<Profile[] | null>(null);
   const { mirror, setMirror, setMirrorNote } = activity;
   const [view, setViewNow] = useState<View>("profiles");
+  // 登录页正在询问「是否开启快速登录」：会话其实已经建立，后台的壳探测会把登录页换掉，
+  // 所以先停在登录页，等用户回答（Login 的 onHold）。
+  const [loginHeld, setLoginHeld] = useState(false);
+  const leaveLogin = useCallback(() => {
+    setLoginHeld(false);
+    void api.shell().then(setShell);
+  }, [setShell]);
   const viewRef = useRef<View>(view);
   viewRef.current = view;
   // 切换页面时走 View Transitions：主内容区旧页淡出、新页上浮淡入（见 motion.ts / motion.css）。
@@ -445,11 +452,12 @@ export function App() {
     );
   }
 
-  if (!local && !shell.signed_in) {
+  if (!local && (!shell.signed_in || loginHeld)) {
     return shell.server_url ? (
       <Login
         version={shell.version}
-        onSuccess={() => void api.shell().then(setShell)}
+        onSuccess={leaveLogin}
+        onHold={setLoginHeld}
         onEnrol={() => setEnrolling(true)}
         onSignup={() => setSigningUp(true)}
         onLocal={() => void api.shell().then(setShell)}
@@ -478,7 +486,8 @@ export function App() {
     return (
       <Login
         version={shell.version}
-        onSuccess={() => void api.shell().then(setShell)}
+        onSuccess={leaveLogin}
+        onHold={setLoginHeld}
         onEnrol={() => setEnrolling(true)}
         onSignup={() => setSigningUp(true)}
         onLocal={() => void api.shell().then(setShell)}

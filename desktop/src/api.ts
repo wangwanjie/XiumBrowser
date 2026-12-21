@@ -604,6 +604,16 @@ export interface OverrideOptions {
   ui_locales: string[];
 }
 
+/** 快速登录用的本人验证方式；device_password 是 macOS 上没有指纹时的本机密码 / Apple Watch。 */
+export type QuickUnlockKind = "touch_id" | "face_id" | "optic_id" | "device_password" | "windows_hello";
+
+export interface QuickUnlockStatus {
+  available: boolean;
+  kind: QuickUnlockKind | null;
+  /** 当前服务器上开了快速登录的账户。 */
+  email: string | null;
+}
+
 export type Vendor = "gologin" | "dolphin" | "adspower" | "undetectable" | "kameleo" | "vision" | "octo";
 
 export interface VendorProfile {
@@ -1084,6 +1094,21 @@ export const api = {
   },
   loginTotp: (email: string, password: string, challenge: string, code: string): Promise<LoginOutcome> =>
     cmd<LoginOutcome>("login_totp", { email, password, challenge, code }),
+
+  // ---- 快速登录（Touch ID / Windows Hello，src-tauri/src/biometric.rs）----
+  /** 本机能否快速登录、用哪一种，以及当前服务器上为哪个账户开着。浏览器构建里恒为不可用。 */
+  async quickUnlockStatus(): Promise<QuickUnlockStatus> {
+    if (!isDesktop) return { available: false, kind: null, email: null };
+    return cmd<QuickUnlockStatus>("quick_unlock_status");
+  },
+  /** 为当前登录的账户开启：先在本机核对密码，再做一次本人验证。`reason` 显示在系统对话框里。 */
+  quickUnlockEnable: (password: string, reason: string): Promise<QuickUnlockStatus> =>
+    cmd<QuickUnlockStatus>("quick_unlock_enable", { password, reason }),
+  quickUnlockDisable: (): Promise<QuickUnlockStatus> => cmd<QuickUnlockStatus>("quick_unlock_disable"),
+  /** 本人验证通过后用钥匙串里的密码登录；组织要求验证码时返回 challenge，交给 quickUnlockLoginTotp。 */
+  quickUnlockLogin: (reason: string): Promise<LoginOutcome> => cmd<LoginOutcome>("quick_unlock_login", { reason }),
+  quickUnlockLoginTotp: (challenge: string, code: string): Promise<LoginOutcome> =>
+    cmd<LoginOutcome>("quick_unlock_login_totp", { challenge, code }),
 
   // ---- team security -----------------------------------------------------
 

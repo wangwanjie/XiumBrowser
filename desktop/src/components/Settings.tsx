@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, type DomainList, type KeptPersona, type LocalApiStatus, type Shell } from "../api";
 import { RecoveryKey } from "./RecoveryKey";
 import { SecondFactor } from "./SecondFactor";
+import { QuickUnlockSetting } from "./QuickUnlockSetting";
 import { languageNames, languages, useI18n, type Language } from "../i18n";
 import type { useUpdates } from "../hooks/useUpdates";
 import { type Theme, themes, useTheme } from "../theme";
@@ -228,6 +229,8 @@ export function Settings({
                     <span>{t("set.rememberKey")}</span>
                   </label>
                   <p className="hint">{t("set.rememberKeyHint")}</p>
+                  {/* 快速登录：Touch ID / Windows Hello，本机不支持时不显示。 */}
+                  <QuickUnlockSetting />
                   {/* Two different exits, and only the second one was here.
                       Signing out ends the session and leaves the server
                       configured, so the next screen is the password form with

@@ -78,3 +78,14 @@ zip = { version = "9.5", default-features = false, features = ["deflate-flate2"]
 muda = { version = "0.20", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+# 快速登录（Touch ID / 本机密码 / Apple Watch）：LAContext 做本人验证，见 biometric.rs。
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LABiometryType", "LAContext", "LAError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+block2 = "0.6"
+
+# 快速登录在 Windows 上走 Windows Hello（UserConsentVerifier），见 biometric.rs。
+# 版本与 tauri 依赖的一致，不引入新的副本。
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+windows-future = "0.3"
+windows-core = "0.62"

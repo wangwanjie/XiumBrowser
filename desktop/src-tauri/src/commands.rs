@@ -59,6 +59,10 @@ pub struct AppState {
     /// attempt through. The attempt's handle is also in settings, so a 24-hour
     /// wait survives a restart; the code never is.
     pub recovery: Mutex<Option<Recovering>>,
+
+    /// 快速登录遇到二次验证时暂存的邮箱与密码：钥匙串里取出的密码要在 `login_totp`
+    /// 那一步再用一次（组织密钥由它解开），但不能交给网页层。只在内存里，用完即清。
+    pub quick_pending: Mutex<Option<(String, String)>>,
 }
 
 pub struct Recovering {
@@ -668,6 +672,11 @@ pub struct LoginOutcome {
 
 #[tauri::command]
 pub async fn login(state: State<'_, AppState>, email: String, password: String) -> R<LoginOutcome> {
+    login_with_password(&state, &email, &password).await
+}
+
+/// 用邮箱与密码登录；密码登录与快速登录共用。
+async fn login_with_password(state: &State<'_, AppState>, email: &str, password: &str) -> R<LoginOutcome> {
     let (machine_name, machine_id) = {
         let s = state.settings.lock().unwrap();
         (settings::machine_name(), s.machine_id.clone())
@@ -695,7 +704,7 @@ pub async fn login(state: State<'_, AppState>, email: String, password: String) 
     }
     let ok: LoginOk = serde_json::from_value(raw).map_err(|e| ApiErr::local(format!("unexpected login reply: {e}")))?;
     let must_enrol = ok.must_enrol_totp;
-    let me = finish_login(&state, ok, &email, &password).await?;
+    let me = finish_login(state, ok, email, password).await?;
     Ok(LoginOutcome { me: Some(me), challenge: None, must_enrol_totp: must_enrol })
 }
 
@@ -709,6 +718,181 @@ pub async fn login_totp(state: State<'_, AppState>, email: String, password: Str
         .call(reqwest::Method::POST, "/v1/auth/login/totp", Body::Json(body), false)
         .await?;
     let me = finish_login(&state, ok, &email, &password).await?;
+    Ok(LoginOutcome { me: Some(me), challenge: None, must_enrol_totp: false })
+}
+
+// ---- 快速登录（Touch ID / Windows Hello，见 biometric.rs）-----------------
+
+/// 快速登录的状态：本机能不能用、是哪一种，以及当前服务器上为哪个账户开着。
+#[derive(Serialize)]
+pub struct QuickUnlockStatus {
+    pub available: bool,
+    pub kind: Option<crate::biometric::Kind>,
+    /// 当前服务器上开了快速登录的账户；没开是 None。
+    pub email: Option<String>,
+}
+
+/// 当前服务器上开了快速登录的账户（只看设置里的标记，不读钥匙串）。
+fn quick_unlock_email(state: &AppState) -> Option<(String, String)> {
+    let s = state.settings.lock().unwrap();
+    let server = s.server_url.clone()?;
+    s.quick_unlock
+        .iter()
+        .find(|m| m.server == server)
+        .map(|m| (server, m.email.clone()))
+}
+
+/// 去掉一个账户的快速登录：标记与钥匙串里的密码一起删。
+fn drop_quick_unlock(state: &AppState, server: &str, email: &str) {
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.quick_unlock.retain(|m| !(m.server == server && m.email == email));
+        let _ = s.save(&state.config_dir);
+    }
+    crate::session::forget_quick_unlock(server, email);
+}
+
+/// Windows 上让 Windows Hello 对话框挂在主窗口前面所需的句柄。
+fn window_handle(window: &tauri::WebviewWindow) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        return window.hwnd().ok().map(|h| h.0 as isize);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// 在阻塞线程上做一次本人验证；取消与失败都翻成带代码的错误，界面据此决定是否提示。
+async fn verify_owner(reason: String, window: Option<isize>) -> R<()> {
+    let verdict = tauri::async_runtime::spawn_blocking(move || crate::biometric::verify(&reason, window))
+        .await
+        .map_err(|e| ApiErr::local(e.to_string()))?;
+    match verdict {
+        crate::biometric::Verdict::Passed => Ok(()),
+        crate::biometric::Verdict::Cancelled => Err(ApiErr::coded("err.quickUnlockCancelled", "Verification was cancelled.")),
+        crate::biometric::Verdict::Failed(why) => Err(ApiErr::coded("err.quickUnlockFailed", why)),
+    }
+}
+
+#[tauri::command]
+pub async fn quick_unlock_status(state: State<'_, AppState>) -> R<QuickUnlockStatus> {
+    let kind = tauri::async_runtime::spawn_blocking(crate::biometric::availability)
+        .await
+        .unwrap_or(None);
+    Ok(QuickUnlockStatus {
+        available: kind.is_some(),
+        kind,
+        email: quick_unlock_email(&state).map(|(_, e)| e),
+    })
+}
+
+/// 为当前登录的账户开启快速登录。
+///
+/// 先在本机核对密码（用它打开自己的私钥，与生成恢复密钥时同一种核对，不会新开会话），
+/// 再做一次本人验证，最后把密码存进钥匙串。每台服务器只记一个账户：换账户开启会顶掉旧的。
+#[tauri::command]
+pub async fn quick_unlock_enable(
+    state: State<'_, AppState>,
+    window: tauri::WebviewWindow,
+    password: String,
+    reason: String,
+) -> R<QuickUnlockStatus> {
+    let (server, email) = {
+        let s = state.settings.lock().unwrap();
+        match (s.server_url.clone(), s.last_email.clone()) {
+            (Some(server), Some(email)) => (server, email),
+            _ => return Err(ApiErr::coded("err.quickUnlockNoAccount", "Sign in to a team server first.")),
+        }
+    };
+    let v: serde_json::Value = state.call(reqwest::Method::GET, "/v1/me/recovery", Body::None, true).await?;
+    let field = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    crypto::open_own_private_key(&password, &field("kdf_salt"), &field("wrapped_private_key"), &field("public_key"))
+        .map_err(|_| ApiErr::coded("err.wrongPassword", "That is not the password of this account."))?;
+
+    verify_owner(reason, window_handle(&window)).await?;
+
+    if let Some((old_server, old_email)) = quick_unlock_email(&state) {
+        if old_email != email {
+            drop_quick_unlock(&state, &old_server, &old_email);
+        }
+    }
+    crate::session::store_quick_unlock(&server, &email, &password)
+        .map_err(|e| ApiErr::coded("err.quickUnlockKeychain", e))?;
+    {
+        let mut s = state.settings.lock().unwrap();
+        let mark = settings::QuickUnlockMark { server, email };
+        if !s.quick_unlock.contains(&mark) {
+            s.quick_unlock.push(mark);
+        }
+        s.save(&state.config_dir)
+            .map_err(|e| ApiErr::local(format!("Could not save settings: {e}")))?;
+    }
+    quick_unlock_status(state).await
+}
+
+/// 关闭当前服务器上的快速登录。
+#[tauri::command]
+pub async fn quick_unlock_disable(state: State<'_, AppState>) -> R<QuickUnlockStatus> {
+    if let Some((server, email)) = quick_unlock_email(&state) {
+        drop_quick_unlock(&state, &server, &email);
+    }
+    *state.quick_pending.lock().unwrap() = None;
+    quick_unlock_status(state).await
+}
+
+/// 用快速登录登录（或在会话仍在时解锁）。
+///
+/// 本人验证通过后从钥匙串取出密码，走与密码登录完全相同的流程。组织要求验证码时，
+/// 密码暂存在内存里，返回 challenge，由 `quick_unlock_login_totp` 完成。
+/// 密码被服务器拒绝（在别处改过密码）时删掉旧密码并返回 err.quickUnlockStale。
+#[tauri::command]
+pub async fn quick_unlock_login(state: State<'_, AppState>, window: tauri::WebviewWindow, reason: String) -> R<LoginOutcome> {
+    let (server, email) = quick_unlock_email(&state)
+        .ok_or_else(|| ApiErr::coded("err.quickUnlockOff", "Quick sign-in is not on for this server."))?;
+    verify_owner(reason, window_handle(&window)).await?;
+
+    let (s2, e2) = (server.clone(), email.clone());
+    let password = tauri::async_runtime::spawn_blocking(move || crate::session::load_quick_unlock(&s2, &e2))
+        .await
+        .ok()
+        .flatten();
+    let Some(password) = password else {
+        // 钥匙串里没有了（被用户删掉、换了机器迁移设置等）：标记也去掉，回到密码框。
+        drop_quick_unlock(&state, &server, &email);
+        return Err(ApiErr::coded("err.quickUnlockStale", "The saved password is gone."));
+    };
+
+    match login_with_password(&state, &email, &password).await {
+        Ok(outcome) => {
+            *state.quick_pending.lock().unwrap() = if outcome.challenge.is_some() { Some((email, password)) } else { None };
+            Ok(outcome)
+        }
+        Err(e) if e.status == 401 => {
+            drop_quick_unlock(&state, &server, &email);
+            Err(ApiErr::coded("err.quickUnlockStale", "The saved password was refused."))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// 快速登录的第二步：验证码。密码取自 `quick_unlock_login` 暂存的那一份。
+#[tauri::command]
+pub async fn quick_unlock_login_totp(state: State<'_, AppState>, challenge: String, code: String) -> R<LoginOutcome> {
+    let (email, password) = state
+        .quick_pending
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| ApiErr::coded("err.quickUnlockOff", "Start quick sign-in again."))?;
+    let body = serde_json::json!({ "challenge": challenge, "code": code });
+    let ok: LoginOk = state
+        .call(reqwest::Method::POST, "/v1/auth/login/totp", Body::Json(body), false)
+        .await?;
+    let me = finish_login(&state, ok, &email, &password).await?;
+    *state.quick_pending.lock().unwrap() = None;
     Ok(LoginOutcome { me: Some(me), challenge: None, must_enrol_totp: false })
 }
 
@@ -742,6 +926,19 @@ async fn finish_login(state: &State<'_, AppState>, ok: LoginOk, email: &str, pas
         let mut settings = state.settings.lock().unwrap();
         settings.last_email = Some(email.to_string());
         let _ = settings.save(&state.config_dir);
+        // 这个账户开了快速登录：钥匙串里的密码换成刚刚验证通过的这个。
+        // 改过密码（或走账户恢复设了新密码）之后，下次快速登录不会拿旧密码去撞。
+        if let Some(server) = settings.server_url.clone() {
+            let mark = settings::QuickUnlockMark { server: server.clone(), email: email.to_string() };
+            if settings.quick_unlock.contains(&mark) {
+                let (email, password) = (email.to_string(), password.to_string());
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::session::store_quick_unlock(&server, &email, &password) {
+                        tracing::warn!(error = %e, "could not refresh the quick-unlock password");
+                    }
+                });
+            }
+        }
     }
 
     // Waiting to be let in: the one state where the verification code is
