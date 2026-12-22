@@ -36,6 +36,7 @@ mod mirror;
 mod paths;
 mod personas;
 mod rekey;
+mod session_tabs;
 mod relay;
 mod routes;
 #[cfg(test)]

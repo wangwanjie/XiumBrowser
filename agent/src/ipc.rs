@@ -405,15 +405,20 @@ pub fn parse_location(raw: &str) -> Option<(f64, f64)> {
 
 /// What to open on this launch.
 ///
-/// The pages a profile is set to open on start open on EVERY launch. The
-/// browser also restores its previous session (see launcher.rs) and pages
-/// passed on top of a restored session are added to it, so a start page left
-/// open at the last close comes back twice. That is the price, chosen
-/// 10.11.2026: from 03.08 they opened on the first launch only, which made the
-/// setting do nothing from the second launch on, editing the list included,
-/// and was reported as "does not work". Telling which pages the session will
-/// bring back means reading its file, and Chromium 157 is moving that file
-/// under encryption (`Default/Sessions_Encrypted`).
+/// The pages a profile is set to open on start open on EVERY launch, except
+/// the ones the browser is about to bring back itself. It restores its
+/// previous session (see launcher.rs), and pages passed on top of a restored
+/// session are added to it, so a start page left open at the last close used
+/// to come back twice, one more copy per launch (reported 22.12.2026). From
+/// 03.08 to 10.11.2026 they opened on the first launch only instead, which made
+/// the setting do nothing from the second launch on and was reported as "does
+/// not work"; neither is right.
+///
+/// 现在启动前读浏览器马上要恢复的那份会话文件（session_tabs.rs），已经开着的
+/// 启动网址不再传。浏览器不会恢复会话（「启动时」设成了新标签页或特定网页），
+/// 或会话文件读不出来时，照旧全部打开：多开一个标签比该开的没开好。
+/// 加密的会话文件由启动参数关掉（launcher.rs `DISABLED_FEATURES`），读的明文那份
+/// 就是浏览器恢复时用的那份。
 ///
 /// With nothing configured, the start page opens on the first launch and
 /// never again: it is proof that the disguise and the exit are working, wanted
@@ -425,6 +430,11 @@ pub fn parse_location(raw: &str) -> Option<(f64, f64)> {
 /// Sessions directory is the very thing the browser will read a moment later.
 fn start_urls_for(dir: &std::path::Path, configured: &[String], start_page: &str) -> Vec<String> {
     if !configured.is_empty() {
+        if crate::session_tabs::restores_last_session(dir) {
+            if let Some(restored) = crate::session_tabs::restored_tabs(dir) {
+                return crate::session_tabs::still_to_open(configured, &restored);
+            }
+        }
         return configured.to_vec();
     }
     if dir.join("Default").join("Sessions").is_dir() {
@@ -5169,6 +5179,19 @@ mod tests {
             vec!["https://shop.example/".to_string()]
         );
         assert!(start_urls_for(&tmp, &[], "http://xiumbrowser.invalid/t/").is_empty());
+
+        // 上次关闭时这个启动页还开着：浏览器会恢复它，不再传一份；没开着的照开。
+        let sessions = tmp.join("Default").join("Sessions");
+        std::fs::write(
+            sessions.join("Session_13442180097268443"),
+            crate::session_tabs::sample_session(&["https://shop.example/catalog"]),
+        )
+        .unwrap();
+        let both = ["https://shop.example/".to_string(), "https://mail.example/".to_string()];
+        assert_eq!(start_urls_for(&tmp, &both, "http://xiumbrowser.invalid/t/"), vec!["https://mail.example/".to_string()]);
+        // 「启动时」设成打开新标签页：不恢复，全部照开。
+        std::fs::write(tmp.join("Default").join("Preferences"), r#"{"session":{"restore_on_startup":5}}"#).unwrap();
+        assert_eq!(start_urls_for(&tmp, &both, "http://xiumbrowser.invalid/t/"), both.to_vec());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

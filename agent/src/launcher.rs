@@ -554,10 +554,17 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
 /// readable with the feature off and goes the same way once. Team profiles
 /// carry their own key ("f10", patch 0110) and were never affected; Windows
 /// keeps v10 on 158 (measured on the box, with and without a key).
+///
+/// EncryptSessionStorage（159 核心默认开启）：会话文件除明文的
+/// `Default/Sessions` 外再写一份加密的 `Default/Sessions_Encrypted`，后续阶段会只写、只读
+/// 加密那份。启动前 agent 要读上次会话还开着哪些标签（session_tabs.rs），避免启动页
+/// 重复打开；关掉它，浏览器只写、只读明文那份，读到的就是浏览器恢复时用的同一份。
+/// 159 的默认阶段本来就是「两份都写、只读明文」，关掉不改变恢复行为。
 #[cfg(target_os = "macos")]
-const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions", "KeychainKeyProviderUserDataDirProtection"];
+const DISABLED_FEATURES: &[&str] =
+    &["DeviceBoundSessions", "KeychainKeyProviderUserDataDirProtection", "EncryptSessionStorage"];
 #[cfg(not(target_os = "macos"))]
-const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions"];
+const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions", "EncryptSessionStorage"];
 
 fn carrier_switches(config: &Carrier, oscrypt: Option<&Carrier>) -> Vec<String> {
     let mut out = vec![config.switch("xiumbrowser-fp")];
@@ -694,9 +701,12 @@ mod tests {
         let disable: Vec<_> = args.iter().filter(|a| a.starts_with("--disable-features=")).collect();
         assert_eq!(enable, ["--enable-features=BoundSessionCredentialsKillSwitch,SessionRestoreInfobar:continue_session/true"]);
         #[cfg(target_os = "macos")]
-        assert_eq!(disable, ["--disable-features=DeviceBoundSessions,KeychainKeyProviderUserDataDirProtection"]);
+        assert_eq!(
+            disable,
+            ["--disable-features=DeviceBoundSessions,KeychainKeyProviderUserDataDirProtection,EncryptSessionStorage"]
+        );
         #[cfg(not(target_os = "macos"))]
-        assert_eq!(disable, ["--disable-features=DeviceBoundSessions"]);
+        assert_eq!(disable, ["--disable-features=DeviceBoundSessions,EncryptSessionStorage"]);
     }
 
     #[test]
