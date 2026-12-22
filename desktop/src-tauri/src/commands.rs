@@ -5569,8 +5569,15 @@ pub async fn shared_with_me(state: State<'_, AppState>) -> R<Vec<UiProfile>> {
 /// all seeds are negative as an i64, and a numeric cast would hand the profile
 /// a different machine.
 fn upload_body(me: &crate::agent::LocalProfile, proxy_id: Option<String>) -> serde_json::Value {
+    // 服务端建环境时接受的字段都要带上。之前漏了备注、启动页和状态，
+    // 移到团队后这三项在服务端是空的，而本机原件已进回收站，看起来就是丢了。
+    // 本机的域名列表（blocklists）不随行：团队按成员授权下发组织的域名列表，
+    // 没有按环境保存的位置。
     serde_json::json!({
         "name": me.name,
+        "notes": me.notes,
+        "status": me.status,
+        "start_urls": me.start_urls,
         "tags": me.tags,
         "persona_id": me.persona_id,
         "fp_seed": xiumbrowser_shared::persona::seed::to_hex(
@@ -5581,6 +5588,31 @@ fn upload_body(me: &crate::agent::LocalProfile, proxy_id: Option<String>) -> ser
         "overrides": me.overrides,
         "proxy_id": proxy_id,
     })
+}
+
+/// 团队代理列表里的这一项是不是本机这个代理，决定上传时复用它还是新建一个。
+///
+/// 之前只比 host 和 port。订阅里常见多个节点共用同一个 CDN 域名和端口，协议或
+/// 配置各不相同；按那条规则，第二个环境上传时会认成第一个环境的代理，再用自己的
+/// 配置覆盖它，第一个环境从此走错节点或连不上。现在协议也要一致；Mihomo 和
+/// WireGuard 的整份配置封在口令里，服务端看不到，再加上名称一致才算同一个节点。
+///
+/// 服务端列表（`ProxySummary`）没有 host、port 两列，只有 `display`：有查看口令权限时
+/// 是 `host:port`，没有时主机名打码。之前读的是不存在的 host 字段，匹配从未成立，
+/// 每移动一个环境就新建一个团队代理，共用节点的环境在团队里各有一份重复。
+/// 打码的 `display` 对不上本机地址，按新代理处理，不会误认。
+fn same_team_proxy(remote: &serde_json::Value, local: &crate::agent::LocalProxy) -> bool {
+    let text = |k: &str| remote.get(k).and_then(|v| v.as_str());
+    let Some((host, port)) = text("display").and_then(|d| d.rsplit_once(':')) else {
+        return false;
+    };
+    if host != local.host || port.parse::<u16>().ok() != Some(local.port) || text("kind") != Some(local.kind.as_str()) {
+        return false;
+    }
+    if matches!(local.kind.as_str(), "mihomo" | "wireguard") {
+        return text("name") == Some(local.name.as_str());
+    }
+    true
 }
 
 #[tauri::command]
@@ -5671,10 +5703,7 @@ pub async fn upload_profile(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|x| {
-                    x.get("host").and_then(|v| v.as_str()) == Some(p.host.as_str())
-                        && x.get("port").and_then(|v| v.as_i64()) == Some(p.port as i64)
-                })
+                .find(|x| same_team_proxy(x, p))
                 .and_then(|x| x.get("id").and_then(|v| v.as_str()).map(str::to_string));
 
             let credentials = xiumbrowser_shared::api::ProxyCredentials {
@@ -5724,20 +5753,21 @@ pub async fn upload_profile(
                 }
                 Some(id) => Some(id),
                 None => {
+                    let mut body = serde_json::json!({
+                        "name": p.name,
+                        "kind": p.kind,
+                        "host": p.host,
+                        "port": p.port,
+                        "credentials_enc": hex(&enc),
+                        "wrapped_dek": hex(&dek),
+                    });
+                    // 分组随代理进入团队列表；未分组时不发，旧服务端也会忽略这两个字段。
+                    if let Some(group_id) = p.group_id.as_ref().filter(|v| !v.is_empty()) {
+                        body["group_id"] = serde_json::json!(group_id);
+                        body["group_name"] = serde_json::json!(p.group_name.clone().unwrap_or_default());
+                    }
                     let made: serde_json::Value = state
-                        .call(
-                            reqwest::Method::POST,
-                            "/v1/proxies",
-                            Body::Json(serde_json::json!({
-                                "name": p.name,
-                                "kind": p.kind,
-                                "host": p.host,
-                                "port": p.port,
-                                "credentials_enc": hex(&enc),
-                                "wrapped_dek": hex(&dek),
-                            })),
-                            true,
-                        )
+                        .call(reqwest::Method::POST, "/v1/proxies", Body::Json(body), true)
                         .await?;
                     made.get("id").and_then(|v| v.as_str()).map(str::to_string)
                 }
@@ -6138,6 +6168,48 @@ mod upload_tests {
         let body = upload_body(&p, Some("p".into()));
         assert_eq!(body["timezone"], serde_json::json!("Europe/Berlin"));
         assert_eq!(body["languages"], serde_json::json!(["de-DE", "de"]));
+    }
+
+    fn local_proxy(name: &str, kind: &str, host: &str, port: u16) -> crate::agent::LocalProxy {
+        serde_json::from_value(serde_json::json!({
+            "id": "local", "name": name, "kind": kind, "host": host, "port": port,
+            "last_country": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_team_proxy_is_recognised_by_its_display_kind_and_node_name() {
+        let remote = serde_json::json!({
+            "id": "r", "name": "VanJay-vmess-ws", "kind": "mihomo",
+            "display": "cdn.example.test:443",
+        });
+        assert!(same_team_proxy(&remote, &local_proxy("VanJay-vmess-ws", "mihomo", "cdn.example.test", 443)));
+        // 同一 CDN 地址上的另一个节点：不能当成同一个，否则会用它的配置覆盖前者。
+        assert!(!same_team_proxy(&remote, &local_proxy("VanJay-vless", "mihomo", "cdn.example.test", 443)));
+        assert!(!same_team_proxy(&remote, &local_proxy("VanJay-vmess-ws", "socks5", "cdn.example.test", 443)));
+        assert!(!same_team_proxy(&remote, &local_proxy("VanJay-vmess-ws", "mihomo", "cdn.example.test", 8443)));
+        // 无权查看口令时主机名打码，对不上，按新代理处理。
+        let masked = serde_json::json!({ "name": "x", "kind": "http", "display": "cd***.test:443" });
+        assert!(!same_team_proxy(&masked, &local_proxy("x", "http", "cdn.example.test", 443)));
+        let plain = serde_json::json!({ "name": "别名不同", "kind": "http", "display": "cdn.example.test:443" });
+        assert!(same_team_proxy(&plain, &local_proxy("x", "http", "cdn.example.test", 443)));
+    }
+
+    #[test]
+    fn notes_start_pages_and_stage_reach_the_team() {
+        // 移到团队后备注和启动页曾经变空：请求体里没有这几项，服务端按空值建了环境。
+        let mut p = follows_its_exit();
+        p.notes = "主号，勿动".into();
+        p.status = "养号中".into();
+        p.start_urls = vec!["https://www.reddit.com/".into(), "https://mail.example.test/".into()];
+        let body = upload_body(&p, Some("p".into()));
+        assert_eq!(body["notes"], serde_json::json!("主号，勿动"));
+        assert_eq!(body["status"], serde_json::json!("养号中"));
+        assert_eq!(
+            body["start_urls"],
+            serde_json::json!(["https://www.reddit.com/", "https://mail.example.test/"])
+        );
     }
 }
 

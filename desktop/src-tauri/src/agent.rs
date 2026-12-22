@@ -77,6 +77,12 @@ pub struct LocalProxy {
     pub username: Option<String>,
     #[serde(default)]
     pub password: Option<String>,
+    /// 所属分组（订阅导入 / 粘贴导入）。环境移到团队时随代理带上，
+    /// 团队代理列表里照样归组显示。旧 agent 不发，读作未分组。
+    #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
