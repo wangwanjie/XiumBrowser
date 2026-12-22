@@ -59,6 +59,27 @@ pub struct Manifest {
     /// Absent in files from before this: those import as they always did.
     #[serde(default)]
     pub cookie_keys: std::collections::HashMap<String, String>,
+    /// R9：这些环境绑定的双跳线路。入口、出口节点作为普通代理放在 `proxies` 里，
+    /// 线路的占位节点也留在 `proxies` 里：不认识本字段的旧版本导入时会因占位节点
+    /// 整体拒绝（`err.routeImport`），而不是把环境导成没有网络。
+    /// 之前的文件没有这一项，读作空。
+    #[serde(default)]
+    pub routes: Vec<ExportedRoute>,
+}
+
+/// 导出文件里的一条线路：只有名称、两跳节点的引用与检测地址。
+/// 检测记录与验证状态不随行：导入机器的网络环境不同，需要在那边重新检测一次，
+/// 第一次检测通过即成为启动版本。
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ExportedRoute {
+    /// 源机器上的线路 ID，导入时只用来找到对应的占位节点。
+    pub id: String,
+    pub name: String,
+    /// 源机器上的节点 ID，对应 `Manifest::proxies` 里的条目。
+    pub entry_node_id: String,
+    pub exit_node_id: String,
+    #[serde(default)]
+    pub checker_url: Option<String>,
 }
 
 /// What it takes to start the browser for one profile: the core, and the
@@ -85,25 +106,53 @@ pub async fn export_project(
         .find(|p| p.id == project_id)
         .ok_or_else(|| anyhow::anyhow!("no such project"))?;
     let profiles = store.profiles(Some(project_id)).await?;
-    refuse_routes(&profiles, "in this project")?;
     export_profiles(store, &project.name, profiles, dest, passphrase, with_data, &profile_dir, core_for).await
 }
 
-/// R9：线路绑定不可迁移（实验期只在本机有效，导出文件里也没有线路本身）。
-/// 明确拒绝整个导出，而不是把占位节点当成普通代理带走。
-/// `scope` 只用于英文说明（单个项目 / 整机导出）。
-fn refuse_routes(profiles: &[Profile], scope: &str) -> anyhow::Result<()> {
-    let on_routes = profiles
-        .iter()
-        .filter(|p| p.proxy.as_ref().is_some_and(|x| x.kind == crate::store::routes::ROUTE_KIND))
-        .count();
-    if on_routes > 0 {
-        return Err(crate::store::routes::refused(
-            "err.routeExport",
-            format!("{on_routes} profile(s) {scope} use a two-hop route, which cannot be exported yet. Give them another network first."),
-        ));
+/// 环境绑定的线路 ID（去重，按出现顺序）。绑定写在 `proxy_id` 上，
+/// 列表里的 `proxy` 是占位节点，两处都看。
+fn route_ids_of(profiles: &[Profile]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for p in profiles {
+        let bound = p
+            .proxy_id
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .or_else(|| p.proxy.as_ref().map(|x| x.id.as_str()));
+        if let Some(route) = bound.and_then(crate::store::routes::route_of_placeholder) {
+            if !ids.iter().any(|x| x == route) {
+                ids.push(route.to_string());
+            }
+        }
     }
-    Ok(())
+    ids
+}
+
+/// R9：这些环境绑定的线路，取启动版本（还没有验证通过的取最新版本）的两跳节点。
+/// 线路已删除时拒绝整个导出：这样的环境在本机也打不开，导出去只会更难查。
+async fn collect_routes(store: &Store, profiles: &[Profile]) -> anyhow::Result<Vec<ExportedRoute>> {
+    let mut out = Vec::new();
+    for id in route_ids_of(profiles) {
+        let route = store.route(&id).await?.filter(|r| r.deleted_at.is_none()).ok_or_else(|| {
+            crate::store::routes::refused(
+                "err.routeExport",
+                "A profile here uses a two-hop route that no longer exists. Give it another network first.",
+            )
+        })?;
+        let revision = route.active_revision.unwrap_or(route.head_revision);
+        let rev = store
+            .route_revision(&id, revision)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the route \"{}\" has no revision {revision}", route.name))?;
+        out.push(ExportedRoute {
+            id: route.id,
+            name: route.name,
+            entry_node_id: rev.entry_node_id,
+            exit_node_id: rev.exit_node_id,
+            checker_url: rev.checker_url,
+        });
+    }
+    Ok(out)
 }
 
 fn check_passphrase(passphrase: &str) -> anyhow::Result<()> {
@@ -168,8 +217,9 @@ pub async fn export_all(
     if groups.is_empty() {
         anyhow::bail!("there is nothing to export: no projects and no profiles on this machine");
     }
-    // R9：整机导出同样拒绝线路绑定；在写任何文件之前检查，免得留下半套备份。
-    refuse_routes(&all, "on this machine")?;
+    // R9：线路随所在项目的文件一起导出；在写任何文件之前先读一遍，
+    // 线路缺失时整体拒绝，免得留下半套备份。
+    collect_routes(store, &all).await?;
 
     // A folder that already holds exports is refused rather than added to:
     // importing the folder brings back every file in it, and an old file
@@ -239,11 +289,17 @@ async fn export_profiles(
     profile_dir: &impl Fn(&str) -> PathBuf,
     core_for: &CoreFor<'_>,
 ) -> anyhow::Result<u64> {
+    let routes = collect_routes(store, &profiles).await?;
     let used: Vec<Proxy> = {
-        let ids: Vec<String> = profiles
+        let mut ids: Vec<String> = profiles
             .iter()
             .filter_map(|p| p.proxy.as_ref().map(|x| x.id.clone()))
             .collect();
+        // 线路的两跳节点也要随行，导入时据此重建线路。
+        for r in &routes {
+            ids.push(r.entry_node_id.clone());
+            ids.push(r.exit_node_id.clone());
+        }
         // Fetched whole rather than taken from the join, which drops the
         // rotation link and the checker on purpose.
         store
@@ -299,6 +355,7 @@ async fn export_profiles(
         proxies: used,
         with_data,
         cookie_keys,
+        routes,
     };
 
     // tar in memory, then gzip, then seal. Small enough to hold: without
@@ -473,14 +530,10 @@ pub async fn import_project(
     }
 
     let manifest = manifest.ok_or_else(|| anyhow::anyhow!("the archive has no manifest"))?;
-    // R9：旧版本导出的文件可能带线路占位（它把占位当成普通代理）。在写入任何东西
-    // 之前整体拒绝，避免留下半个项目。
-    if manifest.proxies.iter().any(|p| p.kind == crate::store::routes::ROUTE_KIND) {
-        return Err(crate::store::routes::refused(
-            "err.routeImport",
-            "This export contains profiles on a two-hop route, which cannot be imported. Nothing was imported.",
-        ));
-    }
+    // R9：每个线路占位节点都要在 `routes` 里找到对应的线路，线路的两跳节点也都要在
+    // `proxies` 里。旧版本导出的文件会把占位节点当成普通代理带上、没有 `routes`，
+    // 这种文件在写入任何东西之前整体拒绝，避免留下半个项目。
+    check_routes(&manifest)?;
     // Marked, because an import lands beside the project it came from as often
     // as not — and two identical names in a sidebar is a question the operator
     // has to answer by clicking.
@@ -497,10 +550,28 @@ pub async fn import_project(
     // the same id from an earlier import of the same file.
     let mut proxy_ids = std::collections::HashMap::new();
     for proxy in &manifest.proxies {
+        // 线路占位节点由下面重建线路时生成，这里不当作代理写入。
+        if is_route_placeholder(proxy) {
+            continue;
+        }
         let mut fresh = proxy.clone();
         fresh.id = String::new();
         let new_id = store.upsert_proxy(&fresh).await?;
         proxy_ids.insert(proxy.id.clone(), new_id);
+    }
+
+    // R9：用新节点重建线路。新线路是待验证状态，在这台机器上检测通过一次后
+    // 即可启动绑定它的环境。源占位节点 ID 映射到新占位节点 ID，下面的环境
+    // 循环按同一张表改写绑定。
+    for route in &manifest.routes {
+        let (Some(entry), Some(exit)) = (proxy_ids.get(&route.entry_node_id), proxy_ids.get(&route.exit_node_id)) else {
+            anyhow::bail!("the route \"{}\" refers to a proxy the file does not hold", route.name);
+        };
+        let made = store.create_route(&route.name, entry, exit, route.checker_url.as_deref()).await?;
+        proxy_ids.insert(
+            crate::store::routes::placeholder_id(&route.id),
+            crate::store::routes::placeholder_id(&made.id),
+        );
     }
 
     let mut ids = std::collections::HashMap::new();
@@ -542,6 +613,37 @@ pub async fn import_project(
     }
 
     Ok((project_id, manifest.profiles.len()))
+}
+
+/// 线路占位节点：按协议名或 ID 前缀认出来，两者有一个即算。
+fn is_route_placeholder(proxy: &Proxy) -> bool {
+    proxy.kind == crate::store::routes::ROUTE_KIND
+        || crate::store::routes::route_of_placeholder(&proxy.id).is_some()
+}
+
+/// 导入前核对线路：每个占位节点都有对应线路，每条线路的两跳节点都在文件里，
+/// 两跳也都不是占位节点（线路不能嵌套）。
+fn check_routes(manifest: &Manifest) -> anyhow::Result<()> {
+    let real = |id: &str| manifest.proxies.iter().any(|p| p.id == id && !is_route_placeholder(p));
+    for p in manifest.proxies.iter().filter(|p| is_route_placeholder(p)) {
+        let known = crate::store::routes::route_of_placeholder(&p.id)
+            .is_some_and(|route| manifest.routes.iter().any(|r| r.id == route));
+        if !known {
+            return Err(crate::store::routes::refused(
+                "err.routeImport",
+                "This export contains profiles on a two-hop route but not the route itself; it was made by an older XiumBrowser. Nothing was imported.",
+            ));
+        }
+    }
+    for r in &manifest.routes {
+        if !real(&r.entry_node_id) || !real(&r.exit_node_id) {
+            return Err(crate::store::routes::refused(
+                "err.routeImport",
+                format!("The route \"{}\" in this export is missing a hop. Nothing was imported.", r.name),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Turn the passphrase into a key.

@@ -276,39 +276,40 @@ export function Settings({
 
           {tab === "data" && (
             <>
-              {shell.mode === "local" && (
-                <div className="settingsGroup">
-                  <h2>{t("set.transfer")}</h2>
-                  <p>{t("set.transferHint")}</p>
-                  <div className="row">
-                    <button
-                      disabled={!hasProject}
-                      onClick={() => {
-                        onClose();
-                        onExport();
-                      }}
-                    >
-                      {t("nav.export")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onExportAll();
-                      }}
-                    >
-                      {t("nav.exportAll")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onImport();
-                      }}
-                    >
-                      {t("nav.import")}
-                    </button>
-                  </div>
+              {/* 本机项目的导出与导入。登录团队后同样可用：导出只含「在本机」的项目与环境，
+                  团队项目在服务器上，换机器登录同一账号即可使用，提示里说明这一点。 */}
+              <div className="settingsGroup">
+                <h2>{t("set.transfer")}</h2>
+                <p>{t("set.transferHint")}</p>
+                {shell.mode !== "local" && <p>{t("set.transferTeam")}</p>}
+                <div className="row">
+                  <button
+                    disabled={!hasProject}
+                    onClick={() => {
+                      onClose();
+                      onExport();
+                    }}
+                  >
+                    {t("nav.export")}
+                  </button>
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onExportAll();
+                    }}
+                  >
+                    {t("nav.exportAll")}
+                  </button>
+                  <button
+                    onClick={() => {
+                      onClose();
+                      onImport();
+                    }}
+                  >
+                    {t("nav.import")}
+                  </button>
                 </div>
-              )}
+              </div>
 
               <DomainLists />
 

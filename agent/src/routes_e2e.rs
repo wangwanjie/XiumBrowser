@@ -250,10 +250,30 @@ async fn a_two_hop_route_end_to_end() {
     let project = call(&agent, "projects.create", json!({ "name": "p" })).await.unwrap()["id"].as_str().unwrap().to_string();
     call(&agent, "profiles.move", json!({ "ids": [acct], "project_id": project })).await.unwrap();
     let export = home.join("p.xbexport");
-    assert_eq!(
-        refused(&agent, "projects.export", json!({ "id": project, "project_id": project, "path": export, "passphrase": "fictional-passphrase" })).await,
-        "err.routeExport"
-    );
+    // 线路随项目导出：两跳节点与线路本身都在文件里，导入后重建为一条新的待验证线路。
+    call(&agent, "projects.export", json!({ "id": project, "path": export, "passphrase": "fictional-passphrase", "with_data": false }))
+        .await
+        .unwrap();
+    let imported = call(&agent, "projects.import", json!({ "path": export, "passphrase": "fictional-passphrase" }))
+        .await
+        .unwrap();
+    let new_project = imported["project_id"].as_str().unwrap().to_string();
+    let arrived = store.profiles(Some(&new_project)).await.unwrap();
+    assert_eq!(arrived.len(), 1);
+    let new_route = match crate::store::routes::NetworkBinding::of(arrived[0].proxy_id.as_deref(), arrived[0].allow_no_proxy) {
+        crate::store::routes::NetworkBinding::Route { route_id } => route_id,
+        other => panic!("the imported profile lost its route: {other:?}"),
+    };
+    assert_ne!(new_route, rid, "an import makes a route of its own");
+    let rebuilt = store.route(&new_route).await.unwrap().unwrap();
+    assert_eq!(rebuilt.active_revision, None, "an imported route has to be checked on this machine first");
+    let hops = store.route_revision(&new_route, rebuilt.head_revision).await.unwrap().unwrap();
+    assert!(hops.entry_node_id != gw && hops.exit_node_id != lab, "the hops are the imported copies");
+    assert_eq!(store.proxy(&hops.exit_node_id).await.unwrap().unwrap().password.as_deref(), Some(EXIT_PASS));
+    // 导入的环境和线路不留在后续断言里：环境移进回收站，线路随后删除，
+    // 线路列表和计数只看原来那条。
+    call(&agent, "profiles.delete", json!({ "id": arrived[0].id })).await.unwrap();
+    call(&agent, "routes.delete", json!({ "id": new_route })).await.unwrap();
 
     // N11：节点登录变化后，线路需要重新验证，启动被拒绝；重新检测通过后恢复。
     let mut moved = call(&agent, "proxies.list", json!({})).await.unwrap()

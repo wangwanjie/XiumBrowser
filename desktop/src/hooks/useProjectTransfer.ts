@@ -26,7 +26,8 @@ export function useProjectTransfer({
   reload: () => Promise<void>;
 }) {
   const exportProject = async () => {
-    if (!active) {
+    // 导出由本机 agent 完成，只认识「在本机」的项目；团队项目在服务器上，不走这里。
+    if (!active || active.origin !== "local") {
       return;
     }
     // The whole path, not a bare name: a bare name used to land in the

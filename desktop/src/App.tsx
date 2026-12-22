@@ -1001,7 +1001,7 @@ export function App() {
           <Settings
             shell={shell} updates={updates}
             initialTab={settingsTab}
-            hasProject={active !== null}
+            hasProject={active !== null && active.origin === "local"}
             onExport={exportProject}
             onExportAll={exportAllProjects}
             onImport={importProject}
