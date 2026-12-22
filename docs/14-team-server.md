@@ -86,7 +86,7 @@ Postgres, он сломает соседей. Так было у тестера 
 ```bash
 git clone https://github.com/wangwanjie/XiumBrowser xiumbrowser && cd xiumbrowser
 cp .env.example .env
-# в .env: XIUMBROWSER_DB_PASSWORD=свой пароль, XIUMBROWSER_VERSION=0.10.5 (последняя версия со страницы релизов)
+# в .env: XIUMBROWSER_DB_PASSWORD=свой пароль, XIUMBROWSER_VERSION=0.10.6 (последняя версия со страницы релизов)
 docker compose up -d
 curl -s http://127.0.0.1:8901/v1/me  # должно быть {"error":"unauthenticated"}
 ```
@@ -143,10 +143,10 @@ docker run --rm -v xiumbrowser_xiumbrowser-bundles:/b -v "$HOME":/out debian:boo
 
 # 2. Свежий docker-compose.yml и нужная версия
 git fetch --tags
-git checkout v0.10.5
+git checkout v0.10.6
 ```
 
-**3А. Готовый образ.** Поставьте в `.env` строку `XIUMBROWSER_VERSION=0.10.5` и:
+**3А. Готовый образ.** Поставьте в `.env` строку `XIUMBROWSER_VERSION=0.10.6` и:
 
 ```bash
 docker compose pull server
