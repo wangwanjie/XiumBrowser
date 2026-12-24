@@ -465,8 +465,51 @@ impl Relay {
         Ok((bound, handle))
     }
 
+    /// 一条浏览器连接，从头到尾。每个请求都单独走一遍 `handle_request` 里的全部
+    /// 规则：同一条连接上的第二个请求可能去往另一个主机。
     async fn handle_client(&self, mut client: TcpStream) -> Result<(), RelayError> {
-        let (head, leftover) = read_request_head(&mut client).await?;
+        let _ = client.set_nodelay(true);
+        let mut from_client = Vec::new();
+        let mut kept = None;
+        while let Some(raw) = next_request(&mut client, &mut from_client, &mut kept).await? {
+            if !self.handle_request(&mut client, &raw, &mut from_client, &mut kept).await? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// 上游或目标到不了时怎么告诉浏览器。之后连接总是关闭。
+    ///
+    /// 502 是一个真实的 HTTP 响应，所以 `fetch("http://127.0.0.1:1/", {mode:
+    /// "no-cors"})` 会成功，而在 Chrome 里它抛 TypeError：任何页面一行代码就能
+    /// 认出这个中继。因此页面自己发的明文请求什么都不回，直接关闭，浏览器得到
+    /// 网络错误。以下情况仍回 502：
+    ///
+    /// - CONNECT：Chromium 不把隧道的失败响应交给页面，本来就是网络错误；
+    /// - 用户打开的页面（`document_navigation`）：标签页上显示的是网关错误；
+    /// - 检查代理用的中继（`allow_local`）：对面是我们自己的客户端，它读状态码。
+    ///
+    /// 不会引起无限重试：Chromium 只在「连接是复用的，且没收到响应头」时重发
+    /// （HttpNetworkTransaction::ShouldResendRequest），每次重发都用掉一条旧连接，
+    /// 换到新连接后再失败就报错。
+    async fn refuse(&self, client: &mut TcpStream, method: &str, head: &str) {
+        if method == "CONNECT" || self.allow_local || document_navigation(method, head) {
+            let _ = client
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                .await;
+        }
+    }
+
+    /// 处理一个请求。返回这条浏览器连接能否继续接收下一个请求。
+    async fn handle_request(
+        &self,
+        client: &mut TcpStream,
+        raw: &[u8],
+        from_client: &mut Vec<u8>,
+        kept: &mut Option<Kept>,
+    ) -> Result<bool, RelayError> {
+        let head = String::from_utf8_lossy(raw);
         let (method, target) = parse_request_line(&head).ok_or(RelayError::BadRequest)?;
 
         // The start page is answered here rather than fetched from anywhere.
@@ -507,7 +550,7 @@ impl Relay {
                 );
                 client.write_all(response.as_bytes()).await?;
                 client.write_all(body.as_bytes()).await?;
-                return Ok(());
+                return Ok(false);
             }
         }
 
@@ -534,7 +577,7 @@ impl Relay {
             let _ = client
                 .write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                 .await;
-            return Ok(());
+            return Ok(false);
         }
 
         // Nothing on this machine or its network is reachable from a profile.
@@ -565,16 +608,37 @@ impl Relay {
         let loopback_nav = !local && method != "CONNECT" && loopback_navigation(&method, &host, &head);
         if !local && !loopback_nav && !self.allow_local && is_local_target(&host) {
             tracing::debug!(target = %host, "local address refused");
-            let _ = client
-                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-                .await;
-            return Ok(());
+            self.refuse(client, &method, &head).await;
+            return Ok(false);
         }
+
+        // 拨号之前先校验：分界有歧义的请求不该让上游看到任何东西。
+        let request = if method == "CONNECT" {
+            None
+        } else {
+            let mut request = Request::from_browser(raw)?;
+            if loopback_nav {
+                // One request, then the connection ends: a local app gets the
+                // single exchange it expects, and nothing of ours lingers on it.
+                // 协议切换也一并放弃：切换之后的字节就不再受这里的规则约束了。
+                request.head = connection_close(&request.head);
+                request.close = true;
+                request.upgrade = false;
+            }
+            Some(request)
+        };
+
+        // 主机或端口变了，旧的上游连接就地丢弃：它通向另一个源站。
+        let reusable = kept
+            .take()
+            .filter(|k| request.is_some() && !loopback_nav && k.port == port && k.host.eq_ignore_ascii_case(&host));
 
         // Kill-switch lives here: a failure to reach upstream produces an error
         // response, never a direct connection. And a local host that cannot be
         // reached locally is refused too, never handed to the proxy.
-        let dialled = if local {
+        let dialled = if let Some(k) = reusable {
+            Ok(k.conn)
+        } else if local {
             dial_local(&host, port).await
         } else if loopback_nav {
             dial_loopback(&host, port).await
@@ -585,36 +649,39 @@ impl Relay {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(target = %host, local, error = %e, "upstream failed — refusing, not falling back");
-                let _ = client
-                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
-                    .await;
+                self.refuse(client, &method, &head).await;
                 return Err(e);
             }
         };
 
-        if method == "CONNECT" {
-            client
-                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                .await?;
-        } else {
-            // Replay the request we already consumed, minus proxy-only headers.
-            let mut cleaned = strip_proxy_headers(&head);
-            if loopback_nav {
-                // One request, then the connection ends. From here on the
-                // client socket is piped to the local server as it is, and
-                // Chromium may send its next request over the same proxy
-                // connection — one a page made, which the check above never
-                // sees. Asking the server to close keeps it to this one.
-                cleaned = connection_close(&cleaned);
+        let after = match request {
+            None => {
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await?;
+                After::Upgraded
             }
-            upstream.write_all(cleaned.as_bytes()).await?;
-            if !leftover.is_empty() {
-                upstream.write_all(&leftover).await?;
+            Some(request) => {
+                upstream.set_nodelay();
+                exchange(client, from_client, &mut upstream, request).await?
+            }
+        };
+        match after {
+            After::Keep => {
+                *kept = Some(Kept { host, port, conn: upstream });
+                Ok(true)
+            }
+            After::Close => Ok(false),
+            // 从这里起两边说的不再是 HTTP（隧道，或者 101 之后）。
+            After::Upgraded => {
+                if !from_client.is_empty() {
+                    upstream.write_all(from_client).await?;
+                    upstream.flush().await?;
+                }
+                tokio::io::copy_bidirectional(client, &mut upstream).await?;
+                Ok(false)
             }
         }
-
-        tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
-        Ok(())
     }
 
     /// `pub(crate)` for `diagnose`, which wants to fail exactly where a
@@ -969,7 +1036,7 @@ async fn awaiting_tunnel<T>(
 ///
 /// Two shapes, because a proxy hands back a socket and a tunnel hands back one
 /// end of a duplex. Everything downstream only ever calls
-/// `copy_bidirectional`, which takes any stream — so this exists solely to give
+/// stream traits — so this exists solely to give
 /// the two a common name, rather than to add behaviour.
 pub enum Conn {
     Tcp(TcpStream),
@@ -982,6 +1049,19 @@ pub enum Conn {
 
 /// 双跳线路建立后的流：外层是与入口的 TLS，内层是经入口隧道与出口的 TLS。
 pub type ChainStream = tokio_rustls::client::TlsStream<tokio_rustls::client::TlsStream<TcpStream>>;
+
+impl Conn {
+    /// Chrome 对自己的套接字都关掉 Nagle。隧道那一种没有本机套接字。
+    fn set_nodelay(&self) {
+        let tcp = match self {
+            Conn::Tcp(s) => s,
+            Conn::Tls(s) => s.get_ref().0,
+            Conn::Chain(s) => s.get_ref().0.get_ref().0,
+            Conn::Tunnel(_) => return,
+        };
+        let _ = tcp.set_nodelay(true);
+    }
+}
 
 impl tokio::io::AsyncRead for Conn {
     fn poll_read(
@@ -1638,6 +1718,614 @@ async fn http_connect<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 }
 
 // ---------------------------------------------------------------------------
+// 明文 HTTP/1.1：逐请求转发
+// ---------------------------------------------------------------------------
+//
+// Chromium 会在同一条代理连接上连续发多个请求，每个都是代理形状
+// （`GET http://host/path`、`Proxy-Connection`），目标主机也可能换掉。以前只处理
+// 第一个，其余字节原样拷贝：源站从第二个请求起就看见代理的痕迹，黑名单和本机
+// 地址的规则也只管到第一个请求。因此这里按 HTTP/1.1 的分界逐个请求处理。
+//
+// 响应一律逐字节转发，只为找到结尾而解析；解析规则照着 Chromium 的
+// net/http（HttpStreamParser、HttpChunkedDecoder、HttpResponseHeaders），
+// 两边对「响应在哪里结束」必须得出同一个答案。
+
+/// 单个请求头或响应头的上限，与 Chromium 对响应头的上限（256 KB）一致。
+const MAX_HEAD: usize = 256 * 1024;
+
+/// 请求还在等响应时，最多替浏览器存下多少后续字节。
+const MAX_PIPELINED: usize = 64 * 1024;
+
+/// 块大小行与 trailer 行的上限，同 HttpChunkedDecoder::kMaxLineBufLen。
+const MAX_CHUNK_LINE: usize = 16 * 1024;
+
+/// 浏览器这条连接上保留的上游连接。只留一条：主机或端口一变就换新的。
+struct Kept {
+    host: String,
+    port: u16,
+    conn: Conn,
+}
+
+/// 一次请求与响应走完之后，浏览器这条连接怎么办。
+#[derive(Debug, PartialEq)]
+enum After {
+    /// 两边都还能用，等下一个请求。
+    Keep,
+    /// 响应已经完整交付，或者连接的结束就是响应的结尾。
+    Close,
+    /// 101：此后不再是 HTTP。
+    Upgraded,
+}
+
+fn malformed_response(what: &str) -> RelayError {
+    RelayError::Io(io::Error::new(io::ErrorKind::InvalidData, format!("malformed response: {what}")))
+}
+
+/// 读出下一个请求头。连接在两个请求之间结束时返回 `None`。
+///
+/// 空闲期间同时看着保留的上游：源站关闭空闲连接，或者发来没人要的字节
+/// （例如 408），直连的 Chrome 会当场丢弃这条连接。浏览器这一侧也跟着关掉，
+/// 否则它会把下一个请求发到一条已经死掉的连接上。
+async fn next_request(
+    client: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    kept: &mut Option<Kept>,
+) -> Result<Option<Vec<u8>>, RelayError> {
+    let mut stray = [0u8; 1];
+    loop {
+        if let Some(end) = find_headers_end(buf) {
+            return Ok(Some(buf.drain(..end).collect()));
+        }
+        // A head this large is not a browser talking to its own proxy.
+        if buf.len() > MAX_HEAD {
+            return Err(RelayError::BadRequest);
+        }
+        buf.reserve(4096);
+        let n = match kept.as_mut() {
+            Some(k) => {
+                tokio::select! {
+                    biased;
+                    n = client.read_buf(buf) => n?,
+                    _ = k.conn.read(&mut stray) => return Ok(None),
+                }
+            }
+            None => client.read_buf(buf).await?,
+        };
+        if n == 0 {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            return Err(RelayError::BadRequest);
+        }
+    }
+}
+
+/// 浏览器发来的一个明文请求，已改写成直连 Chrome 会发给源站的样子。
+#[derive(Debug)]
+struct Request {
+    /// 要发给源站的请求头，含结尾空行。
+    head: Vec<u8>,
+    body: Body,
+    /// 浏览器自己要求响应后关闭（或者是 HTTP/1.0）。
+    close: bool,
+    /// 请求了协议切换；只有这样 101 才说得通。
+    upgrade: bool,
+    is_head: bool,
+}
+
+impl Request {
+    /// 校验并改写。只动三处，其余字节、顺序、大小写原样保留：
+    ///
+    /// - 请求行从绝对形式还原成 origin 形式；
+    /// - `Proxy-Connection` 原位改名为 `Connection`。Chromium 在两种情况下
+    ///   都把它放在紧跟 Host 的位置，只有名字不同，所以改名就等于直连的样子；
+    /// - 去掉 `Proxy-Authorization`。
+    ///
+    /// 分界有歧义的请求一律拒绝（CL 与 TE 并存、重复的 CL、裸 CR/LF、折行、
+    /// 冒号前的空格）：Chromium 不会这样发，而我们和源站对请求结尾理解不同，
+    /// 就能把第二个请求藏在第一个的正文里绕过黑名单。
+    fn from_browser(raw: &[u8]) -> Result<Self, RelayError> {
+        let bad = || RelayError::BadRequest;
+        let lines = raw.strip_suffix(b"\r\n").ok_or_else(bad)?;
+        let mut lines = lines.split_inclusive(|b| *b == b'\n').map(|l| {
+            let l = l.strip_suffix(b"\r\n")?;
+            (!l.iter().any(|b| matches!(b, b'\r' | b'\n' | 0))).then_some(l)
+        });
+
+        let first = lines.next().flatten().ok_or_else(bad)?;
+        let first = std::str::from_utf8(first).map_err(|_| bad())?;
+        let mut parts = first.split(' ');
+        let (method, target, version) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(m), Some(t), Some(v), None) if !m.is_empty() && !t.is_empty() => (m, t, v),
+            _ => return Err(bad()),
+        };
+        if version != "HTTP/1.1" && version != "HTTP/1.0" {
+            return Err(bad());
+        }
+
+        let mut headers: Vec<(&[u8], &[u8], &[u8])> = Vec::new();
+        for line in lines {
+            let line = line.ok_or_else(bad)?;
+            let colon = line.iter().position(|b| *b == b':').ok_or_else(bad)?;
+            let name = &line[..colon];
+            if name.is_empty() || name.iter().any(|b| b.is_ascii_whitespace()) {
+                return Err(bad());
+            }
+            headers.push((line, name, line[colon + 1..].trim_ascii()));
+        }
+        let named = |n: &'static str| headers.iter().filter(move |h| h.1.eq_ignore_ascii_case(n.as_bytes())).map(|h| h.2);
+
+        let lengths: Vec<&[u8]> = named("content-length").collect();
+        let codings: Vec<&[u8]> = named("transfer-encoding").collect();
+        let body = match (lengths.as_slice(), codings.as_slice()) {
+            ([], []) => Body::Length(0),
+            ([n], []) => Body::Length(decimal(n).ok_or_else(bad)?),
+            ([], [c]) if c.eq_ignore_ascii_case(b"chunked") && version == "HTTP/1.1" => Body::chunked(true),
+            _ => return Err(bad()),
+        };
+
+        let has_connection = named("connection").next().is_some();
+        let asks = |token: &str| {
+            named("connection")
+                .chain(named("proxy-connection"))
+                .flat_map(|v| v.split(|b| *b == b','))
+                .any(|t| t.trim_ascii().eq_ignore_ascii_case(token.as_bytes()))
+        };
+
+        let mut head = Vec::with_capacity(raw.len());
+        head.extend_from_slice(format!("{method} {} {version}\r\n", origin_form(target)).as_bytes());
+        for (line, name, _) in &headers {
+            if name.eq_ignore_ascii_case(b"proxy-authorization") {
+                continue;
+            }
+            if name.eq_ignore_ascii_case(b"proxy-connection") {
+                if has_connection {
+                    continue;
+                }
+                head.extend_from_slice(b"Connection");
+                head.extend_from_slice(&line[name.len()..]);
+            } else {
+                head.extend_from_slice(line);
+            }
+            head.extend_from_slice(b"\r\n");
+        }
+        head.extend_from_slice(b"\r\n");
+
+        Ok(Self {
+            head,
+            body,
+            close: version == "HTTP/1.0" || asks("close"),
+            upgrade: named("upgrade").next().is_some(),
+            is_head: method == "HEAD",
+        })
+    }
+}
+
+/// 绝对形式的请求目标还原成 origin 形式。
+fn origin_form(target: &str) -> String {
+    let Some(rest) = target.strip_prefix("http://").or_else(|| target.strip_prefix("https://")) else {
+        return target.to_string();
+    };
+    match rest.find(['/', '?']) {
+        Some(i) if rest[i..].starts_with('/') => rest[i..].to_string(),
+        Some(i) => format!("/{}", &rest[i..]),
+        None => "/".to_string(),
+    }
+}
+
+/// 只收纯数字。`parse` 单独用会放过 `+5`。
+fn decimal(v: &[u8]) -> Option<u64> {
+    if v.is_empty() || !v.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(v).ok()?.parse().ok()
+}
+
+/// 正文还剩多少，按报文自己声明的分界来算。
+#[derive(Debug)]
+enum Body {
+    Length(u64),
+    Chunked(Chunks),
+    /// 一直到对端关闭连接。只可能是响应。
+    UntilClose,
+}
+
+impl Body {
+    fn chunked(strict: bool) -> Self {
+        Body::Chunked(Chunks { at: ChunkAt::Size, line: Vec::new(), strict })
+    }
+
+    /// `input` 开头有多少字节属于这个正文，并记下进度。
+    fn feed(&mut self, input: &[u8]) -> Result<usize, RelayError> {
+        match self {
+            Body::Length(left) => {
+                let take = (*left).min(input.len() as u64);
+                *left -= take;
+                Ok(take as usize)
+            }
+            Body::Chunked(c) => c.feed(input),
+            Body::UntilClose => Ok(input.len()),
+        }
+    }
+
+    fn done(&self) -> bool {
+        match self {
+            Body::Length(left) => *left == 0,
+            Body::Chunked(c) => c.at == ChunkAt::Done,
+            Body::UntilClose => false,
+        }
+    }
+}
+
+/// 分块正文的扫描器：只找结尾，不改动任何字节。
+#[derive(Debug)]
+struct Chunks {
+    at: ChunkAt,
+    /// 尚未读完的一行（块大小或 trailer）。
+    line: Vec<u8>,
+    /// 请求方向为真：行必须以 CRLF 结束。响应方向与 Chromium 一样容忍裸 LF。
+    strict: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ChunkAt {
+    Size,
+    Data(u64),
+    /// 块数据之后的那个空行。
+    DataEnd,
+    Trailer,
+    Done,
+}
+
+impl Chunks {
+    fn feed(&mut self, input: &[u8]) -> Result<usize, RelayError> {
+        let mut i = 0;
+        while i < input.len() && self.at != ChunkAt::Done {
+            if let ChunkAt::Data(left) = self.at {
+                let take = left.min((input.len() - i) as u64);
+                i += take as usize;
+                self.at = if take == left { ChunkAt::DataEnd } else { ChunkAt::Data(left - take) };
+                continue;
+            }
+            let b = input[i];
+            i += 1;
+            if b != b'\n' {
+                self.line.push(b);
+                if self.line.len() > MAX_CHUNK_LINE {
+                    return Err(malformed_response("chunk line too long"));
+                }
+                continue;
+            }
+            let mut line = std::mem::take(&mut self.line);
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            } else if self.strict {
+                return Err(RelayError::BadRequest);
+            }
+            if self.strict && line.contains(&b'\r') {
+                return Err(RelayError::BadRequest);
+            }
+            self.at = match self.at {
+                ChunkAt::Size => match chunk_size(&line).ok_or_else(|| malformed_response("chunk size"))? {
+                    0 => ChunkAt::Trailer,
+                    n => ChunkAt::Data(n),
+                },
+                ChunkAt::DataEnd if line.is_empty() => ChunkAt::Size,
+                ChunkAt::DataEnd => return Err(malformed_response("chunk data runs past its size")),
+                ChunkAt::Trailer if line.is_empty() => ChunkAt::Done,
+                other => other,
+            };
+        }
+        Ok(i)
+    }
+}
+
+/// 块大小行：十六进制数，后面可以有 `;扩展`。
+fn chunk_size(line: &[u8]) -> Option<u64> {
+    let digits = line.split(|b| *b == b';').next()?.trim_ascii_end();
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    u64::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+}
+
+/// 先发 `out`（报文头），再把正文从 `r` 搬到 `w`，正好停在正文结尾。
+///
+/// 已经到手的正文和报文头合在一次写里，与 Chrome 发小请求时一样，也省得
+/// 两次小写撞上延迟确认。
+///
+/// `keep_draining`：写失败后不报错，继续把浏览器的上传读完再丢掉。源站可以
+/// 不等上传结束就回答并关闭，而浏览器要发完才去读响应。
+async fn pump<R, W>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    w: &mut W,
+    mut out: Vec<u8>,
+    mut body: Body,
+    keep_draining: bool,
+) -> Result<(), RelayError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut broken = false;
+    loop {
+        let take = body.feed(buf)?;
+        out.extend(buf.drain(..take));
+        if !out.is_empty() && !broken {
+            let sent = async {
+                w.write_all(&out).await?;
+                // 到代理的 TLS 会把字节留在自己的缓冲里，不刷新对端就收不到。
+                w.flush().await
+            };
+            if let Err(e) = sent.await {
+                if !keep_draining {
+                    return Err(e.into());
+                }
+                broken = true;
+            }
+        }
+        out.clear();
+        if body.done() {
+            return Ok(());
+        }
+        buf.reserve(16 * 1024);
+        if r.read_buf(buf).await? == 0 {
+            if matches!(body, Body::UntilClose) {
+                return Ok(());
+            }
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+        }
+    }
+}
+
+/// 请求已经发完、还在等响应时，继续听浏览器这一侧。
+///
+/// 提前发来的下一个请求存进 `buf`；浏览器关闭（页面取消了请求）时把 FIN 传给
+/// 源站，和直连时源站看到的一样，然后返回。
+async fn watch_client<R, W>(r: &mut R, buf: &mut Vec<u8>, w: &mut W)
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        if buf.len() >= MAX_PIPELINED {
+            return std::future::pending().await;
+        }
+        buf.reserve(4096);
+        match r.read_buf(buf).await {
+            Ok(0) | Err(_) => {
+                let _ = w.shutdown().await;
+                return;
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
+/// 一个请求和它的响应。两个方向同时搬：源站可能先回 100 Continue 才肯收正文，
+/// 也可能不等正文结束就回答。
+///
+/// 返回 `Err` 时调用方直接关闭浏览器连接，不写任何字节。
+async fn exchange(
+    client: &mut TcpStream,
+    from_client: &mut Vec<u8>,
+    upstream: &mut Conn,
+    request: Request,
+) -> Result<After, RelayError> {
+    let (mut client_r, mut client_w) = client.split();
+    let (mut up_r, mut up_w) = tokio::io::split(upstream);
+    let Request { head, body, close, upgrade, is_head } = request;
+
+    let answer = relay_response(&mut up_r, &mut client_w, upgrade, is_head);
+    tokio::pin!(answer);
+    let mut after = None;
+    {
+        let upload = pump(&mut client_r, from_client, &mut up_w, head, body, true);
+        tokio::pin!(upload);
+        loop {
+            tokio::select! {
+                biased;
+                sent = &mut upload => {
+                    sent?;
+                    break;
+                }
+                got = &mut answer, if after.is_none() => after = Some(got?),
+            }
+        }
+    }
+    let after = match after {
+        Some(a) => a,
+        None => {
+            tokio::select! {
+                biased;
+                got = &mut answer => got?,
+                _ = watch_client(&mut client_r, from_client, &mut up_w) => {
+                    // 浏览器的发送方向已经结束。响应照样送完，以防它只是半关闭。
+                    (&mut answer).await?;
+                    After::Close
+                }
+            }
+        }
+    };
+    if close && after == After::Keep {
+        return Ok(After::Close);
+    }
+    Ok(after)
+}
+
+/// 把一个响应（连同前面的 1xx）逐字节转给浏览器，并判断连接能否继续用。
+async fn relay_response<R, W>(r: &mut R, w: &mut W, upgrade: bool, is_head: bool) -> Result<After, RelayError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut buf = Vec::new();
+    loop {
+        let Some(end) = read_response_head(r, &mut buf).await? else {
+            // 不是 HTTP/1.x 的回答。原样交给浏览器，由它按 HTTP/0.9 或出错处理。
+            pump(r, &mut buf, w, Vec::new(), Body::UntilClose, false).await?;
+            return Ok(After::Close);
+        };
+        let mut head: Vec<u8> = buf.drain(..end).collect();
+        let answer = Response::parse(&head);
+        if answer.status == 101 {
+            if !upgrade {
+                return Err(malformed_response("101 to a request that asked for no upgrade"));
+            }
+            head.append(&mut buf);
+            w.write_all(&head).await?;
+            w.flush().await?;
+            return Ok(After::Upgraded);
+        }
+        if (100..200).contains(&answer.status) {
+            w.write_all(&head).await?;
+            w.flush().await?;
+            continue;
+        }
+        let body = answer.body(is_head)?;
+        let ends_with_connection = matches!(body, Body::UntilClose);
+        pump(r, &mut buf, w, head, body, false).await?;
+        // 响应结束后还有多余字节：没有哪个请求对应它。Chrome 也不会再用这样的
+        // 连接，留着就会把它当成下一个请求的响应。
+        if ends_with_connection || !answer.keep_alive() || !buf.is_empty() {
+            return Ok(After::Close);
+        }
+        return Ok(After::Keep);
+    }
+}
+
+/// 读到响应头结束，返回其长度。对方说的不是 HTTP/1.x 时返回 `None`，已读的
+/// 字节留在 `buf` 里。一个字节都没有就关闭是错误：浏览器那边也该什么都收不到。
+async fn read_response_head<R: tokio::io::AsyncRead + Unpin>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+) -> Result<Option<usize>, RelayError> {
+    loop {
+        // Chromium 允许状态行前有最多 4 个杂字节（HttpUtil::LocateStartOfStatusLine）。
+        let start = (0..=4).find(|i| buf.get(*i..*i + 4).is_some_and(|w| w.eq_ignore_ascii_case(b"http")));
+        match start {
+            Some(s) => {
+                if let Some(end) = find_response_end(&buf[s..]) {
+                    return Ok(Some(s + end));
+                }
+            }
+            None if buf.len() >= 8 => return Ok(None),
+            None => {}
+        }
+        if buf.len() > MAX_HEAD {
+            return Ok(None);
+        }
+        buf.reserve(16 * 1024);
+        if r.read_buf(buf).await? == 0 {
+            if buf.is_empty() {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            }
+            return Ok(None);
+        }
+    }
+}
+
+/// 响应头的结尾，规则同 HttpUtil::LocateEndOfHeaders：行尾可以只有 LF。
+fn find_response_end(buf: &[u8]) -> Option<usize> {
+    let mut last = 0u8;
+    let mut was_lf = false;
+    for (i, &c) in buf.iter().enumerate() {
+        if c == b'\n' {
+            if was_lf {
+                return Some(i + 1);
+            }
+            was_lf = true;
+        } else if c != b'\r' || last != b'\n' {
+            was_lf = false;
+        }
+        last = c;
+    }
+    None
+}
+
+/// 决定响应分界所需要的那几样，别的头不看。
+struct Response {
+    status: u16,
+    /// HTTP/1.1 及以上。
+    modern: bool,
+    /// 名字小写。
+    headers: Vec<(String, String)>,
+}
+
+impl Response {
+    /// 不失败：Chromium 对残缺的状态行也有默认值（1.0、200），这里取同样的。
+    fn parse(head: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(head);
+        let mut lines = text.trim_start_matches(['\r', '\n']).split('\n').map(|l| l.trim_end_matches('\r'));
+        let first = lines.next().unwrap_or_default();
+        let (version, rest) = first.split_once(' ').unwrap_or((first, ""));
+        let (major, minor) = version
+            .rsplit_once('/')
+            .and_then(|(_, v)| v.split_once('.'))
+            .and_then(|(a, b)| Some((a.parse::<u8>().ok()?, b.parse::<u8>().ok()?)))
+            .unwrap_or((1, 0));
+        let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
+
+        let mut headers: Vec<(String, String)> = Vec::new();
+        for line in lines {
+            if line.starts_with([' ', '\t']) {
+                // 折行：接到上一个头的值后面。
+                if let Some((_, value)) = headers.last_mut() {
+                    value.push(' ');
+                    value.push_str(line.trim());
+                }
+                continue;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+            }
+        }
+        Self { status: digits.parse().unwrap_or(200), modern: (major, minor) >= (1, 1), headers }
+    }
+
+    /// 某个头的全部值，逗号拆开。
+    fn values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.headers.iter().filter(move |(n, _)| n == name).flat_map(|(_, v)| v.split(',')).map(str::trim)
+    }
+
+    /// 顺序同 HttpStreamParser::CalculateResponseBodySize。
+    fn body(&self, is_head: bool) -> Result<Body, RelayError> {
+        if is_head || matches!(self.status, 204 | 205 | 304) {
+            return Ok(Body::Length(0));
+        }
+        if self.modern && self.values("transfer-encoding").any(|v| v.eq_ignore_ascii_case("chunked")) {
+            return Ok(Body::chunked(false));
+        }
+        let mut lengths = self.values("content-length");
+        let Some(first) = lengths.next() else {
+            return Ok(Body::UntilClose);
+        };
+        // 互相矛盾的长度可能是响应走私，Chrome 对它报错。
+        if lengths.any(|v| v != first) {
+            return Err(malformed_response("conflicting Content-Length"));
+        }
+        Ok(decimal(first.as_bytes()).map_or(Body::UntilClose, Body::Length))
+    }
+
+    /// 规则同 HttpResponseHeaders::IsKeepAlive：第一个认得的词说了算。
+    fn keep_alive(&self) -> bool {
+        self.values("connection")
+            .chain(self.values("proxy-connection"))
+            .find_map(|v| {
+                if v.eq_ignore_ascii_case("keep-alive") {
+                    Some(true)
+                } else if v.eq_ignore_ascii_case("close") {
+                    Some(false)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(self.modern)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
@@ -1766,15 +2454,43 @@ fn loopback_navigation(method: &str, host: &str, head: &str) -> bool {
     if !method.eq_ignore_ascii_case("GET") || !is_loopback_host(host) {
         return false;
     }
-    let header = |name: &str| {
-        head.lines().skip(1).find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_ascii_lowercase())
-        })
-    };
+    let header = |name: &str| header_value(head, name);
     let top_level =
         header("sec-fetch-mode").as_deref() == Some("navigate") && header("sec-fetch-dest").as_deref() == Some("document");
     top_level || header("sec-fetch-site").as_deref() == Some("same-origin")
+}
+
+/// 一个请求头的值，小写。没有这个头时为 `None`。
+fn header_value(head: &str, name: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_ascii_lowercase())
+    })
+}
+
+/// 这是用户在打开一个页面，还是某个页面自己发的请求？只决定失败时回不回 502。
+///
+/// 有 `Sec-Fetch-Dest` 就以它为准：页面写不了这个头。但 Chromium 只对可信来源
+/// （https、本机回环）发送它，普通的 http:// 主机收不到，局域网地址也一样。
+///
+/// 没有它时看 `Upgrade-Insecure-Requests: 1` 加上接受 text/html：只有导航会这样
+/// 发。跨源的 no-cors 请求加不上这个头，cors 请求加上它就要先过 OPTIONS 预检，
+/// 而 OPTIONS 不算导航。iframe 也会带着它，与顶层导航分不开，于是仍得到 502；
+/// 页面从中看不出差别：Chrome 的错误页同样触发 iframe 的 load，两种内容对父页面
+/// 都是跨源的。预取是页面发起的，不算。
+fn document_navigation(method: &str, head: &str) -> bool {
+    if method != "GET" && method != "POST" {
+        return false;
+    }
+    if let Some(dest) = header_value(head, "sec-fetch-dest") {
+        return dest == "document";
+    }
+    let prefetch = ["sec-purpose", "purpose"]
+        .iter()
+        .any(|n| header_value(head, n).is_some_and(|v| v.contains("prefetch")));
+    !prefetch
+        && header_value(head, "upgrade-insecure-requests").as_deref() == Some("1")
+        && header_value(head, "accept").is_some_and(|v| v.contains("text/html"))
 }
 
 /// `localhost`, a name under it, or a loopback address — this machine and
@@ -1802,19 +2518,16 @@ async fn dial_loopback(host: &str, port: u16) -> Result<Conn, RelayError> {
 }
 
 /// The request head with `Connection: close` in place of whatever it had.
-fn connection_close(head: &str) -> String {
-    let mut out = String::with_capacity(head.len() + 20);
-    for (i, line) in head.split("\r\n").enumerate() {
-        if line.is_empty() {
+fn connection_close(head: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(head.len() + 20);
+    for line in head.split_inclusive(|b| *b == b'\n') {
+        let name = line.split(|b| *b == b':').next().unwrap_or(line);
+        if line == b"\r\n" || name.eq_ignore_ascii_case(b"connection") {
             continue;
         }
-        if i > 0 && line.to_ascii_lowercase().starts_with("connection:") {
-            continue;
-        }
-        out.push_str(line);
-        out.push_str("\r\n");
+        out.extend_from_slice(line);
     }
-    out.push_str("Connection: close\r\n\r\n");
+    out.extend_from_slice(b"Connection: close\r\n\r\n");
     out
 }
 
@@ -1895,7 +2608,7 @@ fn absolute_uri_host(target: &str) -> Option<String> {
     let rest = target
         .strip_prefix("http://")
         .or_else(|| target.strip_prefix("https://"))?;
-    Some(rest.split('/').next()?.to_string())
+    Some(rest.split(['/', '?']).next()?.to_string())
 }
 
 fn header_host(head: &str) -> Option<String> {
@@ -1903,37 +2616,6 @@ fn header_host(head: &str) -> Option<String> {
         .find(|l| l.to_ascii_lowercase().starts_with("host:"))
         .and_then(|l| l.split_once(':'))
         .map(|(_, v)| v.trim().to_string())
-}
-
-/// Remove hop-by-hop headers that must not reach the origin server, and rewrite
-/// the absolute-form request line back to origin form.
-fn strip_proxy_headers(head: &str) -> String {
-    let mut out = String::with_capacity(head.len());
-    for (i, line) in head.lines().enumerate() {
-        if i == 0 {
-            let mut parts = line.split_whitespace();
-            let (m, t, v) = (
-                parts.next().unwrap_or("GET"),
-                parts.next().unwrap_or("/"),
-                parts.next().unwrap_or("HTTP/1.1"),
-            );
-            let path = t
-                .strip_prefix("http://")
-                .or_else(|| t.strip_prefix("https://"))
-                .and_then(|r| r.find('/').map(|i| &r[i..]))
-                .unwrap_or(if t.starts_with("http") { "/" } else { t });
-            out.push_str(&format!("{m} {path} {v}\r\n"));
-            continue;
-        }
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("proxy-connection:") || lower.starts_with("proxy-authorization:") {
-            continue;
-        }
-        out.push_str(line);
-        out.push_str("\r\n");
-    }
-    out.push_str("\r\n");
-    out
 }
 
 fn base64(input: &[u8]) -> String {
@@ -2530,25 +3212,81 @@ mod tests {
         task.abort();
     }
 
+    /// 本机的私有地址，各带一个监听，而且已经确认从本机真的连得上。
+    ///
+    /// 自己到不了自己的监听有两种常见原因：开着 VPN 时，连往本机地址的流量被路由
+    /// 进隧道（macOS 上是 utun）；macOS 的应用防火墙把发给未签名测试程序的非回环
+    /// 入站连接静默丢掉。两种都是这台机器的设置，说明不了中继的问题，所以先验证，
+    /// 再换下一个接口的地址；一个都不通才返回原因，由测试打印 SKIPPED。
+    async fn private_listeners() -> Result<Vec<(std::net::IpAddr, tokio::net::TcpListener)>, String> {
+        let mut candidates: Vec<std::net::IpAddr> = Vec::new();
+        // The source address the OS would use toward a private network. No
+        // packet is sent: a UDP connect only picks the route.
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        if let Ok(a) = probe.connect("10.255.255.254:9").and_then(|_| probe.local_addr()) {
+            candidates.push(a.ip());
+        }
+        // 其余接口的地址：从系统命令的输出里挑出一切像 IPv4 的词。掩码、广播地址
+        // 和网关混在里面也没关系，绑定不上的自然落选。
+        for (cmd, args) in [("ifconfig", &[][..]), ("ip", &["-4", "addr"][..]), ("ipconfig", &[][..])] {
+            if let Ok(out) = std::process::Command::new(cmd).args(args).output() {
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                candidates.extend(
+                    text.split(|c: char| !c.is_ascii_digit() && c != '.')
+                        .filter_map(|w| w.parse::<std::net::Ipv4Addr>().ok())
+                        .map(std::net::IpAddr::from),
+                );
+            }
+        }
+        let mut tried = Vec::new();
+        let mut found = Vec::new();
+        for ip in candidates {
+            if !xiumbrowser_shared::domains::is_private_network(ip) || tried.contains(&ip) {
+                continue;
+            }
+            tried.push(ip);
+            let Ok(listener) = tokio::net::TcpListener::bind((ip, 0)).await else {
+                continue;
+            };
+            let addr = listener.local_addr().unwrap();
+            let both = async { tokio::join!(TcpStream::connect(addr), listener.accept()) };
+            match tokio::time::timeout(std::time::Duration::from_secs(1), both).await {
+                Ok((Ok(out), Ok((_, peer)))) if out.local_addr().ok() == Some(peer) => found.push((ip, listener)),
+                other => eprintln!("{ip} is this machine's, but a listener there cannot be reached from here ({other:?})"),
+            }
+        }
+        if found.is_empty() {
+            return Err(format!("no private address of this machine can be reached from it (tried {tried:?})"));
+        }
+        Ok(found)
+    }
+
     /// The case that was measured: a public DNS name whose answer is a
     /// private address of this machine. Needs DNS and a private address; says
     /// SKIPPED rather than passing quietly without them.
     #[tokio::test]
     async fn with_no_proxy_a_public_name_with_a_private_answer_is_refused() {
-        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-        let ip = match probe.connect("10.255.255.254:9").and_then(|_| probe.local_addr()) {
-            Ok(a) if xiumbrowser_shared::domains::is_private_network(a.ip()) => a.ip(),
-            other => {
-                eprintln!("SKIPPED: no private address on this machine ({other:?})");
+        let found = match private_listeners().await {
+            Ok(found) => found,
+            Err(why) => {
+                eprintln!("SKIPPED: {why}");
                 return;
             }
         };
-        let name = format!("{}.sslip.io", ip.to_string().replace('.', "-"));
-        if tokio::net::lookup_host((name.as_str(), 80)).await.map(|mut a| a.any(|a| a.ip() == ip)).unwrap_or(false) == false {
-            eprintln!("SKIPPED: {name} does not resolve to {ip} here");
-            return;
+        let mut usable = None;
+        for (ip, listener) in found {
+            let name = format!("{}.sslip.io", ip.to_string().replace('.', "-"));
+            let resolves = tokio::net::lookup_host((name.as_str(), 80)).await.map(|mut a| a.any(|a| a.ip() == ip)).unwrap_or(false);
+            if resolves {
+                usable = Some((name, listener));
+                break;
+            }
+            eprintln!("{name} does not resolve to {ip} here");
         }
-        let target = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
+        let Some((name, target)) = usable else {
+            eprintln!("SKIPPED: no sslip.io name resolves to an address of this machine here");
+            return;
+        };
         let tport = target.local_addr().unwrap().port();
         let reached = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let r = reached.clone();
@@ -2805,17 +3543,13 @@ mod tests {
     /// nothing to dial, and the test says so instead of passing quietly.
     #[tokio::test]
     async fn a_listed_private_address_is_dialled_from_this_machine() {
-        // The source address the OS would use toward a private network. No
-        // packet is sent: a UDP connect only picks the route.
-        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-        let ip = match probe.connect("10.255.255.254:9").and_then(|_| probe.local_addr()) {
-            Ok(a) if xiumbrowser_shared::domains::is_private_network(a.ip()) => a.ip(),
-            other => {
-                eprintln!("SKIPPED: no private address on this machine ({other:?})");
+        let (ip, target) = match private_listeners().await {
+            Ok(mut found) => found.swap_remove(0),
+            Err(why) => {
+                eprintln!("SKIPPED: {why}");
                 return;
             }
         };
-        let target = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
         let tport = target.local_addr().unwrap().port();
         let reached = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let r = reached.clone();
@@ -2936,7 +3670,7 @@ mod tests {
                     Proxy-Connection: Keep-Alive\r\n\
                     Proxy-Authorization: Basic zzz\r\n\
                     Accept: */*\r\n\r\n";
-        let out = strip_proxy_headers(head);
+        let out = String::from_utf8(Request::from_browser(head.as_bytes()).unwrap().head).unwrap();
         assert!(out.starts_with("GET /a?b=1 HTTP/1.1\r\n"));
         assert!(!out.to_lowercase().contains("proxy-authorization"));
         assert!(!out.to_lowercase().contains("proxy-connection"));
@@ -2982,8 +3716,8 @@ mod tests {
 
     #[test]
     fn connection_close_replaces_keep_alive() {
-        let out = connection_close("GET /a HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n");
-        assert_eq!(out, "GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let out = connection_close(b"GET /a HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n");
+        assert_eq!(out, b"GET /a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     }
 
     /// The tester's case end to end: a login that ends on
@@ -3034,9 +3768,9 @@ mod tests {
         }
 
         let answer = ask("Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Dest: empty\r\n").await;
-        assert!(answer.starts_with("HTTP/1.1 502"), "{answer:?}");
+        assert_eq!(answer, "", "a page must see a network error, not a response");
         let answer = ask("Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: iframe\r\n").await;
-        assert!(answer.starts_with("HTTP/1.1 502"), "{answer:?}");
+        assert_eq!(answer, "", "a page must see a network error, not a response");
         assert_eq!(seen.lock().unwrap().len(), 1, "a page's request reached the app");
         task.abort();
     }
@@ -3345,5 +4079,559 @@ mod route_tests {
         let p = RoutePlan::https_pair(hop("a.example.test", 1, ENTRY_LOGIN), hop("b.example.test", 2, EXIT_LOGIN)).unwrap();
         let label = Relay::new(Upstream::Route(Arc::new(p))).upstream_label();
         assert_eq!(label, "route https://a.example.test:1 → https://b.example.test:2");
+    }
+}
+
+/// 明文 HTTP 逐请求转发：源站实际收到的字节、换主机、分界、拒绝时的沉默。
+#[cfg(test)]
+mod plain_http_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// 源站的一步：等新收到的字节里出现 `until`，然后回 `reply`。
+    type Step = (&'static [u8], &'static [u8]);
+
+    const HEAD_END: &[u8] = b"\r\n\r\n";
+    const OK_A: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\na";
+    const OK_B: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb";
+
+    /// 一条到源站的连接：CONNECT 的目标，和隧道建立后收到的全部字节。
+    #[derive(Default, Clone, Debug)]
+    struct Seen {
+        target: String,
+        bytes: Vec<u8>,
+    }
+
+    impl Seen {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.bytes).into_owned()
+        }
+    }
+
+    type Log = Arc<Mutex<Vec<Seen>>>;
+
+    /// 一个 HTTP 代理，隧道另一端就是源站自己。用它而不是直连，才能让任意
+    /// 主机名都「存在」，并且看清中继为每个主机各拨了几次。
+    ///
+    /// `script` 按 CONNECT 目标给出步骤；步骤走完后 `hang_up` 决定是否关闭。
+    async fn origin(script: fn(&str) -> Vec<Step>, hang_up: bool) -> (Upstream, Log) {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let log: Log = Default::default();
+        let log2 = log.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let log = log2.clone();
+                tokio::spawn(async move {
+                    let (connect, rest) = read_request_head(&mut s).await.unwrap();
+                    let (_, target) = parse_request_line(&connect).unwrap();
+                    let me = {
+                        let mut log = log.lock().unwrap();
+                        log.push(Seen { target: target.clone(), bytes: rest.clone() });
+                        log.len() - 1
+                    };
+                    s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+                    let mut fresh = rest;
+                    for (until, reply) in script(&target) {
+                        let end = loop {
+                            if let Some(at) = fresh.windows(until.len()).position(|w| w == until) {
+                                break at + until.len();
+                            }
+                            let mut chunk = [0u8; 4096];
+                            let n = s.read(&mut chunk).await.unwrap_or(0);
+                            if n == 0 {
+                                return;
+                            }
+                            fresh.extend_from_slice(&chunk[..n]);
+                            log.lock().unwrap()[me].bytes.extend_from_slice(&chunk[..n]);
+                        };
+                        // 只消费到匹配处：下一步的字节可能已经在同一次读取里到了。
+                        fresh.drain(..end);
+                        s.write_all(reply).await.unwrap();
+                    }
+                    if !hang_up {
+                        // 继续记录：测试要能看到不该出现的多余字节。
+                        let mut chunk = [0u8; 4096];
+                        while let Ok(n) = s.read(&mut chunk).await {
+                            if n == 0 {
+                                return;
+                            }
+                            log.lock().unwrap()[me].bytes.extend_from_slice(&chunk[..n]);
+                        }
+                    }
+                });
+            }
+        });
+        // 带上登录：下面的断言要证明它到不了源站。
+        let auth = Some(Credentials { username: "u".into(), password: "p".into() });
+        (Upstream::Http { host: "127.0.0.1".into(), port, auth, tls: false }, log)
+    }
+
+    async fn browser(relay: Relay) -> (TcpStream, tokio::task::JoinHandle<()>) {
+        let (port, task) = relay.serve(0).await.unwrap();
+        (TcpStream::connect(("127.0.0.1", port)).await.unwrap(), task)
+    }
+
+    /// 读到正好 `want`。多出来的字节由后续断言发现。
+    async fn expect(s: &mut TcpStream, want: &[u8]) {
+        let mut got = vec![0u8; want.len()];
+        let r = tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut got)).await;
+        assert!(matches!(r, Ok(Ok(_))), "wanted {:?}, got {:?} ({r:?})", String::from_utf8_lossy(want), String::from_utf8_lossy(&got));
+        assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(want));
+    }
+
+    /// 连接关闭之前收到的全部内容。
+    async fn until_closed(s: &mut TcpStream) -> String {
+        let mut out = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut out)).await.expect("the relay kept the connection open").ok();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// Chromium 发给 HTTP 代理的请求，与它直连时发给源站的同一个请求。
+    fn as_chrome(host: &str, path: &str) -> (Vec<u8>, String) {
+        let rest = "User-Agent: Mozilla/5.0\r\nX-oDD-case:  two spaces \r\nAccept: */*\r\nCookie: a=1; b=2\r\n\r\n";
+        (
+            format!("GET http://{host}{path} HTTP/1.1\r\nHost: {host}\r\nProxy-Connection: keep-alive\r\n{rest}").into_bytes(),
+            format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n{rest}"),
+        )
+    }
+
+    /// 核心回归：同一条连接上的两个请求，源站都收到与直连 Chrome 完全相同的字节。
+    #[tokio::test]
+    async fn both_requests_on_one_connection_look_direct_to_the_origin() {
+        let (up, log) = origin(|_| vec![(HEAD_END, OK_A), (HEAD_END, OK_B)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        let (sent1, direct1) = as_chrome("site.test", "/one?x=http://y/");
+        let (sent2, direct2) = as_chrome("site.test", "/two");
+        s.write_all(&sent1).await.unwrap();
+        expect(&mut s, OK_A).await;
+        s.write_all(&sent2).await.unwrap();
+        expect(&mut s, OK_B).await;
+        let log = log.lock().unwrap().clone();
+        assert_eq!(log.len(), 1, "a second connection for the same host");
+        assert_eq!(log[0].target, "site.test:80");
+        assert_eq!(log[0].text(), format!("{direct1}{direct2}"));
+        task.abort();
+    }
+
+    /// 两个主机共用一条浏览器连接：各到各的源站，谁也看不到对方的请求。
+    /// 同名不同端口也算两个源站。
+    #[tokio::test]
+    async fn another_host_on_the_same_connection_gets_its_own_upstream() {
+        let (up, log) = origin(|t| vec![(HEAD_END, if t.starts_with("a.") { OK_A } else { OK_B })], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        let mut direct = Vec::new();
+        for (host, answer) in [("a.test", OK_A), ("b.test", OK_B), ("b.test:8080", OK_B)] {
+            let (sent, want) = as_chrome(host, "/p");
+            s.write_all(&sent).await.unwrap();
+            expect(&mut s, answer).await;
+            direct.push(want);
+        }
+        let log = log.lock().unwrap().clone();
+        let targets: Vec<&str> = log.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["a.test:80", "b.test:80", "b.test:8080"]);
+        for (seen, want) in log.iter().zip(&direct) {
+            assert_eq!(&seen.text(), want);
+        }
+        task.abort();
+    }
+
+    /// 黑名单与本机地址的规则管到每个请求，而不只是连接上的第一个。
+    #[tokio::test]
+    async fn the_rules_apply_to_the_second_request_too() {
+        for (url, answer) in [
+            ("http://ad.doubleclick.net/x", "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"),
+            ("http://127.0.0.1:35000/x", ""),
+            ("http://192.168.0.1/x", ""),
+        ] {
+            let (up, log) = origin(|_| vec![(HEAD_END, OK_A)], false).await;
+            let list = Arc::new(crate::blocklist::Blocklist::parse("doubleclick.net"));
+            let (mut s, task) = browser(Relay::new(up).blocking(list)).await;
+            s.write_all(&as_chrome("site.test", "/").0).await.unwrap();
+            expect(&mut s, OK_A).await;
+            s.write_all(format!("GET {url} HTTP/1.1\r\nHost: h\r\n\r\n").as_bytes()).await.unwrap();
+            assert_eq!(until_closed(&mut s).await, answer, "{url}");
+            let log = log.lock().unwrap().clone();
+            assert_eq!(log.len(), 1, "{url} reached the proxy");
+            assert!(!log[0].text().contains("/x"), "{url} went to the previous origin");
+            task.abort();
+        }
+    }
+
+    /// 正文之后的下一个请求从正确的位置开始，正文里长得像请求的字节原样过去。
+    #[tokio::test]
+    async fn a_post_with_a_body_is_followed_by_a_clean_get() {
+        let (up, log) = origin(|_| vec![(b"HTTP/1.1\r\n\r\nEND", OK_A), (HEAD_END, OK_B)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        let body = "GET http://evil.test/ HTTP/1.1\r\n\r\nEND";
+        let head = |line: &str, conn: &str| format!("{line}\r\nHost: s.test\r\n{conn}: keep-alive\r\nContent-Length: {}\r\n\r\n", body.len());
+        s.write_all(head("POST http://s.test/f HTTP/1.1", "Proxy-Connection").as_bytes()).await.unwrap();
+        // 正文分两次到达，第二次与头部不在同一次读取里。
+        s.write_all(&body.as_bytes()[..10]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        s.write_all(&body.as_bytes()[10..]).await.unwrap();
+        expect(&mut s, OK_A).await;
+        let (sent, direct) = as_chrome("s.test", "/next");
+        s.write_all(&sent).await.unwrap();
+        expect(&mut s, OK_B).await;
+        assert_eq!(log.lock().unwrap()[0].text(), format!("{}{body}{direct}", head("POST /f HTTP/1.1", "Connection")));
+        task.abort();
+    }
+
+    /// 两个方向的分块正文（含扩展与 trailer）都逐字节通过，之后连接照常复用。
+    #[tokio::test]
+    async fn chunked_bodies_end_where_they_say() {
+        const UP: &[u8] = b"5;ext=1\r\nhel\r\n\r\n0\r\nX-Sum: 1\r\n\r\n";
+        const DOWN: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nA\r\n0\r\n\r\nHTTP/\r\n0\r\nX-T: v\r\n\r\n";
+        let (up, log) = origin(|_| vec![(b"X-Sum: 1\r\n\r\n", DOWN), (HEAD_END, OK_B)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(b"POST http://s.test/ HTTP/1.1\r\nHost: s.test\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+        s.write_all(UP).await.unwrap();
+        expect(&mut s, DOWN).await;
+        let (sent, direct) = as_chrome("s.test", "/next");
+        s.write_all(&sent).await.unwrap();
+        expect(&mut s, OK_B).await;
+        let seen = log.lock().unwrap()[0].text();
+        assert!(seen.ends_with(&format!("{}{direct}", String::from_utf8_lossy(UP))), "{seen:?}");
+        assert_eq!(log.lock().unwrap().len(), 1);
+        task.abort();
+    }
+
+    /// 没有正文的响应不会让中继等一个永远不来的正文，尽管它们声明了长度。
+    #[tokio::test]
+    async fn answers_without_a_body_leave_the_connection_usable() {
+        const HEAD: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n";
+        const NOT_MODIFIED: &[u8] = b"HTTP/1.1 304 Not Modified\r\nContent-Length: 500\r\n\r\n";
+        const NO_CONTENT: &[u8] = b"HTTP/1.1 204 No Content\r\n\r\n";
+        // 103 与正式响应在两次写里到达，中间的头不能被当成响应本身。
+        const HINTS: &[u8] = b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nb";
+        let script = |_: &str| vec![(HEAD_END, HEAD), (HEAD_END, NOT_MODIFIED), (HEAD_END, NO_CONTENT), (HEAD_END, HINTS), (HEAD_END, OK_A)];
+        let (up, log) = origin(script, false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        for (method, answer) in [("HEAD", HEAD), ("GET", NOT_MODIFIED), ("GET", NO_CONTENT), ("GET", HINTS), ("GET", OK_A)] {
+            s.write_all(format!("{method} http://s.test/ HTTP/1.1\r\nHost: s.test\r\n\r\n").as_bytes()).await.unwrap();
+            expect(&mut s, answer).await;
+        }
+        assert_eq!(log.lock().unwrap().len(), 1);
+        task.abort();
+    }
+
+    /// `Expect: 100-continue`：正文要等到 100 之后才发，中继不能先等正文。
+    #[tokio::test]
+    async fn an_interim_continue_reaches_a_browser_still_holding_its_body() {
+        const GO: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+        let (up, _) = origin(|_| vec![(HEAD_END, GO), (b"body", OK_A), (HEAD_END, OK_B)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(b"POST http://s.test/ HTTP/1.1\r\nHost: s.test\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n").await.unwrap();
+        expect(&mut s, GO).await;
+        s.write_all(b"body").await.unwrap();
+        expect(&mut s, OK_A).await;
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        expect(&mut s, OK_B).await;
+        task.abort();
+    }
+
+    /// 源站不等上传结束就回答：响应照样送到，剩下的正文读完，连接继续可用。
+    #[tokio::test]
+    async fn an_answer_before_the_body_ends_still_arrives() {
+        let (up, _) = origin(|_| vec![(HEAD_END, OK_A), (b"tail", b""), (HEAD_END, OK_B)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(b"POST http://s.test/ HTTP/1.1\r\nHost: s.test\r\nContent-Length: 8\r\n\r\nbody").await.unwrap();
+        expect(&mut s, OK_A).await;
+        s.write_all(b"tail").await.unwrap();
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        expect(&mut s, OK_B).await;
+        task.abort();
+    }
+
+    /// 一次写进来的两个请求按顺序回答，后一个去往另一个主机也一样。
+    #[tokio::test]
+    async fn pipelined_requests_are_answered_in_order() {
+        let (up, log) = origin(|t| vec![(HEAD_END, if t.starts_with("a.") { OK_A } else { OK_B })], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        let (mut both, direct_a) = as_chrome("a.test", "/");
+        let (second, direct_b) = as_chrome("b.test", "/");
+        both.extend_from_slice(&second);
+        s.write_all(&both).await.unwrap();
+        expect(&mut s, &[OK_A, OK_B].concat()).await;
+        let log = log.lock().unwrap().clone();
+        assert_eq!((log[0].text(), log[1].text()), (direct_a, direct_b));
+        task.abort();
+    }
+
+    /// 101 之后不再是 HTTP：两个方向的字节原样来回，包括紧跟在 101 后面的那些。
+    #[tokio::test]
+    async fn an_upgrade_turns_the_connection_into_a_raw_pipe() {
+        const SWITCH: &[u8] = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n\x01first";
+        let (up, log) = origin(|_| vec![(HEAD_END, SWITCH), (b"\x02ping", b"\x03pong")], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(b"GET http://s.test/ws HTTP/1.1\r\nHost: s.test\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n").await.unwrap();
+        expect(&mut s, SWITCH).await;
+        s.write_all(b"GET http://s.test/raw \x02ping").await.unwrap();
+        expect(&mut s, b"\x03pong").await;
+        let seen = log.lock().unwrap()[0].text();
+        assert!(seen.starts_with("GET /ws HTTP/1.1\r\nHost: s.test\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n"), "{seen:?}");
+        assert!(seen.ends_with("GET http://s.test/raw \x02ping"), "{seen:?}");
+        task.abort();
+    }
+
+    /// 没人请求切换却来了 101：转过去就等于打开一条不受规则约束的管道。
+    #[tokio::test]
+    async fn an_unasked_upgrade_is_not_passed_on() {
+        let (up, _) = origin(|_| vec![(HEAD_END, b"HTTP/1.1 101 Switching Protocols\r\n\r\n")], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        assert_eq!(until_closed(&mut s).await, "");
+        task.abort();
+    }
+
+    /// 以关闭连接为结尾的响应：正文完整，随后浏览器这侧也关闭。
+    /// 源站说的不是 HTTP 时同样原样交给浏览器判断。
+    #[tokio::test]
+    async fn an_answer_that_ends_with_the_connection_closes_the_browser_side() {
+        for script in [
+            (|_: &str| vec![(HEAD_END, &b"HTTP/1.1 200 OK\r\n\r\nto the end"[..])]) as fn(&str) -> Vec<Step>,
+            |_| vec![(HEAD_END, b"HTTP/1.0 200 OK\nX: y\n\nto the end")],
+            |_| vec![(HEAD_END, b"no protocol at all, to the end")],
+        ] {
+            let (up, _) = origin(script, true).await;
+            let (mut s, task) = browser(Relay::new(up)).await;
+            s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+            let got = until_closed(&mut s).await;
+            assert!(got.ends_with("to the end"), "{got:?}");
+            task.abort();
+        }
+    }
+
+    /// `Connection: close` 说了算，哪怕源站自己没有真的关闭。
+    #[tokio::test]
+    async fn an_answer_that_says_close_closes_the_browser_side() {
+        const BYE: &[u8] = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 1\r\n\r\nz";
+        let (up, _) = origin(|_| vec![(HEAD_END, BYE)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        assert_eq!(until_closed(&mut s).await.as_bytes(), BYE);
+        task.abort();
+    }
+
+    /// 源站没回答就关闭，或者响应分界自相矛盾：浏览器收到的是关闭，一个字节也没有。
+    #[tokio::test]
+    async fn an_origin_that_answers_nothing_gives_the_browser_nothing() {
+        for script in [
+            (|_: &str| vec![(HEAD_END, &b""[..])]) as fn(&str) -> Vec<Step>,
+            |_| vec![(HEAD_END, b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab")],
+        ] {
+            let (up, _) = origin(script, true).await;
+            let (mut s, task) = browser(Relay::new(up)).await;
+            s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+            assert_eq!(until_closed(&mut s).await, "");
+            task.abort();
+        }
+    }
+
+    /// 响应后面多出来的字节不能变成下一个请求的响应。
+    #[tokio::test]
+    async fn bytes_after_an_answer_are_never_the_next_answer() {
+        const TWO: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\naHTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\npoison";
+        let (up, _) = origin(|_| vec![(HEAD_END, TWO)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        assert_eq!(until_closed(&mut s).await.as_bytes(), OK_A);
+        task.abort();
+    }
+
+    /// 源站关掉空闲连接，浏览器那条也跟着关，不留一条死连接给下一个请求。
+    #[tokio::test]
+    async fn an_idle_upstream_closing_closes_the_browser_side() {
+        let (up, _) = origin(|_| vec![(HEAD_END, OK_A)], true).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(&as_chrome("s.test", "/").0).await.unwrap();
+        assert_eq!(until_closed(&mut s).await.as_bytes(), OK_A);
+        task.abort();
+    }
+
+    /// 页面取消请求（关闭连接）时，源站看到连接关闭，和直连时一样。
+    #[tokio::test]
+    async fn a_cancelled_request_is_felt_by_the_origin() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (mut s, task) = browser(Relay::new(Upstream::Direct).reaching_local()).await;
+        s.write_all(&as_chrome(&format!("127.0.0.1:{port}"), "/slow").0).await.unwrap();
+        let (mut o, _) = l.accept().await.unwrap();
+        read_request_head(&mut o).await.unwrap();
+        drop(s);
+        let mut b = [0u8; 1];
+        let n = tokio::time::timeout(Duration::from_secs(5), o.read(&mut b)).await.expect("the origin still waits").unwrap_or(0);
+        assert_eq!(n, 0);
+        task.abort();
+    }
+
+    /// 上游不通时，页面的请求得到关闭，用户打开的页面得到 502，CONNECT 仍是 502。
+    /// 复用过的连接上也一样：关闭，且每个请求只拨一次，没有谁在这里重试。
+    #[tokio::test]
+    async fn a_dead_upstream_is_silence_to_a_page_and_502_to_a_tab() {
+        const NAV: &str = "Upgrade-Insecure-Requests: 1\r\nAccept: text/html,*/*\r\n";
+        let dead = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let up = Upstream::Http { host: "127.0.0.1".into(), port, auth: None, tls: false };
+        let (rport, task) = Relay::new(up).serve(0).await.unwrap();
+        let ask = |req: String| async move {
+            let mut s = TcpStream::connect(("127.0.0.1", rport)).await.unwrap();
+            s.write_all(req.as_bytes()).await.unwrap();
+            until_closed(&mut s).await
+        };
+        for host in ["site.test", "127.0.0.1:1", "192.168.0.1"] {
+            assert_eq!(ask(format!("GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\nAccept: */*\r\n\r\n")).await, "", "{host}");
+            let tab = ask(format!("GET http://{host}/ HTTP/1.1\r\nHost: {host}\r\n{NAV}\r\n")).await;
+            assert_eq!(tab, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n", "{host}");
+            let tunnel = ask(format!("CONNECT {host} HTTP/1.1\r\n\r\n")).await;
+            assert!(tunnel.starts_with("HTTP/1.1 502"), "{host}: {tunnel:?}");
+        }
+        task.abort();
+    }
+
+    /// 开着的和关着的本机端口对页面没有区别：都在拨号之前拒绝。
+    #[tokio::test]
+    async fn an_open_and_a_closed_local_port_look_alike() {
+        let open = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let open_port = open.local_addr().unwrap().port();
+        let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let closed_port = closed.local_addr().unwrap().port();
+        drop(closed);
+        let (up, log) = origin(|_| Vec::new(), false).await;
+        let (rport, task) = Relay::new(up).serve(0).await.unwrap();
+        for port in [open_port, closed_port] {
+            let mut s = TcpStream::connect(("127.0.0.1", rport)).await.unwrap();
+            let req = format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: x\r\nSec-Fetch-Mode: no-cors\r\nSec-Fetch-Dest: empty\r\n\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            assert_eq!(until_closed(&mut s).await, "");
+        }
+        assert!(tokio::time::timeout(Duration::from_millis(100), open.accept()).await.is_err(), "the open port was dialled");
+        assert!(log.lock().unwrap().is_empty());
+        task.abort();
+    }
+
+    /// 分界有歧义的请求：在拨号之前就断开，上游什么都看不到。
+    #[tokio::test]
+    async fn an_ambiguous_request_never_leaves() {
+        let (up, log) = origin(|_| vec![(HEAD_END, OK_A)], false).await;
+        let (mut s, task) = browser(Relay::new(up)).await;
+        s.write_all(b"POST http://s.test/ HTTP/1.1\r\nHost: s.test\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n").await.unwrap();
+        assert_eq!(until_closed(&mut s).await, "");
+        assert!(log.lock().unwrap().is_empty());
+        task.abort();
+    }
+
+    #[test]
+    fn requests_that_can_be_read_two_ways_are_refused() {
+        for headers in [
+            "Content-Length: 1\r\nTransfer-Encoding: chunked\r\n",
+            "Content-Length: 1\r\nContent-Length: 2\r\n",
+            "Content-Length: 1\r\nContent-Length: 1\r\n",
+            "Content-Length: +1\r\n",
+            "Content-Length: 1, 1\r\n",
+            "Content-Length:\r\n",
+            "Content-Length: 99999999999999999999\r\n",
+            "Transfer-Encoding: gzip, chunked\r\n",
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n",
+            "Transfer-Encoding : chunked\r\n",
+            " Transfer-Encoding: chunked\r\n",
+            "A: b\nTransfer-Encoding: chunked\r\n",
+            "A: b\rTransfer-Encoding: chunked\r\n",
+            "no colon\r\n",
+            ": empty\r\n",
+        ] {
+            let raw = format!("POST http://h/ HTTP/1.1\r\n{headers}\r\n");
+            assert!(Request::from_browser(raw.as_bytes()).is_err(), "{headers:?}");
+        }
+        for line in ["GET  http://h/ HTTP/1.1", "GET http://h/", "GET http://h/ HTTP/2.0", "GET http://h/ x HTTP/1.1"] {
+            assert!(Request::from_browser(format!("{line}\r\nHost: h\r\n\r\n").as_bytes()).is_err(), "{line:?}");
+        }
+        assert!(Request::from_browser(b"POST http://h/ HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n").is_err());
+    }
+
+    #[test]
+    fn rewriting_touches_only_the_proxy_headers() {
+        let head = |raw: &[u8]| Request::from_browser(raw).unwrap().head;
+        // 不是 UTF-8 的字节也原样过去。
+        assert_eq!(
+            head(b"GET http://h?q HTTP/1.1\r\nhOST: h\r\nproxy-connection:keep-alive\r\nCookie: \xff\xe9\r\nProxy-Authorization: Basic x\r\n\r\n"),
+            b"GET /?q HTTP/1.1\r\nhOST: h\r\nConnection:keep-alive\r\nCookie: \xff\xe9\r\n\r\n"
+        );
+        // 已经有 Connection 时不再造第二个。
+        assert_eq!(
+            head(b"GET http://h/ HTTP/1.1\r\nProxy-Connection: keep-alive\r\nConnection: Upgrade\r\n\r\n"),
+            b"GET / HTTP/1.1\r\nConnection: Upgrade\r\n\r\n"
+        );
+        assert_eq!(origin_form("http://h"), "/");
+        assert_eq!(origin_form("/already?x=http://h/"), "/already?x=http://h/");
+        assert_eq!(origin_form("*"), "*");
+        assert!(Request::from_browser(b"GET / HTTP/1.1\r\nProxy-Connection: close\r\n\r\n").unwrap().close);
+        assert!(!Request::from_browser(b"GET / HTTP/1.1\r\n\r\n").unwrap().close);
+    }
+
+    /// 扫描器的结论不取决于字节怎样切分；结尾之后的字节一个也不取。
+    #[test]
+    fn a_chunked_body_ends_at_the_same_byte_however_it_arrives() {
+        let raw = b"4\r\nab\r\n\r\n1a;x=\"y\"\r\nabcdefghijklmnopqrstuvwxyz\r\n000\r\nT: 1\r\nU: 2\r\n\r\nNEXT";
+        let end = raw.len() - 4;
+        for step in [1, 2, 3, 7, raw.len()] {
+            let mut body = Body::chunked(true);
+            let mut taken = 0;
+            for piece in raw.chunks(step) {
+                taken += body.feed(piece).unwrap();
+            }
+            assert!(body.done());
+            assert_eq!(taken, end, "in steps of {step}");
+        }
+        for bad in [&b"g\r\n"[..], b"\r\n", b"-1\r\n", b"0x5\r\n", b"11111111111111111\r\n", b"1\r\nabc\r\n", b"1\nx\r\n"] {
+            assert!(Body::chunked(true).feed(bad).is_err(), "{:?}", String::from_utf8_lossy(bad));
+        }
+        // 响应方向容忍裸 LF，与 Chromium 相同；行长仍有上限。
+        let mut lenient = Body::chunked(false);
+        assert_eq!(lenient.feed(b"1\nx\n0\n\n+").unwrap(), 7);
+        assert!(lenient.done());
+        assert!(Body::chunked(false).feed(&vec![b'1'; MAX_CHUNK_LINE + 1]).is_err());
+    }
+
+    #[test]
+    fn a_response_is_framed_the_way_chromium_frames_it() {
+        let parse = |s: &str| Response::parse(s.as_bytes());
+        let body = |s: &str| format!("{:?}", parse(s).body(false).unwrap());
+        assert_eq!(body("HTTP/1.1 200 OK\r\n\r\n"), "UntilClose");
+        assert_eq!(body("HTTP/1.1 200 OK\r\nContent-Length: 5\r\ncontent-length: 5\r\n\r\n"), "Length(5)");
+        assert_eq!(body("HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n"), "UntilClose");
+        assert_eq!(body("HTTP/1.1 304 No\r\nContent-Length: 5\r\n\r\n"), "Length(0)");
+        // 分块压过长度；HTTP/1.0 里的分块不算数；折行的值接回去。
+        assert!(body("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: gzip, Chunked\r\n\r\n").starts_with("Chunked"));
+        assert_eq!(body("HTTP/1.0 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n"), "Length(5)");
+        assert!(body("HTTP/1.1 200 OK\r\nTransfer-Encoding:\r\n chunked\r\n\r\n").starts_with("Chunked"));
+        assert!(parse("HTTP/1.1 200 OK\r\n\r\n").keep_alive());
+        assert!(!parse("HTTP/1.1 200 OK\r\nConnection: x, Close\r\n\r\n").keep_alive());
+        assert!(!parse("HTTP/1.0 200 OK\r\n\r\n").keep_alive());
+        assert!(parse("HTTP/1.0 200 OK\r\nConnection: Keep-Alive\r\n\r\n").keep_alive());
+        assert_eq!(parse("HTTP/1.1\r\n\r\n").status, 200);
+        assert_eq!(find_response_end(b"HTTP/1.1 200\n\nx"), Some(14));
+        assert_eq!(find_response_end(b"HTTP/1.1 200\r\n\r\nx"), Some(16));
+        assert_eq!(find_response_end(b"HTTP/1.1 200\r\nA: b\r\n"), None);
+    }
+
+    #[test]
+    fn a_tab_is_told_from_a_page_s_own_request() {
+        let head = |h: &str| format!("GET http://h/ HTTP/1.1\r\n{h}\r\n");
+        let nav = "Upgrade-Insecure-Requests: 1\r\nAccept: text/html,application/xhtml+xml\r\n";
+        assert!(document_navigation("GET", &head(nav)));
+        assert!(document_navigation("POST", &head(nav)));
+        assert!(document_navigation("GET", &head("Sec-Fetch-Dest: document\r\n")));
+        // Sec-Fetch-Dest 在场时由它决定，另一个信号不能翻案。
+        assert!(!document_navigation("GET", &head(&format!("{nav}Sec-Fetch-Dest: iframe\r\n"))));
+        assert!(!document_navigation("GET", &head(&format!("{nav}Sec-Fetch-Dest: empty\r\n"))));
+        assert!(!document_navigation("GET", &head("")));
+        assert!(!document_navigation("GET", &head("Accept: text/html\r\n")));
+        assert!(!document_navigation("GET", &head("Upgrade-Insecure-Requests: 1\r\nAccept: */*\r\n")));
+        assert!(!document_navigation("GET", &head(&format!("{nav}Sec-Purpose: prefetch\r\n"))));
+        assert!(!document_navigation("OPTIONS", &head(nav)));
     }
 }
