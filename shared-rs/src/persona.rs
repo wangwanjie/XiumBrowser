@@ -61,6 +61,13 @@ pub struct Persona {
     /// Spec-quantised, and measurement beats the spec: real Chrome 150 on a
     /// 16 GB Mac reports 16, not the 8 the spec text implies.
     pub memory_gb: u32,
+    /// 抓包得到的 `performance.memory.jsHeapSizeLimit`，仅 Android 使用。
+    ///
+    /// Android 的堆上限由厂商内存配置与 Chrome 的实验参数共同决定，内存大小推不出
+    /// 来，真机读数优先。桌面由内存档位唯一确定（`js_heap_limit`），不需要它。
+    /// 旧文件没有这个字段，按档位取值。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_heap_size_limit: Option<u64>,
     #[serde(default)]
     pub max_touch_points: u32,
     pub fonts: Vec<String>,
@@ -440,6 +447,59 @@ impl Persona {
         true
     }
 
+    /// 让 Mac persona 报告宿主的 macOS 版本（`sysctl kern.osproductversion`）。
+    ///
+    /// 芯片名已经换成宿主的（`name_the_host_chip`），版本留在 persona 上就会拼出
+    /// "Apple M5 + macOS 15.2" 这种不存在的机器。宿主的版本变化等同于一次普通的
+    /// 系统升级。UA 字符串不动：Chrome 把它冻结在 10_15_7。
+    ///
+    /// 版本读不懂，或低于当前芯片所需（虚拟机里芯片名没换成宿主的），则不改。
+    /// 返回是否改动。
+    pub fn report_host_macos(&mut self, version: &str) -> bool {
+        let version = version.trim();
+        let parts: Vec<&str> = version.split('.').collect();
+        let numeric = parts.iter().all(|p| !p.is_empty() && p.len() <= 4 && p.chars().all(|c| c.is_ascii_digit()));
+        if self.os.name != "macOS" || !numeric || parts.len() > 3 {
+            return false;
+        }
+        if let (Some(min), Some(major)) = (min_macos_for_renderer(&self.gpu.webgl_renderer), major_version(version)) {
+            if major < min {
+                return false;
+            }
+        }
+        // Chrome 的 platformVersion 恒为三段："27.0" 的机器报 "27.0.0"。
+        let mut full = parts;
+        full.resize(3, "0");
+        let full = full.join(".");
+        if self.os.ch_platform_version == full {
+            return false;
+        }
+        self.os.version = version.to_string();
+        self.os.ch_platform_version = full;
+        true
+    }
+
+    /// Mac persona 的系统版本低于其芯片所需时，抬到该芯片的最低版本。
+    ///
+    /// 用于换了 GPU 的配置，以及磁盘上早先存下的 persona 文件：它们在最低版本
+    /// 校验加入之前就存在，必须照常加载和启动。返回是否改动。
+    pub fn lift_macos_to_chip(&mut self) -> bool {
+        if self.os.name != "macOS" {
+            return false;
+        }
+        let (Some(min), Some(major)) =
+            (min_macos_for_renderer(&self.gpu.webgl_renderer), major_version(&self.os.ch_platform_version))
+        else {
+            return false;
+        };
+        if major >= min {
+            return false;
+        }
+        self.os.version = format!("{min}.0");
+        self.os.ch_platform_version = format!("{min}.0.0");
+        true
+    }
+
     /// Builds the JSON the patched core reads.
     ///
     /// Key paths match what components/xiumbrowser reads and what
@@ -511,14 +571,18 @@ impl Persona {
             "audio": {
                 "sampleRate": self.audio.sample_rate,
                 "baseLatency": self.audio.base_latency,
-                "outputLatency": self.audio.output_latency,
+                // 真实值随上下文状态变化：未运行时为 0，播放时大于 0，一个正的
+                // 常量在页面刚建好上下文时就露馅。桌面 persona 一律发 0（baselines
+                // 里每台真机的读数）；宿主与 persona 同系统时，
+                // overrides::apply_config 会把两个延迟都撤掉，由真实声卡回答。
+                "outputLatency": if self.is_android() { self.audio.output_latency } else { 0.0 },
             },
             "fonts": self.fonts,
             // What the core hides; wins over "fonts" in a core that knows it.
             // See fonts.rs for why hiding, not allowing.
             "fontsHidden": crate::fonts::hidden(&self.os.name, &self.fonts),
             // Profile defaults from issue #11; overrides replace individual fields.
-            "netinfo": crate::overrides::default_netinfo(),
+            "netinfo": crate::overrides::netinfo_for(sub_seed(seed, "netinfo").into()),
             "locale": {
                 "timezone": ctx.timezone,
                 // The UI locale, not the first language tag. They differ: a
@@ -576,6 +640,10 @@ impl Persona {
         // map the core reads so there is exactly one place to look.
         let params = config["gpu"]["webglParams"].as_object_mut().unwrap();
         for (key, value) in &self.gpu.webgl_params {
+            // 随上下文变化的参数留给真实 GL 回答，见常量处的说明。
+            if CONTEXT_DEPENDENT_WEBGL_PARAMS.contains(&key.as_str()) {
+                continue;
+            }
             params.insert(key.clone(), value.clone());
         }
         // VENDOR and RENDERER are Blink constants, not driver strings.
@@ -668,11 +736,11 @@ impl Persona {
         // The heap ceiling V8 reports. Not a free number and not a constant:
         // V8 picks it from physical memory at startup and lands on one of a few
         // values, so every desktop from 8 GB up genuinely reports the same
-        // 4294705152. What must not happen is a persona claiming 2 GB while
+        // 4395630592. What must not happen is a persona claiming 2 GB while
         // reporting the 16 GB ceiling — see `js_heap_limit` for the tiers.
         config["engine"] = serde_json::json!({
             "jsHeapSizeLimit": if self.is_android() {
-                js_heap_limit_android(self.memory_gb)
+                self.js_heap_size_limit.unwrap_or_else(|| js_heap_limit_android(self.memory_gb))
             } else {
                 js_heap_limit(self.memory_gb)
             },
@@ -842,6 +910,16 @@ impl Persona {
         let r = &self.gpu.webgl_renderer;
         if is_mac && (r.contains("Direct3D") || r.contains("D3D11")) {
             errs.push(format!("macOS persona with a Direct3D renderer: {r}"));
+        }
+        if is_mac {
+            if let (Some(min), Some(major)) = (min_macos_for_renderer(r), major_version(&self.os.ch_platform_version)) {
+                if major < min {
+                    errs.push(format!(
+                        "macOS {} on a chip that needs macOS {min} or later: {r}",
+                        self.os.ch_platform_version
+                    ));
+                }
+            }
         }
         if is_win && r.contains("Metal") {
             errs.push(format!("Windows persona with a Metal renderer: {r}"));
@@ -1064,6 +1142,73 @@ fn has_pci_device_id(renderer: &str) -> bool {
     })
 }
 
+/// 这台机器上 V8 报告的堆上限（`performance.memory.jsHeapSizeLimit`）。
+///
+/// V8 的算法：老生代 = 物理内存 / 4 × 2，封顶 4 GiB；再加新生代 3 × 32 MiB。
+/// 8 GB 及以上因此都是 4096 + 96 MiB = 4395630592，baselines/ 里每一份真实桌面
+/// Chrome（16 GB 的 Mac、32 GB 的 Windows）报的都是它。早先这里写的
+/// 4294705152 是旧版 V8 的数，现在没有任何真实 Chrome 会报。4 GB 与 2 GB 两档
+/// 没有抓包，按同一公式算出：2048 + 96 与 1024 + 96 MiB。
+fn js_heap_limit(memory_gb: u32) -> u64 {
+    match memory_gb {
+        0..=2 => 1_174_405_120,
+        3..=4 => 2_248_146_944,
+        _ => 4_395_630_592,
+    }
+}
+
+/// Android 上的同一个值，仅在 persona 没有带抓包值时使用（见
+/// `Persona::js_heap_size_limit`）。两档取自真机抓包：Realme RMX5131（8 GB）报
+/// 3140000000，华为 P30（4 GB）报 1530000000。2 GB 一档没有真机数据，沿用旧值。
+fn js_heap_limit_android(memory_gb: u32) -> u64 {
+    match memory_gb {
+        0..=2 => 1_073_741_824,
+        3..=4 => 1_530_000_000,
+        _ => 3_140_000_000,
+    }
+}
+
+/// 取决于上下文属性与当前绑定的 framebuffer 的 WebGL 参数。
+///
+/// 真实 Chrome 里 `{antialias:false}` 的上下文 SAMPLES 为 0，默认上下文为 4；
+/// `{alpha:false}`、`{stencil:true}` 以及绑定自建 framebuffer 后，各 *_BITS 也随之
+/// 变化。写成常量就在每种组合下都答同一个数，几行 JS 即可识破。所以无论 persona
+/// 里存了什么都不下发，由内核用真实 GL 回答（补丁 0031 查不到键时走原生路径）。
+/// 旧 persona 文件里仍可能带着这些键，照常加载。
+pub const CONTEXT_DEPENDENT_WEBGL_PARAMS: &[&str] = &[
+    "ALPHA_BITS",
+    "BLUE_BITS",
+    "DEPTH_BITS",
+    "GREEN_BITS",
+    "RED_BITS",
+    "SAMPLES",
+    "SAMPLE_BUFFERS",
+    "STENCIL_BITS",
+];
+
+/// 各代 Apple 芯片能运行的最低 macOS 主版本：机器出厂就带这个版本，装不了更早的。
+/// M5 配 macOS 15 是一台不存在的机器，而渲染器名与 platformVersion 任何页面都能读。
+const APPLE_CHIP_MIN_MACOS: &[(u32, u32)] = &[(1, 11), (2, 12), (3, 14), (4, 15), (5, 26)];
+
+/// 渲染器字符串里的芯片所需的最低 macOS 主版本；不是 M 系列（Intel Mac 等）返回 None。
+/// 比表里更新的芯片按最后一行算：确切值未知，但一定不会更低。
+fn min_macos_for_renderer(renderer: &str) -> Option<u32> {
+    let name = renderer.split("Metal Renderer: Apple M").nth(1)?;
+    let digits: String = name.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let generation: u32 = digits.parse().ok()?;
+    APPLE_CHIP_MIN_MACOS.iter().rev().find(|(chip, _)| *chip <= generation).map(|(_, os)| *os)
+}
+
+/// "27.2.1" 的主版本；空串或不是数字时返回 None。
+fn major_version(version: &str) -> Option<u32> {
+    version.split('.').next()?.trim().parse().ok()
+}
+
+/// What `gl.getParameter(gl.VENDOR)` returns in every real Chrome.
+pub const WEBGL_VENDOR_CONSTANT: &str = "WebKit";
+/// And `gl.getParameter(gl.RENDERER)`.
+pub const WEBGL_RENDERER_CONSTANT: &str = "WebKit WebGL";
+
 /// The fingerprint seed, in the one representation everything agrees on.
 ///
 /// Three places hold this value and each had its own idea of it: the server
@@ -1077,37 +1222,6 @@ fn has_pci_device_id(renderer: &str) -> bool {
 ///
 /// So it is pinned here, in the crate all three depend on: **eight bytes, big
 /// endian, sixteen lowercase hex characters on the wire.**
-/// V8's reported heap ceiling for a machine of this size.
-///
-/// Chrome does not scale this linearly with RAM: it steps, and above 16 GB it
-/// stops growing. The values are what desktop Chrome 150 reports on machines of
-/// each size, so a persona claiming 8 GB answers what an 8 GB machine answers.
-fn js_heap_limit(memory_gb: u32) -> u64 {
-    match memory_gb {
-        0..=2 => 1_073_741_824,
-        3..=4 => 2_197_815_296,
-        _ => 4_294_705_152,
-    }
-}
-
-/// The same ceiling on Android, where it is a plain power of two per memory
-/// tier. Taken from ShardBrowser's 50 Android personas (docs/18), all of which
-/// pair 2, 4 and 8 GB with 1, 2 and 4 GiB; to be confirmed by our own phone
-/// captures. The desktop numbers would be a tell here: 4294705152 is what a
-/// desktop V8 reports, and no phone in that set does.
-fn js_heap_limit_android(memory_gb: u32) -> u64 {
-    match memory_gb {
-        0..=2 => 1_073_741_824,
-        3..=4 => 2_147_483_648,
-        _ => 4_294_967_296,
-    }
-}
-
-/// What `gl.getParameter(gl.VENDOR)` returns in every real Chrome.
-pub const WEBGL_VENDOR_CONSTANT: &str = "WebKit";
-/// And `gl.getParameter(gl.RENDERER)`.
-pub const WEBGL_RENDERER_CONSTANT: &str = "WebKit WebGL";
-
 pub mod seed {
     /// The wire form: sixteen lowercase hex characters.
     pub fn to_hex(seed: u64) -> String {
@@ -1275,6 +1389,137 @@ mod tests {
         }
     }
 
+    fn baseline(name: &str) -> serde_json::Value {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/detect-suite/baselines/");
+        let text = std::fs::read_to_string(format!("{path}{name}-redacted.json")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn the_heap_limit_is_the_one_real_browsers_report() {
+        // 真实浏览器的抓包；ctx-xiumbrowser 与 gate-persona 是我们自己的，不算数。
+        for name in ["chrome-150-macos-arm64", "chrome-153-windows-x64", "clean-chromium-150", "ctx-chrome"] {
+            let dump = baseline(name);
+            let memory = dump["navigator"]["deviceMemory"].as_u64().unwrap() as u32;
+            assert_eq!(dump["engine"]["jsHeapSizeLimit"].as_u64(), Some(js_heap_limit(memory)), "{name}");
+        }
+        for name in ["chrome-155-android-realme-rmx5131", "chrome-156-android-huawei-ele-l29"] {
+            let dump = baseline(name);
+            let memory = dump["navigator"]["deviceMemory"].as_u64().unwrap() as u32;
+            assert_eq!(dump["engine"]["jsHeapSizeLimit"].as_u64(), Some(js_heap_limit_android(memory)), "{name}");
+        }
+        for memory in [8, 16, 32] {
+            assert_eq!(js_heap_limit(memory), 4_395_630_592);
+        }
+        assert_eq!(js_heap_limit(4), 2_248_146_944);
+        assert_eq!(js_heap_limit(2), 1_174_405_120);
+    }
+
+    #[test]
+    fn a_captured_heap_limit_wins_on_a_phone_and_is_ignored_on_a_desktop() {
+        let mut p = android();
+        p.js_heap_size_limit = Some(2_222_000_000);
+        assert_eq!(p.derive_core_config(1, &ctx())["engine"]["jsHeapSizeLimit"], 2_222_000_000u64);
+        // 旧文件没有这个字段：照常解析，写回时也不多出来。
+        let mut old = serde_json::to_value(&p).unwrap();
+        old.as_object_mut().unwrap().remove("js_heap_size_limit");
+        let old: Persona = serde_json::from_value(old).unwrap();
+        assert_eq!(old.js_heap_size_limit, None);
+        assert!(j(&old).get("js_heap_size_limit").is_none());
+
+        let mut mac = load("macos-15-m-series-1728x1117");
+        mac.js_heap_size_limit = Some(1);
+        assert_eq!(mac.derive_core_config(1, &ctx())["engine"]["jsHeapSizeLimit"], 4_395_630_592u64);
+    }
+
+    #[test]
+    fn what_depends_on_the_webgl_context_is_never_sent() {
+        // 旧 persona 文件仍带着这些键：能加载、能通过校验，只是不下发。
+        for mut p in [load("macos-15-m-series-1728x1117"), load("windows-11-rtx4060-1920x1080"), android()] {
+            for key in CONTEXT_DEPENDENT_WEBGL_PARAMS {
+                p.gpu.webgl_params.insert((*key).into(), 4.into());
+            }
+            p.validate().unwrap_or_else(|e| panic!("{e:?}"));
+            let c = p.derive_core_config(1, &ctx());
+            let params = c["gpu"]["webglParams"].as_object().unwrap();
+            for key in CONTEXT_DEPENDENT_WEBGL_PARAMS {
+                assert!(!params.contains_key(*key), "{}: {key}", p.id);
+            }
+            assert_eq!(params["MAX_TEXTURE_SIZE"], 16384);
+            crate::fingerprint::check_core_config(&c).unwrap_or_else(|m| panic!("{}", m.join("\n")));
+        }
+    }
+
+    #[test]
+    fn a_desktop_output_latency_is_zero_and_a_phones_is_its_own() {
+        let mut win = load("windows-11-rtx4060-1920x1080");
+        // 磁盘上的旧 persona 带着 0.02。
+        win.audio.output_latency = 0.02;
+        let c = win.derive_core_config(1, &ctx());
+        assert_eq!(c["audio"]["outputLatency"], 0.0);
+        assert_eq!(c["audio"]["baseLatency"], 0.01);
+        let mut phone = android();
+        phone.audio.output_latency = 0.03;
+        assert_eq!(phone.derive_core_config(1, &ctx())["audio"]["outputLatency"], 0.03);
+    }
+
+    #[test]
+    fn a_chip_needs_a_macos_that_runs_on_it() {
+        let with = |chip: &str, version: &str| {
+            let mut p = load("macos-15-m-series-1728x1117");
+            p.gpu.webgl_renderer = format!("ANGLE (Apple, ANGLE Metal Renderer: {chip}, Unspecified Version)");
+            p.os.version = version.into();
+            p.os.ch_platform_version = version.into();
+            p
+        };
+        for (chip, last_too_old, first) in [
+            ("Apple M1", "10.15.7", "11.0.0"),
+            ("Apple M2 Max", "11.7.10", "12.0.0"),
+            ("Apple M3 Pro", "13.6.0", "14.0.0"),
+            ("Apple M4", "14.7.0", "15.0.0"),
+            ("Apple M5", "15.2.0", "26.0.0"),
+            // 表里还没有的芯片，不会比最后一行更低。
+            ("Apple M7", "15.7.0", "26.0.0"),
+        ] {
+            assert!(with(chip, last_too_old).validate().is_err(), "{chip} on {last_too_old}");
+            with(chip, first).validate().unwrap_or_else(|e| panic!("{chip} on {first}: {e:?}"));
+
+            let mut p = with(chip, last_too_old);
+            assert!(p.lift_macos_to_chip());
+            assert_eq!(p.os.ch_platform_version, first);
+            p.validate().unwrap();
+            assert!(!p.lift_macos_to_chip(), "already there");
+        }
+        // 不是 M 系列、版本缺失：没有依据，不拦。
+        with("AMD Radeon Pro 5500M", "13.0.0").validate().unwrap_or_else(|e| panic!("{e:?}"));
+        with("Apple M5", "").validate().unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(!load("windows-11-rtx4060-1920x1080").lift_macos_to_chip());
+    }
+
+    #[test]
+    fn a_mac_persona_reports_the_hosts_macos() {
+        let base = load("macos-15-m-series-1728x1117");
+        for (host, hint) in [("27.2.1", "27.2.1"), ("27.0", "27.0.0"), ("26", "26.0.0"), (" 26.6.2\n", "26.6.2")] {
+            let mut p = base.clone();
+            assert!(p.report_host_macos(host), "{host:?}");
+            assert_eq!(p.os.ch_platform_version, hint);
+            assert_eq!(p.os.version, host.trim());
+            p.validate().unwrap();
+            // UA 里的版本是 Chrome 冻结的，不随系统走。
+            let c = p.derive_core_config(1, &ctx());
+            assert!(c["navigator"]["userAgent"].as_str().unwrap().contains("Intel Mac OS X 10_15_7)"));
+            assert_eq!(c["clientHints"]["platformVersion"], hint);
+        }
+        // 读不懂的，或低于芯片所需的（虚拟机），保持原样。
+        for bad in ["", "27.", "27.x", "1.2.3.4", "27 beta", "15.7.1"] {
+            let mut p = base.clone();
+            assert!(!p.report_host_macos(bad), "{bad:?}");
+            assert_eq!(j(&p), j(&base));
+        }
+        let mut win = load("windows-11-rtx4060-1920x1080");
+        assert!(!win.report_host_macos("27.2.1"));
+    }
+
     #[test]
     fn a_phone_is_consistent_and_derives_a_phone() {
         let p = android();
@@ -1293,7 +1538,7 @@ mod tests {
             p.derive_core_config(2, &ctx())["mobile"]["touchSeed"],
             "each profile has its own finger"
         );
-        assert_eq!(c["engine"]["jsHeapSizeLimit"], 4_294_967_296u64);
+        assert_eq!(c["engine"]["jsHeapSizeLimit"], 3_140_000_000u64);
         let hidden: Vec<&str> = c["fontsHidden"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
         for f in ["Arial", "Segoe UI", "Helvetica"] {
             assert!(hidden.contains(&f), "{f} not hidden on a phone");
@@ -1372,7 +1617,7 @@ mod tests {
         // and this fails until the derivation supplies it.
         for name in ["macos-15-m-series-1728x1117", "windows-11-rtx4060-1920x1080"] {
             let derived = load(name).derive_core_config(1, &ctx());
-            assert_eq!(derived["netinfo"], crate::overrides::default_netinfo());
+            assert_eq!(derived["netinfo"]["effectiveType"], "4g");
             crate::fingerprint::check_core_config(&derived)
                 .unwrap_or_else(|missing| panic!("persona {name}:\n  {}", missing.join("\n  ")));
         }

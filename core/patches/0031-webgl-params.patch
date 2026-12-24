@@ -1,5 +1,92 @@
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+index 9eb36fe26c..db52dfddbc 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -921,6 +921,66 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type,
+                             reinterpret_cast<void*>(offset));
++    // getBufferSubData 拿到的必须与数组版 readPixels 相同。上游的读取已经原样执行过，
++    // GL 错误、越界与行尾填充都由它决定；这里只把噪声动过的行重写进去。
++    XiumBrowserNoisePackBuffer(gfx::Rect(x, y, width, height), format, type,
++                               offset);
++  }
++}
++
++void WebGL2RenderingContextBase::XiumBrowserNoisePackBuffer(
++    const gfx::Rect& want,
++    GLenum format,
++    GLenum type,
++    int64_t offset) {
++  SkBitmap original;
++  gfx::Rect have;
++  uint64_t seed = 0;
++  if (!XiumBrowserReadDrawingBuffer(want, format, type, &seed, &original,
++                                    &have)) {
++    return;
++  }
++  const gfx::Rect inside = gfx::IntersectRects(want, have);
++  // 直接在读回的那块内存上改（ForEachMoved 允许），`noised` 只是去掉外圈后的窗口。
++  gfx::Rect window = inside;
++  window.Offset(-have.OffsetFromOrigin());
++  SkPixmap noised;
++  if (!original.pixmap().extractSubset(&noised,
++                                       gfx::RectToSkIRect(window))) {
++    return;
++  }
++  int first = inside.bottom();
++  int last = inside.y() - 1;
++  XiumBrowserApplyReadNoise(
++      seed, original, have, noised, inside.origin(),
++      [&](int row) {
++        first = std::min(first, row);
++        last = std::max(last, row);
++      });
++  if (first > last) {
++    return;
++  }
++  const XiumBrowserPackLayout layout = GetXiumBrowserPackLayout(want.width());
++  const size_t row_bytes = static_cast<size_t>(inside.width()) * 4;
++  const size_t base = static_cast<size_t>(offset) + layout.skip_bytes +
++                      static_cast<size_t>(inside.x() - want.x()) * 4;
++  auto at = [&](int row) {
++    return static_cast<GLintptr>(
++        base + static_cast<size_t>(row - want.y()) * layout.row_bytes);
++  };
++  if (layout.row_bytes == row_bytes && noised.rowBytes() == row_bytes) {
++    ContextGL()->BufferSubData(
++        GL_PIXEL_PACK_BUFFER, at(first),
++        static_cast<GLsizeiptr>(row_bytes * static_cast<size_t>(last - first) +
++                                row_bytes),
++        noised.addr(0, first - inside.y()));
++    return;
++  }
++  // 行之间有填充或越界的列，那些字节不属于这次读取：一行一行地写。
++  for (int row = first; row <= last; ++row) {
++    ContextGL()->BufferSubData(GL_PIXEL_PACK_BUFFER, at(row),
++                               static_cast<GLsizeiptr>(row_bytes),
++                               noised.addr(0, row - inside.y()));
+   }
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.h
+index b47dbbb7e3..bd2417418b 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.h
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.h
+@@ -1004,6 +1004,11 @@ class WebGL2RenderingContextBase : public WebGLRenderingContextBase {
+                                          WebGLBuffer*) override;
+   bool ValidateFramebufferTarget(GLenum target) override;
+ 
++  // 把刚读进 PIXEL_PACK_BUFFER 的像素改成与数组版 readPixels 相同的加噪值。
++  void XiumBrowserNoisePackBuffer(const gfx::Rect& want,
++                                  GLenum format,
++                                  GLenum type,
++                                  int64_t offset);
+   bool ValidateReadPixelsFormatAndType(GLenum format,
+                                        GLenum type,
+                                        DOMArrayBufferView*) override;
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 44aa417551..9e7c670eb4 100644
+index 44aa417551..d357666833 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -25,8 +25,17 @@
@@ -16,7 +103,7 @@ index 44aa417551..9e7c670eb4 100644
  #include <inttypes.h>
  
 +#include <algorithm>
-+
++#include <array>
  #include <memory>
  #include <utility>
  
@@ -75,7 +162,7 @@ index 44aa417551..9e7c670eb4 100644
    WebGLExtension* extension = EnableExtensionIfSupported(name, context);
    return ScriptObject(
        script_state->GetIsolate(),
-@@ -4145,10 +4195,161 @@ void WebGLRenderingContextBase::RecordANGLEImplementation() {
+@@ -4145,10 +4195,174 @@ void WebGLRenderingContextBase::RecordANGLEImplementation() {
                                  context_type_ == Platform::kWebGL2ContextType));
  }
  
@@ -95,6 +182,10 @@ index 44aa417551..9e7c670eb4 100644
 +  const char* name;
 +};
 +
++//
++// 各通道位数、DEPTH/STENCIL_BITS、SAMPLES 与 SAMPLE_BUFFERS 不在表里：它们取决于创建
++// 上下文时的属性和当前绑定的帧缓冲，不是显卡的常量。antialias: false 的上下文若仍报
++// SAMPLES 4，两行 JS 就能看穿。
 +constexpr XiumBrowserGlParamName kXiumBrowserGlIntParams[] = {
 +    {GL_MAX_TEXTURE_SIZE, "MAX_TEXTURE_SIZE"},
 +    {GL_MAX_RENDERBUFFER_SIZE, "MAX_RENDERBUFFER_SIZE"},
@@ -106,14 +197,7 @@ index 44aa417551..9e7c670eb4 100644
 +    {GL_MAX_VERTEX_UNIFORM_VECTORS, "MAX_VERTEX_UNIFORM_VECTORS"},
 +    {GL_MAX_FRAGMENT_UNIFORM_VECTORS, "MAX_FRAGMENT_UNIFORM_VECTORS"},
 +    {GL_MAX_VARYING_VECTORS, "MAX_VARYING_VECTORS"},
-+    {GL_RED_BITS, "RED_BITS"},
-+    {GL_GREEN_BITS, "GREEN_BITS"},
-+    {GL_BLUE_BITS, "BLUE_BITS"},
-+    {GL_DEPTH_BITS, "DEPTH_BITS"},
-+    {GL_STENCIL_BITS, "STENCIL_BITS"},
 +    {GL_SUBPIXEL_BITS, "SUBPIXEL_BITS"},
-+    {GL_SAMPLE_BUFFERS, "SAMPLE_BUFFERS"},
-+    {GL_SAMPLES, "SAMPLES"},
 +};
 +
 +constexpr XiumBrowserGlParamName kXiumBrowserGlStringParams[] = {
@@ -139,6 +223,12 @@ index 44aa417551..9e7c670eb4 100644
 +constexpr XiumBrowserGlParamName kXiumBrowserGlIntArrayParams[] = {
 +    {GL_MAX_VIEWPORT_DIMS, "MAX_VIEWPORT_DIMS"},
 +};
++
++// 上限只能往小里报：页面会照着上限去创建纹理、绑定纹理单元，报得比驱动给得起的多，换来的
++// 是真机上不会出现的 GL 错误。驱动给不出数时用配置的值。
++int XiumBrowserCapLimit(int claimed, GLint host) {
++  return host > 0 ? std::min(claimed, static_cast<int>(host)) : claimed;
++}
 +
 +const char* XiumBrowserFindName(base::span<const XiumBrowserGlParamName> table, GLenum pname) {
 +  for (const auto& entry : table) {
@@ -195,7 +285,12 @@ index 44aa417551..9e7c670eb4 100644
 +    if (const char* name = XiumBrowserFindName(kXiumBrowserGlIntParams, pname)) {
 +      if (std::optional<int> value = config->GetInt(
 +              std::string("gpu.webglParams.") + name)) {
-+        return WebGLAny(script_state, *value);
++        if (pname == GL_SUBPIXEL_BITS) {
++          return WebGLAny(script_state, *value);
++        }
++        GLint host = 0;
++        ContextGL()->GetIntegerv(pname, &host);
++        return WebGLAny(script_state, XiumBrowserCapLimit(*value, host));
 +      }
 +    }
 +    if (const char* name = XiumBrowserFindName(kXiumBrowserGlFloatArrayParams, pname)) {
@@ -228,7 +323,12 @@ index 44aa417551..9e7c670eb4 100644
 +            values.push_back(parsed);
 +          }
 +        }
-+        if (!values.empty()) {
++        if (values.size() == 2) {
++          std::array<GLint, 2> host = {0, 0};
++          ContextGL()->GetIntegerv(pname, host.data());
++          for (wtf_size_t i = 0; i < 2; ++i) {
++            values[i] = XiumBrowserCapLimit(values[i], host[i]);
++          }
 +          return WebGLAny(script_state, DOMInt32Array::Create(values));
 +        }
 +      }
@@ -237,7 +337,7 @@ index 44aa417551..9e7c670eb4 100644
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4668,6 +4869,55 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
+@@ -4668,6 +4882,55 @@ WebGLShaderPrecisionFormat* WebGLRenderingContextBase::getShaderPrecisionFormat(
    GLint precision = 0;
    ContextGL()->GetShaderPrecisionFormat(shader_type, precision_type, range,
                                          &precision);
@@ -293,7 +393,7 @@ index 44aa417551..9e7c670eb4 100644
    return MakeGarbageCollected<WebGLShaderPrecisionFormat>(range[0], range[1],
                                                            precision);
  }
-@@ -4692,6 +4942,29 @@ WebGLRenderingContextBase::getSupportedExtensions() {
+@@ -4692,6 +4955,32 @@ WebGLRenderingContextBase::getSupportedExtensions() {
      }
    }
  
@@ -307,12 +407,15 @@ index 44aa417551..9e7c670eb4 100644
 +  // tampering score fell from 0.49 to 0.28 on the order alone, 23.10.2026).
 +  // A name this kind of context never registers is dropped with it --
 +  // ANGLE_instanced_arrays is core in WebGL 2, and no WebGL 2 context lists it.
++  // 本机驱动给不出的扩展也不列：列出来的名字 getExtension() 却返回 null，真 Chrome 上
++  // 不会发生。
 +  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<std::vector<std::string>> extensions =
 +            XiumBrowserExtensionList(*config, IsWebGL2())) {
 +      result.clear();
 +      for (ExtensionTracker* tracker : extensions_) {
-+        if (std::find(extensions->begin(), extensions->end(),
++        if (ExtensionSupportedAndAllowed(tracker) &&
++            std::find(extensions->begin(), extensions->end(),
 +                      tracker->ExtensionName()) != extensions->end()) {
 +          result.push_back(tracker->ExtensionName());
 +        }
@@ -323,13 +426,25 @@ index 44aa417551..9e7c670eb4 100644
    return result;
  }
  
-@@ -5516,6 +5789,42 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5514,10 +5803,155 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+     if (!binder.Succeeded()) {
+       return;
      }
++    if (XiumBrowserReadNoised(gfx::Rect(x, y, width, height), format, type,
++                              data)) {
++      return;
++    }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
-+
-+  // Perturb what comes back out, by the same rules as canvas: deterministic
-+  // from absolute position, so two reads of the same framebuffer agree.
+ }
+ 
++bool WebGLRenderingContextBase::XiumBrowserReadDrawingBuffer(
++    const gfx::Rect& want,
++    GLenum format,
++    GLenum type,
++    uint64_t* seed,
++    SkBitmap* pixels,
++    gfx::Rect* have) {
 +  // Spoofing the renderer string while leaving the rendered pixels untouched
 +  // would be pointless — the pixels are the more expensive fingerprint and the
 +  // harder one to fake convincingly.
@@ -338,31 +453,272 @@ index 44aa417551..9e7c670eb4 100644
 +  // uses. Other formats have different byte layouts and are left alone rather
 +  // than corrupted; a page that reads floats gets the truth, which is a gap
 +  // worth recording instead of a crash worth debugging.
-+  if (data && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
-+      height > 0) {
-+    uint64_t seed = 0;
-+    if (xiumbrowser::GetCanvasNoiseSeed(&seed)) {
-+      const size_t row_bytes = static_cast<size_t>(width) * 4;
-+      // SAFETY: the caller sized this buffer for width * height RGBA pixels,
-+      // which ReadPixels has just filled.
-+      base::span<uint8_t> read_back = UNSAFE_BUFFERS(base::span(
-+          static_cast<uint8_t*>(data), row_bytes * static_cast<size_t>(height)));
-+      // Only coverage at antialiased edges moves. A framebuffer cleared to one
-+      // colour reads back as that colour on every GPU -- a solid 16x16 clear
-+      // came back with 34 of its 256 pixels moved under the old noise -- and a
-+      // smooth-shaded triangle is a ramp a page can check for smoothness:
-+      // pixelscan said "Masking detected" with WebGL noise alone and nothing
-+      // with 2D noise alone (Windows build box, 29.09.2026).
-+      const std::vector<uint8_t> original(read_back.begin(), read_back.end());
-+      // Coverage at antialiased edges only; flat areas and shaded interiors
-+      // stay exact. See xiumbrowser_flat.h. The region is its own world: neighbours
-+      // outside what was read are not considered.
-+      xiumbrowser_flat::ApplyEdgeNoise(seed, base::span(original), read_back,
-+                                row_bytes, x, y, width, height, x, y, width,
-+                                height, x + width, y + height, /*bgra=*/false,
-+                                /*opaque_blends=*/false);
-+    }
++  //
++  // 只对默认帧缓冲：页面自己的 FBO 里可能是它刚写进去的已知字节（纹理往返），真 Chrome
++  // 逐字节还回来，那里没有任何一位由机器决定。
++  if (format != GL_RGBA || type != GL_UNSIGNED_BYTE ||
++      GetReadFramebufferBinding() || !xiumbrowser::GetCanvasNoiseSeed(seed)) {
++    return false;
 +  }
++  // 没有 alpha 就没有覆盖率可动。后两种情况下这个读取本身就是 GL 错误，交给上游的调用
++  // 去报。
++  if (!CreationAttributes().alpha || !GetDrawingBuffer() ||
++      GetDrawingBuffer()->StorageFormat() == GL_RGBA16F ||
++      read_buffer_of_default_framebuffer_ == GL_NONE) {
++    return false;
++  }
++  // 多读一圈邻居：一个像素动不动取决于它的四邻，只读到页面要的那块，1x1 的读取就会与
++  // 整幅读取不同。裁到缓冲区内，越界的部分本来也不该写。
++  const gfx::Rect bounds(GetDrawingBuffer()->Size());
++  gfx::Rect inside = gfx::IntersectRects(want, bounds);
++  if (inside.IsEmpty()) {
++    return false;
++  }
++  inside.Outset(1);
++  inside.Intersect(bounds);
++  if (!pixels->tryAllocPixels(SkImageInfo::Make(
++          inside.width(), inside.height(), kRGBA_8888_SkColorType,
++          CreationAttributes().premultiplied_alpha ? kPremul_SkAlphaType
++                                                   : kUnpremul_SkAlphaType))) {
++    return false;
++  }
++  // 页面设的打包参数与 PIXEL_PACK_BUFFER 是给它自己的目的地用的。
++  ContextGL()->PixelStorei(GL_PACK_ALIGNMENT, 4);
++  if (IsWebGL2()) {
++    ContextGL()->BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    ContextGL()->PixelStorei(GL_PACK_ROW_LENGTH, 0);
++    ContextGL()->PixelStorei(GL_PACK_SKIP_ROWS, 0);
++    ContextGL()->PixelStorei(GL_PACK_SKIP_PIXELS, 0);
++  }
++  ContextGL()->ReadPixels(inside.x(), inside.y(), inside.width(),
++                          inside.height(), format, type, pixels->getPixels());
++  DrawingBufferClientRestorePixelPackParameters();
++  DrawingBufferClientRestorePixelPackBufferBinding();
++  *have = inside;
++  return !isContextLost();
++}
++
++void WebGLRenderingContextBase::XiumBrowserApplyReadNoise(
++    uint64_t seed,
++    const SkBitmap& original,
++    const gfx::Rect& have,
++    const SkPixmap& dst,
++    const gfx::Point& origin,
++    base::FunctionRef<void(int)> touched) {
++  XiumBrowserNoise noise;
++  noise.mask = {have};
++  noise.opaque_blends = false;
++  noise.straight = !CreationAttributes().premultiplied_alpha;
++  // Coverage at antialiased edges only; flat areas and shaded interiors stay
++  // exact. A framebuffer cleared to one colour reads back as that colour on
++  // every GPU -- a solid 16x16 clear came back with 34 of its 256 pixels moved
++  // under the old noise -- and a smooth-shaded triangle is a ramp a page can
++  // check for smoothness: pixelscan said "Masking detected" with WebGL noise
++  // alone and nothing with 2D noise alone (Windows build box, 29.09.2026).
++  SkBitmap storage;
++  xiumbrowser_flat::ForEachMoved(
++      seed,
++      gfx::SkPixmapToSpan(xiumbrowser_flat::DecideFrom(
++          original.pixmap(), gfx::Rect(have.size()), storage)),
++      original.rowBytes(), /*bgra=*/false, have,
++      gfx::Rect(origin, gfx::Size(dst.width(), dst.height())), noise,
++      [&](int x, int y, const xiumbrowser_flat::Pixel& was,
++          const xiumbrowser_flat::Pixel& now) {
++        xiumbrowser_flat::WriteMoved(dst, x - origin.x(), y - origin.y(), was,
++                                     now,
++                                     xiumbrowser_flat::ColourFor(dst, noise));
++        touched(y);
++      });
++}
++
++WebGLRenderingContextBase::XiumBrowserPackLayout
++WebGLRenderingContextBase::GetXiumBrowserPackLayout(int width) {
++  // 调用前 ValidateReadPixelsFuncParameters 已经按同一组参数算过总字节数并确认放得下。
++  const WebGLImageConversion::PixelStoreParams params =
++      GetPackPixelStoreParams();
++  const size_t alignment = static_cast<size_t>(params.alignment);
++  const size_t row =
++      static_cast<size_t>(params.row_length > 0 ? params.row_length : width) *
++      4;
++  XiumBrowserPackLayout layout;
++  layout.row_bytes = (row + alignment - 1) / alignment * alignment;
++  layout.skip_bytes =
++      static_cast<size_t>(params.skip_rows) * layout.row_bytes +
++      static_cast<size_t>(params.skip_pixels) * 4;
++  return layout;
++}
++
++bool WebGLRenderingContextBase::XiumBrowserReadNoised(const gfx::Rect& want,
++                                                      GLenum format,
++                                                      GLenum type,
++                                                      uint8_t* data) {
++  SkBitmap original;
++  gfx::Rect have;
++  uint64_t seed = 0;
++  if (!data || !XiumBrowserReadDrawingBuffer(want, format, type, &seed,
++                                             &original, &have)) {
++    return false;
++  }
++  // 只写页面要的、又在缓冲区内的像素；行尾填充与越界的部分保持原样，与 GL 一致。
++  const gfx::Rect inside = gfx::IntersectRects(want, have);
++  const XiumBrowserPackLayout layout = GetXiumBrowserPackLayout(want.width());
++  // SAFETY: ValidateReadPixelsFuncParameters 确认过 data 放得下 want 的每一行，
++  // inside 是 want 的子集。
++  uint8_t* first = UNSAFE_BUFFERS(
++      data + layout.skip_bytes +
++      static_cast<size_t>(inside.y() - want.y()) * layout.row_bytes +
++      static_cast<size_t>(inside.x() - want.x()) * 4);
++  const SkPixmap dst(original.info().makeWH(inside.width(), inside.height()),
++                     first, layout.row_bytes);
++  if (!original.readPixels(dst, inside.x() - have.x(),
++                           inside.y() - have.y())) {
++    return false;
++  }
++  XiumBrowserApplyReadNoise(seed, original, have, dst, inside.origin(),
++                            [](int) {});
++  return true;
++}
++
+ void WebGLRenderingContextBase::RenderbufferStorageImpl(
+     GLenum target,
+     GLsizei samples,
+@@ -6562,12 +6996,32 @@ void WebGLRenderingContextBase::TexImageHelperCanvasRenderingContextHost(
+   // the same.
+   if (auto* source_canvas_webgl_context = DynamicTo<WebGLRenderingContextBase>(
+           context_host->RenderingContext())) {
+-    if (CanUseTexImageViaGPU(params) &&
++    // 带 alpha 的 WebGL 画布，readPixels 读到的是加过噪的边缘；GPU 之间直接拷贝会把
++    // 真实像素送进纹理，再从 FBO 读出来就与它自己矛盾。没有配置种子、或画布不透明
++    // （没有覆盖率可动）时仍走原来的快路径。
++    uint64_t seed = 0;
++    const bool noised =
++        source_canvas_webgl_context->CreationAttributes().alpha &&
++        xiumbrowser::GetCanvasNoiseSeed(&seed);
++    if (!noised && CanUseTexImageViaGPU(params) &&
+         source_canvas_webgl_context->drawing_buffer_color_space_ ==
+             unpack_color_space_) {
+       TexImageViaGPU(params, nullptr, source_canvas_webgl_context);
+       return;
+     }
++    if (noised &&
++        !source_canvas_webgl_context->CreationAttributes().premultiplied_alpha) {
++      // 普通快照会先乘上 alpha，低 alpha 处的颜色就回不来了；GPU 路径不丢，这里也不能丢。
++      if (scoped_refptr<StaticBitmapImage> straight =
++              source_canvas_webgl_context->GetRGBAUnacceleratedStaticBitmapImage(
++                  kBackBuffer)) {
++        context_host->XiumBrowserTag(straight.get());
++        straight = StaticBitmapImage::XiumBrowserNoised(std::move(straight));
++        TexImageStaticBitmapImage(params, straight.get(),
++                                  /*allow_copy_via_gpu=*/false);
++        return;
++      }
++    }
+   }
+ 
+   SourceImageStatus source_image_status = kInvalidSourceImageStatus;
+@@ -6579,12 +7033,16 @@ void WebGLRenderingContextBase::TexImageHelperCanvasRenderingContextHost(
+   // The implementation of GetSourceImageForCanvas for both subclasses of
+   // CanvasRenderingContextHost (HTMLCanvasElement and OffscreenCanvas) always
+   // return a StaticBitmapImage.
+-  StaticBitmapImage* static_bitmap_image =
+-      DynamicTo<StaticBitmapImage>(image.get());
++  // 上传的是读回时会看到的那幅画：纹理可以再用 readPixels 读出来，真 Chrome 上它与
++  // getImageData / readPixels 直接读画布相同。
++  scoped_refptr<StaticBitmapImage> static_bitmap_image =
++      StaticBitmapImage::XiumBrowserNoised(
++          DynamicTo<StaticBitmapImage>(image.get()));
+   DCHECK(static_bitmap_image);
+ 
+   const bool allow_copy_via_gpu = true;
+-  TexImageStaticBitmapImage(params, static_bitmap_image, allow_copy_via_gpu);
++  TexImageStaticBitmapImage(params, static_bitmap_image.get(),
++                            allow_copy_via_gpu);
  }
  
- void WebGLRenderingContextBase::RenderbufferStorageImpl(
+ void WebGLRenderingContextBase::texImage2D(
+@@ -6676,6 +7134,14 @@ void WebGLRenderingContextBase::TexImageHelperVideoFrame(
+     return;
+   }
+ 
++  // 由画布做成的 VideoFrame 欠着画布的噪声：上传 copyTo() 会给出的那些像素。
++  if (scoped_refptr<media::VideoFrame> noised =
++          frame->XiumBrowserNoisedFrame(*local_handle)) {
++    TexImageHelperMediaVideoFrame(params, texture, std::move(noised), nullptr,
++                                  nullptr, nullptr);
++    return;
++  }
++
+   // Some blink::VideoFrame objects reference a SkImage which can be used
+   // directly instead of making a copy through the VideoFrame.
+   if (auto sk_img = local_handle->sk_image()) {
+@@ -6988,7 +7454,8 @@ void WebGLRenderingContextBase::TexImageHelperImageBitmap(
+     return;
+   }
+ 
+-  auto static_bitmap_image = bitmap->BitmapImage();
++  auto static_bitmap_image =
++      StaticBitmapImage::XiumBrowserNoised(bitmap->BitmapImage());
+   DCHECK(static_bitmap_image);
+ 
+   // When TexImage is called with an ImageBitmap, the values of UNPACK_FLIP_Y,
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
+index bcd1dae957..2d78741b4d 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h
+@@ -31,6 +31,7 @@
+ #include <optional>
+ 
+ #include "base/byte_size.h"
++#include "base/functional/function_ref.h"
+ #include "base/check_op.h"
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "base/memory/scoped_refptr.h"
+@@ -64,7 +65,10 @@
+ #include "third_party/blink/renderer/platform/timer.h"
+ #include "third_party/blink/renderer/platform/wtf/casting.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ #include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkPixmap.h"
++#include "ui/gfx/geometry/rect.h"
+ 
+ namespace cc {
+ class Layer;
+@@ -1940,6 +1944,37 @@ class MODULES_EXPORT WebGLRenderingContextBase
+   gfx::Rect GetImageDataSize(ImageData*);
+ 
+   // Helper implementing readPixels for WebGL 1.0 and 2.0.
++  // XiumBrowser：readPixels 的加噪。
++  //
++  // 把 `want` 连同一圈邻居从默认帧缓冲读进 `pixels`，覆盖的矩形写进 `have`。返回 false
++  // 表示这次读取不加噪（没有配置、不是 RGBA/UNSIGNED_BYTE、读的是页面自己的 FBO、
++  // 没有 alpha 通道），调用方照上游的路径走。须在 ScopedDrawingBufferBinder 内调用。
++  bool XiumBrowserReadDrawingBuffer(const gfx::Rect& want,
++                                    GLenum format,
++                                    GLenum type,
++                                    uint64_t* seed,
++                                    SkBitmap* pixels,
++                                    gfx::Rect* have);
++  // 以 `original`（矩形 `have`）为依据给 `dst` 加噪，每动一个像素以其行号调用
++  // `touched`。`dst` 的第一个像素在缓冲区的 `origin`。
++  void XiumBrowserApplyReadNoise(uint64_t seed,
++                                 const SkBitmap& original,
++                                 const gfx::Rect& have,
++                                 const SkPixmap& dst,
++                                 const gfx::Point& origin,
++                                 base::FunctionRef<void(int)> touched);
++  // 页面的 PACK_* 参数下，RGBA/UNSIGNED_BYTE 的一行占多少字节、第一个像素在哪。
++  struct XiumBrowserPackLayout {
++    size_t row_bytes = 0;
++    size_t skip_bytes = 0;
++  };
++  XiumBrowserPackLayout GetXiumBrowserPackLayout(int width);
++  // 代替 glReadPixels 把加过噪的像素写进页面的数组。返回 false 时什么都没做。
++  bool XiumBrowserReadNoised(const gfx::Rect& want,
++                             GLenum format,
++                             GLenum type,
++                             uint8_t* data);
++
+   void ReadPixelsHelper(GLint x,
+                         GLint y,
+                         GLsizei width,

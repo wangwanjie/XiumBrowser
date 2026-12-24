@@ -123,7 +123,7 @@ const MACOS: &[Variant] = &[
         // profile must carry is the reported value, not the physical one.
         memory_gb: 16,
         cpu_model: "Apple M-series",
-        os_version: None,
+        os_version: Some("15.2"),
     },
     Variant {
         id: "macos-m4-1710x1112",
@@ -137,7 +137,7 @@ const MACOS: &[Variant] = &[
         cores: 10,
         memory_gb: 16,
         cpu_model: "Apple M-series",
-        os_version: None,
+        os_version: Some("15.2"),
     },
     Variant {
         id: "macos-m1pro-1512x982",
@@ -151,7 +151,7 @@ const MACOS: &[Variant] = &[
         cores: 10,
         memory_gb: 16,
         cpu_model: "Apple M-series",
-        os_version: None,
+        os_version: Some("15.2"),
     },
     Variant {
         id: "macos-m2pro-1728x1117",
@@ -165,7 +165,7 @@ const MACOS: &[Variant] = &[
         cores: 12,
         memory_gb: 16,
         cpu_model: "Apple M-series",
-        os_version: None,
+        os_version: Some("15.2"),
     },
     Variant {
         id: "macos-m4pro-1728x1117",
@@ -183,7 +183,7 @@ const MACOS: &[Variant] = &[
         // shop invoice said.
         memory_gb: 16,
         cpu_model: "Apple M-series",
-        os_version: None,
+        os_version: Some("15.2"),
     },
 ];
 
@@ -614,6 +614,7 @@ fn expand(base: &Persona, v: &Variant, family: Family) -> Persona {
     if let Some(webgpu) = p.gpu.webgpu.as_mut() {
         webgpu.architecture = v.webgpu_arch.to_string();
         webgpu.vendor = webgpu_vendor_name;
+        webgpu.features.retain(|f| !lacks_webgpu_feature(v.webgpu_arch, f));
     }
 
     p.screen.width = v.width;
@@ -639,6 +640,23 @@ fn windows_vendor_word(vendor: Option<&str>) -> &'static str {
         Some(v) if v.contains("AMD") => "AMD",
         Some(v) if v.contains("Intel") => "Intel",
         _ => "NVIDIA",
+    }
+}
+
+/// 基准 persona 的特性清单取自一块 NVIDIA 显卡，较老或其他厂商的架构缺其中几项。
+///
+/// 依据是真机抓包：gen-9（baselines/chrome-153-windows-x64）没有 subgroups；
+/// GTX 950 与 RX 580（contributed/）没有 shader-f16，同代的 Pascal 硬件同样不支持
+/// 16 位浮点着色器。atomic-vec2u-min-max 与 texture-compression-unaligned 只在
+/// NVIDIA 新架构与 Apple 的抓包里出现过，其余架构宁可不报。
+fn lacks_webgpu_feature(arch: &str, feature: &str) -> bool {
+    match feature {
+        "subgroups" | "subgroup-size-control" => arch == "gen-9",
+        "shader-f16" => matches!(arch, "maxwell" | "pascal" | "gcn-4"),
+        "atomic-vec2u-min-max" | "texture-compression-unaligned" => {
+            !matches!(arch, "metal-3" | "turing" | "ampere" | "lovelace")
+        }
+        _ => false,
     }
 }
 
@@ -804,6 +822,31 @@ mod tests {
                 got,
                 want
             );
+        }
+    }
+
+    /// WebGPU 清单必须是某台真实 Windows Chrome 会报的：以抓包为准。
+    #[test]
+    fn a_windows_machine_lists_the_webgpu_a_real_chrome_lists() {
+        let dump: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tools/detect-suite/baselines/chrome-153-windows-x64-redacted.json"
+        ))
+        .unwrap();
+        let real: Vec<&str> = dump["webgpu"]["features"].as_str().unwrap().split(',').collect();
+        for p in all().into_iter().filter(|p| p.os.name == "Windows") {
+            let w = p.gpu.webgpu.as_ref().unwrap();
+            for (key, value) in dump["webgpu"]["limits"].as_object().unwrap() {
+                assert_eq!(w.limits.get(key).copied(), value.as_f64(), "{}: {key}", p.id);
+            }
+            for f in &real {
+                let old_card = matches!(w.architecture.as_str(), "maxwell" | "pascal" | "gcn-4");
+                let absent = *f == "shader-f16" && old_card;
+                assert_eq!(w.features.iter().any(|g| g == f), !absent, "{}: {f}", p.id);
+            }
+            // 抓包那台就是 gen-9，同架构的变体应与它一字不差。
+            if p.id.starts_with("win") && !p.id.starts_with("windows-") && w.architecture == "gen-9" {
+                assert_eq!(w.features, real, "{}", p.id);
+            }
         }
     }
 

@@ -51,7 +51,11 @@ PARAMS = {
     # (tools/detect-suite/baselines) and how the patch parses it. Passed as an
     # array the key is simply not found and the real driver answers, which is
     # how this script first read 16384 back.
-    "MAX_VIEWPORT_DIMS": "32767,32767",
+    #
+    # One side above any Mac's 16384, one below it: a limit the host cannot
+    # honour is capped to the host's (a page that allocates at the advertised
+    # limit must succeed), one it can honour is the persona's.
+    "MAX_VIEWPORT_DIMS": "32767,8192",
 }
 
 EXTENSIONS = [
@@ -190,6 +194,8 @@ def main():
                 "webglExtensions": list(reversed(EXTENSIONS))},
         "noise": {"canvasSeed": 0x061A0001},
     }
+    with launch(CORE, None) as s:
+        host = json.loads(s.js(PROBE))
     with launch(CORE, config) as s:
         a = json.loads(s.js(PROBE))
         if a.get("error"):
@@ -228,17 +234,22 @@ def main():
                      "and after it, the persona's card with no error")
 
         # The limits, which is where a strings-only spoof contradicts itself.
-        claims.check(a["maxTexture"] == PARAMS["MAX_TEXTURE_SIZE"]
-                     and a["maxCube"] == PARAMS["MAX_CUBE_MAP_TEXTURE_SIZE"],
-                     f"the texture limits are the card's, not this machine's "
+        def capped(name, native):
+            return min(PARAMS[name], native)
+
+        claims.check(a["maxTexture"] == capped("MAX_TEXTURE_SIZE", host["maxTexture"])
+                     and a["maxCube"] == capped("MAX_CUBE_MAP_TEXTURE_SIZE", host["maxCube"]),
+                     f"the texture limits are the card's, up to what this machine can do "
                      f"({a['maxTexture']}, {a['maxCube']})")
-        claims.check(a["maxAttribs"] == PARAMS["MAX_VERTEX_ATTRIBS"]
-                     and a["maxVertexUniform"] == PARAMS["MAX_VERTEX_UNIFORM_VECTORS"],
+        claims.check(a["maxAttribs"] == capped("MAX_VERTEX_ATTRIBS", host["maxAttribs"])
+                     and a["maxVertexUniform"] == capped("MAX_VERTEX_UNIFORM_VECTORS",
+                                                         host["maxVertexUniform"]),
                      f"and so are the uniform and attribute counts "
                      f"({a['maxAttribs']}, {a['maxVertexUniform']})")
-        claims.check(a["viewportDims"] == [32767, 32767],
+        claims.check(a["viewportDims"] == [min(32767, host["viewportDims"][0]), 8192],
                      f"MAX_VIEWPORT_DIMS is the persona's, parsed out of the "
-                     f"comma-joined form the catalogue stores "
+                     f"comma-joined form the catalogue stores, each side capped "
+                     f"at this machine's {host['viewportDims']} "
                      f"(got {a['viewportDims']})")
         claims.check(a["viewportKind"] == "Int32Array",
                      f"and it comes back as an Int32Array, as it does on every "
@@ -296,7 +307,7 @@ def main():
                      f"(got {a['extensions']}, native {native})")
         claims.control(
             bare["renderer"] != PARAMS["RENDERER"]
-            and bare["viewportDims"] != [32767, 32767]
+            and bare["viewportDims"] != a["viewportDims"]
             and len(bare["extensions"]) != len(EXTENSIONS)
             and bare["pixels"] != a["pixels"],
             f"an unconfigured build reports this machine's card, its viewport "

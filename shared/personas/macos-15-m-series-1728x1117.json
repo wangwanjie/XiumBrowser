@@ -4,12 +4,12 @@
   "source": "measured",
   "os": {
     "name": "macOS",
-    "version": "15.2",
+    "version": "26.5.2",
     "arch": "arm64",
     "user_agent_template": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CHROME_MAJOR}.0.0.0 Safari/537.36",
     "platform": "MacIntel",
     "ch_platform": "macOS",
-    "ch_platform_version": "15.2.0",
+    "ch_platform_version": "26.5.2",
     "ch_architecture": "arm",
     "ch_bitness": "64"
   },
@@ -19,10 +19,6 @@
     "webgl_params": {
       "ALIASED_LINE_WIDTH_RANGE": "1,1",
       "ALIASED_POINT_SIZE_RANGE": "1,511",
-      "ALPHA_BITS": 8,
-      "BLUE_BITS": 8,
-      "DEPTH_BITS": 24,
-      "GREEN_BITS": 8,
       "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 32,
       "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
       "MAX_FRAGMENT_UNIFORM_VECTORS": 1024,
@@ -34,10 +30,6 @@
       "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 16,
       "MAX_VERTEX_UNIFORM_VECTORS": 1024,
       "MAX_VIEWPORT_DIMS": "16384,16384",
-      "RED_BITS": 8,
-      "SAMPLES": 4,
-      "SAMPLE_BUFFERS": 1,
-      "STENCIL_BITS": 0,
       "SUBPIXEL_BITS": 4
     },
     "webgl_extensions": [

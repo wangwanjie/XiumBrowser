@@ -75,6 +75,14 @@ MEASURE = """
     thin: measure(document, 'thin'),
     none: measure(document, 'none'),
     iframeAuto: measure(d, null),
+    textarea: (() => {
+      const t = document.createElement('textarea');
+      t.style.cssText = 'position:absolute;top:-9999px';
+      document.body.appendChild(t);
+      const w = t.offsetWidth;
+      t.remove();
+      return w;
+    })(),
   };
   f.remove();
   return JSON.stringify(out);
@@ -196,6 +204,13 @@ def main():
     check(bare["auto"] != WIDTH,
           f"an unconfigured build reports the host's own width, not {WIDTH} "
           f"(got {bare['auto']}) — if this fails the checks above prove nothing")
+
+    # overlay 滚动条不占布局，但 textarea 的默认宽度仍含原生厚度。宿主本来就是
+    # overlay 时，声称 0 不应改变它。
+    if bare["auto"] == 0:
+        check(overlay["textarea"] == bare["textarea"],
+              f"a textarea keeps its native default width under overlay scrollbars "
+              f"(got {overlay['textarea']}, native {bare['textarea']})")
 
     failed = [t for ok, t in results if not ok]
     print()

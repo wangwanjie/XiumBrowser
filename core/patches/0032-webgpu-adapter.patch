@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu.cc b/third_party/blink/renderer/modules/webgpu/gpu.cc
-index 74daeb175a..9f12db9547 100644
+index 74daeb175a..be38ed368c 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu.cc
 @@ -10,6 +10,7 @@
@@ -26,7 +26,7 @@ index 74daeb175a..9f12db9547 100644
    return promise;
  }
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
-index 5d35a355c7..1f43c80769 100644
+index 5d35a355c7..6c80da70ba 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter.cc
 @@ -4,6 +4,10 @@
@@ -59,7 +59,7 @@ index 5d35a355c7..1f43c80769 100644
    wgpu::SupportedFeatures supported_features;
    adapter.GetFeatures(&supported_features);
    // SAFETY: Required from caller
-@@ -44,8 +60,21 @@ GPUSupportedFeatures* MakeFeatureNameSet(wgpu::Adapter adapter) {
+@@ -44,8 +60,26 @@ GPUSupportedFeatures* MakeFeatureNameSet(wgpu::Adapter adapter) {
      auto feature_name_enum_optional =
          GPUSupportedFeatures::ToV8FeatureNameEnum(f);
      if (feature_name_enum_optional) {
@@ -77,13 +77,26 @@ index 5d35a355c7..1f43c80769 100644
 +      //
 +      // So personas must be built from a feature set the host GPU actually
 +      // supports. shared-rs/src/fingerprint.rs is where that gets validated.
-+      if (!allowed_features || contains(*allowed_features, name.AsString())) {
++      //
++      // core-features-and-limits 除外：每个 Chrome 的核心 adapter 都有它，
++      // device.features 也必然带它；旧抓包里没有这个名字，照单收窄会让
++      // adapter 反而少于自己创建的 device。
++      if (!allowed_features || name.AsString() == "core-features-and-limits" ||
++          contains(*allowed_features, name.AsString())) {
 +        features->AddFeatureName(name);
 +      }
        }
    }
    return features;
-@@ -126,13 +155,36 @@ GPUAdapter::GPUAdapter(
+@@ -119,6 +153,7 @@ GPUAdapter::GPUAdapter(
+   GPUSupportedLimits::ComboLimits limits;
+   GetHandle().GetLimits(limits.GetLinked());
+   limits_ = MakeGarbageCollected<GPUSupportedLimits>(limits);
++  limits_->ApplyXiumBrowserPersona();
+ 
+   info_ = CreateAdapterInfoForAdapter();
+ }
+@@ -126,13 +161,36 @@ GPUAdapter::GPUAdapter(
  GPUAdapterInfo* GPUAdapter::CreateAdapterInfoForAdapter() {
    bool is_fallback_adapter = adapter_type_ == wgpu::AdapterType::CPU;
  
@@ -122,7 +135,7 @@ index 5d35a355c7..1f43c80769 100644
          FromDawnEnum(backend_type_), FromDawnEnum(adapter_type_),
          d3d_shader_model_, vk_driver_version_, FromDawnEnum(power_preference_));
  
-@@ -145,7 +197,7 @@ GPUAdapterInfo* GPUAdapter::CreateAdapterInfoForAdapter() {
+@@ -145,7 +203,7 @@ GPUAdapterInfo* GPUAdapter::CreateAdapterInfoForAdapter() {
      }
    } else {
      info = MakeGarbageCollected<GPUAdapterInfo>(
@@ -132,43 +145,74 @@ index 5d35a355c7..1f43c80769 100644
    }
  
 diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
-index 1804a0ca28..6baf946767 100644
+index 1804a0ca28..b68fe3ef87 100644
 --- a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
 +++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.cc
-@@ -4,6 +4,8 @@
+@@ -4,9 +4,14 @@
  
  #include "third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h"
  
 +#include "components/xiumbrowser/xiumbrowser_config.h"
 +
  #include <algorithm>
++#include <optional>
++#include <string_view>
  
  #include "base/numerics/checked_math.h"
-@@ -72,6 +74,27 @@ constexpr uint64_t UndefinedLimitValue<uint64_t>() {
- 
- GPUSupportedLimits::GPUSupportedLimits(const ComboLimits& limits) {
++#include "base/numerics/safe_conversions.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_undefined_unsignedlonglongenforcerange.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_gpu_extent_3d_dict.h"
+ #include "third_party/blink/renderer/core/dom/dom_exception.h"
+@@ -74,6 +79,38 @@ GPUSupportedLimits::GPUSupportedLimits(const ComboLimits& limits) {
    limits.UnlinkedCopyTo(&limits_);
-+
-+  // Driven by the same SUPPORTED_LIMITS X-macro the getters use, so a limit
-+  // Chromium adds upstream is covered here the moment it appears in that list
-+  // — no separate table to fall out of date at rebase time.
-+  //
-+  // This is the vector docs/08 measured AdsPower leaving open: it rewrites the
-+  // WebGL renderer string and leaves adapter.limits describing the real GPU, so
-+  // the two disagree about what card this is. Limits are read as doubles
-+  // because several are uint64_t and JSON has one numeric type; the mantissa is
-+  // wide enough for every value WebGPU reports.
-+  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
-+#define XIUMBROWSER_APPLY_LIMIT(name)                                             \
-+  if (std::optional<double> xiumbrowser_value =                                   \
-+          config->GetDouble("gpu.webgpu.limits." #name)) {                 \
-+    if (*xiumbrowser_value >= 0) {                                                \
-+      limits_.name = static_cast<decltype(limits_.name)>(*xiumbrowser_value);     \
-+    }                                                                      \
-+  }
-+    SUPPORTED_LIMITS(XIUMBROWSER_APPLY_LIMIT)
-+#undef XIUMBROWSER_APPLY_LIMIT
-+  }
  }
  
++void GPUSupportedLimits::ApplyXiumBrowserPersona() {
++  const xiumbrowser::XiumBrowserConfig* config =
++      xiumbrowser::XiumBrowserConfig::Get();
++  if (!config) {
++    return;
++  }
++  // 只有 adapter 的上限描述“这是哪块显卡”。device 的上限是页面申请到的值，
++  // 不申请就是规范默认值（例如 maxTextureDimension2D 恒为 8192），Dawn 也按它
++  // 校验；替换曾经写在构造函数里，把 device.limits 一起改掉，页面照着声明的
++  // 上限建纹理却报错，真机不会这样。
++  //
++  // 并且只收窄、不放宽：声明高于本机的上限，requestDevice() 申请它时会被
++  // Dawn 拒绝。max* 取较小值，min*Alignment 方向相反，取较大值。
++  //
++  // 仍由 SUPPORTED_LIMITS 展开，上游新增的上限会自动覆盖到。JSON 只有一种
++  // 数字类型，按 double 读取，尾数足够容纳 WebGPU 的全部取值。
++#define XIUMBROWSER_APPLY_LIMIT(name)                                        \
++  if (std::optional<double> value =                                          \
++          config->GetDouble("gpu.webgpu.limits." #name);                     \
++      value && *value >= 0) {                                                \
++    using T = decltype(limits_.name);                                        \
++    const T persona = base::saturated_cast<T>(*value);                       \
++    if (limits_.name != UndefinedLimitValue<T>()) {                          \
++      limits_.name = std::string_view(#name).starts_with("min")              \
++                         ? std::max<T>(limits_.name, persona)                \
++                         : std::min<T>(limits_.name, persona);               \
++    }                                                                        \
++  }
++  SUPPORTED_LIMITS(XIUMBROWSER_APPLY_LIMIT)
++#undef XIUMBROWSER_APPLY_LIMIT
++}
++
  // static
+ bool GPUSupportedLimits::Populate(
+     ComboLimits* out,
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
+index 998c0b0e67..cd16d9dc48 100644
+--- a/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
++++ b/third_party/blink/renderer/modules/webgpu/gpu_supported_limits.h
+@@ -41,6 +41,9 @@ class GPUSupportedLimits final : public ScriptWrappable {
+ 
+   explicit GPUSupportedLimits(const ComboLimits& limits);
+ 
++  // XiumBrowser（0032）：按 persona 收窄，只由 GPUAdapter 调用。
++  void ApplyXiumBrowserPersona();
++
+   // Returns true if populated, false if not and the ScriptPromiseResolverBase
+   // has been rejected.
+   static bool Populate(

@@ -22,7 +22,7 @@ CORE = sys.argv[1]
 
 READ = """
 (async () => {
-  const out = { main: navigator.hardwareConcurrency };
+  const out = { main: navigator.hardwareConcurrency, tier: navigator.cpuPerformance };
   const w = new Worker(URL.createObjectURL(
     new Blob(['postMessage(navigator.hardwareConcurrency)'])));
   out.worker = await new Promise((r) => { w.onmessage = (e) => r(e.data); });
@@ -57,6 +57,15 @@ def main():
         high["main"] == high["worker"],
         f"the two contexts still agree at the top of the range: {high}",
     )
+    # cpuPerformance 由核数分档（content/browser/cpu_performance）：改了核数而档位
+    # 仍是宿主的，页面读两个属性就能看出矛盾。没有这个属性或功能未启用时跳过。
+    tiers = {2: got["tier"], 4: read(4)["tier"], 8: read(8)["tier"], 64: high["tier"]}
+    print(f"  cpuPerformance by cores: {tiers}")
+    if got["tier"]:
+        host = os.cpu_count()
+        want = {2: 1, 4: 2, 8: 3, 64: 4}
+        claims.check(all(tiers[n] == want[n] for n in want if n != host),
+                     f"navigator.cpuPerformance follows the claimed cores ({tiers})")
     # Not asserting a specific ceiling: what matters is that the answer is a
     # number a real machine could have, and that the two contexts say the same.
     claims.check(

@@ -569,9 +569,9 @@ pub const CORE_CONFIG_KEYS: &[&str] = &[
     "screen.width",
     "speech.androidVoices",
     "speech.voices",
-    "webrtc.hostName",
     "webrtc.ipHandlingPolicy",
     "webrtc.publicIp",
+    "webrtc.stunDelayMs",
     "window.profileName",
 ];
 
@@ -628,10 +628,13 @@ const OPTIONAL_BRANCHES: &[(&str, &[&str])] = &[
             "geolocation.longitude",
         ],
     ),
-    // Not part of a persona: the agent adds the exit address and an mDNS name
-    // at launch, from that launch's exit check (patch 0071). Without an answer
-    // the profile gathers no candidates, as before 0071; with one, both keys.
-    ("webrtc.publicIp", &["webrtc.hostName", "webrtc.publicIp"]),
+    // Not part of a persona: the agent adds the exit address at launch, from
+    // that launch's exit check (patch 0071). Without an answer the profile
+    // gathers no candidates, as before 0071. (`webrtc.hostName` is still sent
+    // beside it for cores that predate the per-document mDNS name.)
+    ("webrtc.publicIp", &["webrtc.publicIp"]),
+    // 出口查询的耗时推出来的，没有查询就没有它；内核此时用自己的默认延迟。
+    ("webrtc.stunDelayMs", &["webrtc.stunDelayMs"]),
     // Not part of a persona: the agent adds the profile's name at launch
     // (patch 0904, the Windows taskbar). A config without it is a launch
     // that did not name the window, which is the CLI's.
@@ -666,6 +669,13 @@ pub fn check_core_config(config: &serde_json::Value) -> Result<(), Vec<String>> 
     let real_screen = lookup(config, "screen.size").and_then(|v| v.as_str()) == Some("real");
     let real_window = lookup(config, "screen.window").and_then(|v| v.as_str()) == Some("real");
 
+    // 宿主与 persona 同系统时交给真实适配器和声卡回答的键
+    // （overrides::MachineOverrides::apply_config_on）。只有带标记的省略才放行。
+    let real_webgpu = lookup(config, "gpu.webgpu.capabilities").and_then(|v| v.as_str()) == Some("real");
+    let real_latency = lookup(config, "audio.latency").and_then(|v| v.as_str()) == Some("real");
+
+    let real_webgl = lookup(config, "gpu.webglCapabilities").and_then(|v| v.as_str()) == Some("real");
+
     let missing: Vec<String> = CORE_CONFIG_KEYS
         .iter()
         .filter(|path| !skipped.contains(path))
@@ -677,6 +687,22 @@ pub fn check_core_config(config: &serde_json::Value) -> Result<(), Vec<String>> 
         .filter(|path| {
             !(real_window
                 && crate::overrides::WINDOW_CHROME_KEYS.iter().any(|k| path.strip_prefix("screen.") == Some(*k)))
+        })
+        .filter(|path| {
+            !(real_webgpu
+                && crate::overrides::WEBGPU_CAPABILITY_KEYS
+                    .iter()
+                    .any(|k| path.trim_end_matches('.').strip_prefix("gpu.webgpu.") == Some(*k)))
+        })
+        .filter(|path| {
+            !(real_webgl
+                && crate::overrides::WEBGL_CAPABILITY_KEYS
+                    .iter()
+                    .any(|k| path.trim_end_matches('.').strip_prefix("gpu.") == Some(*k)))
+        })
+        .filter(|path| {
+            !(real_latency
+                && crate::overrides::AUDIO_LATENCY_KEYS.iter().any(|k| path.strip_prefix("audio.") == Some(*k)))
         })
         .filter(|path| match path.strip_suffix('.') {
             // A prefix the core completes at runtime: what must be there is an

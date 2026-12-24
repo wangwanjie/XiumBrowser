@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
-index ce9a66ba4d..0d30e726bc 100644
+index ce9a66ba4d..e1dc4c5d53 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
 @@ -30,6 +30,8 @@
@@ -77,7 +77,7 @@ index ce9a66ba4d..0d30e726bc 100644
      return kScrollbarThicknessForWebTests * Proportion(scrollbar_width) *
             scale_from_dip;
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.cc
-index 09df9eab1f..fb24544a6d 100644
+index 09df9eab1f..019deec2e0 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.cc
 @@ -4,6 +4,8 @@
@@ -126,7 +126,7 @@ index 09df9eab1f..fb24544a6d 100644
  }
  
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-index b1902d377d..44fd3993f0 100644
+index b1902d377d..192fa869e6 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
 @@ -25,6 +25,8 @@
@@ -138,7 +138,7 @@ index b1902d377d..44fd3993f0 100644
  #include <variant>
  
  #include "skia/ext/skia_utils_mac.h"
-@@ -318,12 +320,56 @@ int ScrollbarThemeMac::ScrollbarThickness(
+@@ -318,12 +320,59 @@ int ScrollbarThemeMac::ScrollbarThickness(
      EScrollbarWidth scrollbar_width) const {
    if (scrollbar_width == EScrollbarWidth::kNone)
      return 0;
@@ -152,7 +152,10 @@ index b1902d377d..44fd3993f0 100644
 +  // a page measures in CSS pixels equals what was configured.
 +  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<int> width = config->GetInt("screen.scrollbarWidth")) {
-+      if (*width >= 0) {
++      // 0 表示 overlay 滚动条，此时厚度交给下面的原生取值：overlay 不占布局，
++      // 但 textarea 等元素仍按原生厚度计算默认宽度，返回 0 会让它们比真实
++      // Chrome 窄 16 px。
++      if (*width > 0) {
 +        // Two thirds for `scrollbar-width: thin`, because the platform being
 +        // claimed does that and the first version of this patch did not.
 +        //

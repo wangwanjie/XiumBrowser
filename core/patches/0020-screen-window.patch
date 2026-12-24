@@ -1,5 +1,5 @@
 diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
-index e1e301c646..51f055433f 100644
+index e1e301c646..d23e6be6f4 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
 @@ -11230,9 +11230,10 @@ void RenderFrameHostImpl::CreateNewWindow(
@@ -16,7 +16,7 @@ index e1e301c646..51f055433f 100644
                static_cast<RenderWidgetHostImpl*>(shown_rwh)
                    ->GetVisualProperties();
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
-index 6f98b9114e..4314af274b 100644
+index 6f98b9114e..a380d5d1b8 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
 @@ -45,6 +45,7 @@
@@ -42,7 +42,7 @@ index 6f98b9114e..4314af274b 100644
    blink_widget_->UpdateScreenRects(
        last_view_screen_rect_, last_window_screen_rect_,
        base::BindOnce(&RenderWidgetHostImpl::OnUpdateScreenRectsAck,
-@@ -718,6 +719,52 @@ void RenderWidgetHostImpl::SendScreenRects() {
+@@ -718,6 +719,57 @@ void RenderWidgetHostImpl::SendScreenRects() {
    waiting_for_screen_rects_ack_ = true;
  }
  
@@ -81,6 +81,11 @@ index 6f98b9114e..4314af274b 100644
 +  if (viewport.IsEmpty()) {
 +    return window;
 +  }
++  // 全屏时窗口没有边框，任何系统上都是 outer == inner。照样加上 persona 的
++  // 边框，会得到一个比屏幕还高的窗口。
++  if (window.size() == viewport) {
++    return window;
++  }
 +  if (std::optional<int> delta = config->GetInt("screen.chromeWidthDelta");
 +      delta && *delta >= 0) {
 +    window.set_width(viewport.width() + *delta);
@@ -95,7 +100,7 @@ index 6f98b9114e..4314af274b 100644
  void RenderWidgetHostImpl::SetFrameDepth(unsigned int depth) {
    if (frame_depth_ == depth) {
      return;
-@@ -3107,7 +3154,7 @@ void RenderWidgetHostImpl::OnUpdateScreenRectsAck() {
+@@ -3107,7 +3159,7 @@ void RenderWidgetHostImpl::OnUpdateScreenRectsAck() {
    view_->SendInitialPropertiesIfNeeded();
  
    if (view_->GetViewBoundsWithoutTransform() == last_view_screen_rect_ &&
@@ -105,7 +110,7 @@ index 6f98b9114e..4314af274b 100644
    }
  
 diff --git a/content/browser/renderer_host/render_widget_host_impl.h b/content/browser/renderer_host/render_widget_host_impl.h
-index 32e6932648..20973aa920 100644
+index 32e6932648..74547d9f2d 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.h
 +++ b/content/browser/renderer_host/render_widget_host_impl.h
 @@ -745,6 +745,10 @@ class CONTENT_EXPORT RenderWidgetHostImpl
@@ -120,7 +125,7 @@ index 32e6932648..20973aa920 100644
    // other way around.
    bool auto_resize_enabled() { return auto_resize_enabled_; }
 diff --git a/third_party/blink/renderer/core/css/media_values.cc b/third_party/blink/renderer/core/css/media_values.cc
-index 8d4c98859d..408f052dc7 100644
+index 8d4c98859d..a78099b2b8 100644
 --- a/third_party/blink/renderer/core/css/media_values.cc
 +++ b/third_party/blink/renderer/core/css/media_values.cc
 @@ -4,6 +4,8 @@
@@ -201,7 +206,7 @@ index 8d4c98859d..408f052dc7 100644
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
    if (screen_info.is_monochrome) {
 diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
-index 02f36e5304..813b63f339 100644
+index 02f36e5304..b6bcfc7686 100644
 --- a/third_party/blink/renderer/core/frame/local_dom_window.cc
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
 @@ -26,6 +26,8 @@
@@ -256,7 +261,7 @@ index 02f36e5304..813b63f339 100644
  }
  
 diff --git a/third_party/blink/renderer/core/frame/screen.cc b/third_party/blink/renderer/core/frame/screen.cc
-index ed5028943e..efd2c678e2 100644
+index ed5028943e..80fb043819 100644
 --- a/third_party/blink/renderer/core/frame/screen.cc
 +++ b/third_party/blink/renderer/core/frame/screen.cc
 @@ -28,6 +28,8 @@
@@ -350,7 +355,7 @@ index ed5028943e..efd2c678e2 100644
      return gfx::ScaleToRoundedRect(rect, screen_info.device_scale_factor);
    if (frame->GetDocument() && frame->GetDocument()->TextScaleMetaTagPresent()) {
 diff --git a/third_party/blink/renderer/modules/csspaint/paint_worklet_global_scope.cc b/third_party/blink/renderer/modules/csspaint/paint_worklet_global_scope.cc
-index c885f53917..41872d60fd 100644
+index c885f53917..06ba8155f7 100644
 --- a/third_party/blink/renderer/modules/csspaint/paint_worklet_global_scope.cc
 +++ b/third_party/blink/renderer/modules/csspaint/paint_worklet_global_scope.cc
 @@ -4,6 +4,8 @@

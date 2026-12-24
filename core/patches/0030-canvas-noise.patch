@@ -1,5 +1,55 @@
+diff --git a/components/xiumbrowser/xiumbrowser_noise.cc b/components/xiumbrowser/xiumbrowser_noise.cc
+index 14451c9d3d..4b8b75dca8 100644
+--- a/components/xiumbrowser/xiumbrowser_noise.cc
++++ b/components/xiumbrowser/xiumbrowser_noise.cc
+@@ -29,6 +29,35 @@ constexpr uint64_t kSelectMask = 0x7;
+ 
+ }  // namespace
+ 
++namespace {
++
++// 与 xiumbrowser_flat.h 的 Mix() 及其半透明像素的键相同，改一处要改两处。
++bool MovesCoverage(uint64_t seed, uint64_t alpha) {
++  uint64_t z = (seed ^ ((uint64_t{1} << 32) | alpha)) + 0x9e3779b97f4a7c15ULL;
++  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
++  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
++  return ((z ^ (z >> 31)) & 1) == 0;
++}
++
++// WebGL 边缘的半透明像素只有几档覆盖率：4 倍多重采样下是 64、128、191。每档动不动
++// 由种子决定，约 1/8 的种子一档都不动，那些环境的 WebGL 读回就是本机原样，彼此
++// 相同。因此要求至少动两档；不满足时确定性地换到下一个种子。2D、WebGL 与各条导出
++// 路径都从这里取种子，所以仍然彼此一致。
++uint64_t UsableCanvasSeed(uint64_t seed) {
++  // 每次约有一半的机会满足，64 次都不满足的概率可以忽略。
++  for (int i = 0; i < 64; ++i) {
++    const int moved = MovesCoverage(seed, 64) + MovesCoverage(seed, 128) +
++                      MovesCoverage(seed, 191);
++    if (moved >= 2) {
++      break;
++    }
++    seed += uint64_t{1} << 33;
++  }
++  return seed;
++}
++
++}  // namespace
++
+ bool GetCanvasNoiseSeed(uint64_t* out_seed) {
+   const XiumBrowserConfig* config = XiumBrowserConfig::Get();
+   if (!config) {
+@@ -40,7 +69,8 @@ bool GetCanvasNoiseSeed(uint64_t* out_seed) {
+   if (!seed.has_value()) {
+     return false;
+   }
+-  *out_seed = static_cast<uint64_t>(static_cast<uint32_t>(*seed));
++  *out_seed =
++      UsableCanvasSeed(static_cast<uint64_t>(static_cast<uint32_t>(*seed)));
+   return true;
+ }
+ 
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
-index b291deceaa..308fe9dc67 100644
+index b291deceaa..60c8eba202 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
 @@ -4,6 +4,9 @@
@@ -12,19 +62,21 @@ index b291deceaa..308fe9dc67 100644
  #include "base/location.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/metrics/histogram_macros.h"
-@@ -235,6 +238,21 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
+@@ -235,6 +238,23 @@ CanvasAsyncBlobCreator::CanvasAsyncBlobCreator(
  
  CanvasAsyncBlobCreator::~CanvasAsyncBlobCreator() = default;
  
-+void CanvasAsyncBlobCreator::XiumBrowserApplyNoise(bool wanted,
-+                                            const Vector<gfx::Rect>& mask) {
++void CanvasAsyncBlobCreator::XiumBrowserApplyNoise(
++    const XiumBrowserNoise& noise) {
 +  uint64_t seed = 0;
-+  if (!wanted || !static_bitmap_image_loaded_ ||
++  if (!static_bitmap_image_loaded_ || noise.Exact() ||
 +      !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
 +    return;
 +  }
-+  if (!xiumbrowser_flat::NoiseForEncoder(seed, src_data_, xiumbrowser_noised_pixels_,
-+                                  base::span(mask))) {
++  // src_data_ 仍是画布自己的 alpha 类型（除以 alpha 留给了编码器），可以直接在它上面
++  // 判断。
++  if (!xiumbrowser_flat::NoiseForEncoder(seed, src_data_,
++                                         xiumbrowser_noised_pixels_, noise)) {
 +    return;
 +  }
 +  src_data_.reset(src_data_.info(), xiumbrowser_noised_pixels_.data(),
@@ -35,17 +87,17 @@ index b291deceaa..308fe9dc67 100644
    // Eagerly let go of references to prevent retention of these
    // resources while any remaining posted tasks are queued.
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
-index 625c3204a0..94fbfd70fd 100644
+index 625c3204a0..8e801c4558 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
-@@ -21,6 +21,7 @@
+@@ -18,6 +18,7 @@
+ #include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/heap/cross_thread_handle.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
  #include "third_party/blink/renderer/platform/image-encoders/image_encoder.h"
  #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  #include "third_party/blink/renderer/platform/wtf/vector.h"
-+#include "ui/gfx/geometry/rect.h"
- 
- namespace blink {
- 
 @@ -30,6 +31,18 @@ class ImageDataBuffer;
  class CORE_EXPORT CanvasAsyncBlobCreator
      : public GarbageCollected<CanvasAsyncBlobCreator> {
@@ -58,9 +110,9 @@ index 625c3204a0..94fbfd70fd 100644
 +  // feeds src_data_ straight to ImageEncoder, and came out with the canvas's
 +  // real pixels while toDataURL() of the same canvas was noised — the real
 +  // rendering, and a contradiction to go with it.
-+  // `mask` is where the canvas was drawn platform-dependently (see
-+  // CanvasRenderingContextHost::XiumBrowserNoiseMask).
-+  void XiumBrowserApplyNoise(bool wanted, const Vector<gfx::Rect>& mask);
++  // `noise` is where, and by which rule, the canvas is noised (see
++  // CanvasRenderingContextHost::GetXiumBrowserNoise).
++  void XiumBrowserApplyNoise(const XiumBrowserNoise& noise);
 +
    // This enum is used to back an UMA histogram, and should therefore be treated
    // as append-only. Idle tasks are not implemented for some image types.
@@ -74,19 +126,121 @@ index 625c3204a0..94fbfd70fd 100644
    std::unique_ptr<ImageEncoder> encoder_;
    Vector<unsigned char> encoded_image_;
    int num_rows_completed_;
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
+index 8ddd06e037..0f4ab3b51b 100644
+--- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
++++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
+@@ -10,6 +10,7 @@
+ #include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "components/viz/common/resources/shared_image_format_utils.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "gpu/command_buffer/common/shared_image_usage.h"
+ #include "gpu/config/gpu_feature_info.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -80,6 +81,86 @@ void CanvasRenderingContextHost::RecordCanvasSizeToUMA() {
+   }
+ }
+ 
++void CanvasRenderingContextHost::XiumBrowserNoteDraw(const gfx::Rect& area) {
++  if (area.IsEmpty()) {
++    return;
++  }
++  for (const gfx::Rect& r : xiumbrowser_dirty_) {
++    if (r.Contains(area)) {
++      return;
++    }
++  }
++  if (xiumbrowser_dirty_.size() >= kXiumBrowserMaxDirtyRects) {
++    // Past this many, one rectangle around all of them: more noise than
++    // needed, never less.
++    gfx::Rect all = area;
++    for (const gfx::Rect& r : xiumbrowser_dirty_) {
++      all.Union(r);
++    }
++    xiumbrowser_dirty_.clear();
++    xiumbrowser_dirty_.push_back(all);
++    return;
++  }
++  xiumbrowser_dirty_.push_back(area);
++}
++
++void CanvasRenderingContextHost::XiumBrowserNoteExact(const gfx::Rect& area) {
++  if (area.IsEmpty() || xiumbrowser_dirty_.empty()) {
++    return;
++  }
++  // 矩形差：每个矩形最多剩下上、下、左、右四条。
++  Vector<gfx::Rect> left;
++  for (const gfx::Rect& r : xiumbrowser_dirty_) {
++    const gfx::Rect hole = gfx::IntersectRects(r, area);
++    if (hole.IsEmpty()) {
++      left.push_back(r);
++      continue;
++    }
++    const gfx::Rect parts[] = {
++        gfx::Rect(r.x(), r.y(), r.width(), hole.y() - r.y()),
++        gfx::Rect(r.x(), hole.bottom(), r.width(), r.bottom() - hole.bottom()),
++        gfx::Rect(r.x(), hole.y(), hole.x() - r.x(), hole.height()),
++        gfx::Rect(hole.right(), hole.y(), r.right() - hole.right(),
++                  hole.height())};
++    for (const gfx::Rect& part : parts) {
++      if (!part.IsEmpty()) {
++        left.push_back(part);
++      }
++    }
++  }
++  // 碎得太多就维持原样：宁可多加噪，不可漏掉真正由机器决定的像素。
++  if (left.size() <= kXiumBrowserMaxDirtyRects) {
++    xiumbrowser_dirty_ = std::move(left);
++  }
++}
++
++XiumBrowserNoise CanvasRenderingContextHost::GetXiumBrowserNoise() const {
++  if (IsRenderingContext2D()) {
++    return {.mask = xiumbrowser_dirty_, .opaque_blends = true};
++  }
++  CanvasRenderingContext* context = RenderingContext();
++  if (context && IsImageBitmapRenderingContext()) {
++    // bitmaprenderer 自己不画东西，它的内容就是交给它的那张 ImageBitmap：已知像素转进来
++    // 再导出，每台机器上都原样不动。
++    if (scoped_refptr<StaticBitmapImage> image = context->GetImage();
++        image && image->PendingXiumBrowserNoise()) {
++      return *image->PendingXiumBrowserNoise();
++    }
++  }
++  return {.mask = {gfx::Rect(Size())},
++          .opaque_blends = false,
++          .straight = context && context->IsWebGL() &&
++                      !context->CreationAttributes().premultiplied_alpha};
++}
++
++void CanvasRenderingContextHost::XiumBrowserTag(
++    StaticBitmapImage* image) const {
++  uint64_t seed = 0;
++  if (image && xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    image->SetXiumBrowserNoise(GetXiumBrowserNoise());
++  }
++}
++
+ void CanvasRenderingContextHost::NotifyCachesOfSwitchingFrame() {
+   if (plain_text_painter_) {
+     plain_text_painter_->DidSwitchFrame();
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
-index e2ca9383bb..6a09e09b06 100644
+index e2ca9383bb..cdbe2885c7 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
-@@ -22,6 +22,7 @@
+@@ -20,8 +20,10 @@
+ #include "third_party/blink/renderer/platform/bindings/v8_external_memory_accounter.h"
+ #include "third_party/blink/renderer/platform/graphics/canvas_drawable_paint_record.h"
  #include "third_party/blink/renderer/platform/graphics/flush_reason.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
  #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
  #include "third_party/blink/renderer/platform/text/text_direction.h"
 +#include "third_party/blink/renderer/platform/wtf/vector.h"
  #include "ui/gfx/geometry/rect.h"
  #include "ui/gfx/geometry/rect_f.h"
  #include "ui/gfx/geometry/size.h"
-@@ -130,6 +131,73 @@ class CORE_EXPORT CanvasRenderingContextHost : public GarbageCollectedMixin,
+@@ -130,6 +132,41 @@ class CORE_EXPORT CanvasRenderingContextHost : public GarbageCollectedMixin,
    bool IsRenderingContext2D() const;
    bool IsImageBitmapRenderingContext() const;
  
@@ -106,61 +260,29 @@ index e2ca9383bb..6a09e09b06 100644
 +  // rectangle in canvas pixels. anti.bot draws a scene of exact solid, copied
 +  // and patterned cells next to cells of text, computes the exact cells in
 +  // JavaScript and counts the pixels that differ; real Chrome has none, and
-+  // noise over the whole canvas gave us 753 (10.12.2026). Every other context
-+  // -- WebGL, WebGPU, bitmaprenderer -- is GPU output through and through and
-+  // keeps its noise everywhere.
-+  void XiumBrowserNoteDraw(bool platform_dependent, const gfx::Rect& area) {
-+    if (!platform_dependent || area.IsEmpty()) {
-+      return;
-+    }
-+    for (const gfx::Rect& r : xiumbrowser_dirty_) {
-+      if (r.Contains(area)) {
-+        return;
-+      }
-+    }
-+    if (xiumbrowser_dirty_.size() >= kXiumBrowserMaxDirtyRects) {
-+      // Past this many, one rectangle around all of them: more noise than
-+      // needed, never less.
-+      gfx::Rect all = area;
-+      for (const gfx::Rect& r : xiumbrowser_dirty_) {
-+        all.Union(r);
-+      }
-+      xiumbrowser_dirty_.clear();
-+      xiumbrowser_dirty_.push_back(all);
-+      return;
-+    }
-+    xiumbrowser_dirty_.push_back(area);
-+  }
++  // noise over the whole canvas gave us 753 (10.12.2026). WebGL and WebGPU are
++  // GPU output through and through and keep their noise everywhere; a
++  // bitmaprenderer canvas is whatever the ImageBitmap it was given is.
++  void XiumBrowserNoteDraw(const gfx::Rect& area);
++
++  // `area` 里的每个像素刚被与机器无关的值整个盖掉（putImageData、整像素的
++  // clearRect 与不透明填充）：之前画过什么已经不影响读回，标记要收回来。否则
++  // “清空、放入已知像素、读回”在真 Chrome 上逐字节成立，在我们这里不成立。
++  void XiumBrowserNoteExact(const gfx::Rect& area);
++
 +  void XiumBrowserResetDraws() { xiumbrowser_dirty_.clear(); }
-+  bool XiumBrowserWantsCanvasNoise() const {
-+    return !IsRenderingContext2D() || !xiumbrowser_dirty_.empty();
-+  }
-+  // Whether anything platform-dependent reached `rect` of this canvas, for a
-+  // copy of it drawn elsewhere: drawImage() or a pattern of a clean canvas is
-+  // as exact as the canvas.
-+  bool XiumBrowserDirtyIn(const gfx::Rect& rect) const {
-+    if (!IsRenderingContext2D()) {
-+      return true;
-+    }
-+    for (const gfx::Rect& r : xiumbrowser_dirty_) {
-+      if (r.Intersects(rect)) {
-+        return true;
-+      }
-+    }
-+    return false;
-+  }
-+  // Where a readback of this canvas is noised, in canvas pixels.
-+  Vector<gfx::Rect> XiumBrowserNoiseMask() const {
-+    if (!IsRenderingContext2D()) {
-+      return {gfx::Rect(Size())};
-+    }
-+    return xiumbrowser_dirty_;
-+  }
++
++  // 读回这张画布时该加的噪声。
++  XiumBrowserNoise GetXiumBrowserNoise() const;
++
++  // 把上面这份说明贴到这张画布的快照上，随图像走到别的接口里去。没有配置种子时什么都
++  // 不做。
++  void XiumBrowserTag(StaticBitmapImage* image) const;
 +
    PlainTextPainter& GetPlainTextPainter();
  
    // Actual RasterMode used for rendering 2d primitives.
-@@ -192,6 +260,8 @@ class CORE_EXPORT CanvasRenderingContextHost : public GarbageCollectedMixin,
+@@ -192,6 +229,8 @@ class CORE_EXPORT CanvasRenderingContextHost : public GarbageCollectedMixin,
  
   private:
  
@@ -170,115 +292,404 @@ index e2ca9383bb..6a09e09b06 100644
    HostType host_type_ = HostType::kNone;
    RasterModeHint preferred_2d_raster_mode_ = RasterModeHint::kPreferCPU;
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 09c4ad490c..b18ddb4eb1 100644
+index 09c4ad490c..ed5a467152 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-@@ -1483,6 +1483,9 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1483,6 +1483,7 @@ String HTMLCanvasElement::ToDataURLInternal(
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
        return String("data:,");
-+    if (XiumBrowserWantsCanvasNoise()) {
-+      data_buffer->ApplyXiumBrowserNoise(XiumBrowserNoiseMask());
-+    }
++    data_buffer->ApplyXiumBrowserNoise(GetXiumBrowserNoise(), *image_bitmap);
  
      String data_url = data_buffer->ToDataURL(encoding_mime_type, quality);
      base::TimeDelta elapsed_time = base::TimeTicks::Now() - start_time;
-@@ -1589,6 +1592,7 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
+@@ -1589,6 +1590,7 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
          image_bitmap, options,
          CanvasAsyncBlobCreator::kHTMLCanvasToBlobCallback, callback, start_time,
          GetExecutionContext());
-+    async_creator->XiumBrowserApplyNoise(XiumBrowserWantsCanvasNoise(), XiumBrowserNoiseMask());
++    async_creator->XiumBrowserApplyNoise(GetXiumBrowserNoise());
    }
  
    if (async_creator) {
+@@ -2054,6 +2056,7 @@ HTMLCanvasElement::GetSourceImageForCanvasInternal(SourceImageStatus* status) {
+     return image;
+   }
+ 
++  XiumBrowserTag(image.get());
+   *status = kNormalSourceImageStatus;
+   return image;
+ }
 diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
-index e8cc930f43..267c8641f8 100644
+index e8cc930f43..376fdf35ee 100644
 --- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 +++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
-@@ -333,6 +333,7 @@ ImageBitmap::ImageBitmap(ImageElementBase* image,
-     return;
- 
-   image_->SetOriginClean(!image->WouldTaintOrigin());
-+  xiumbrowser_exact_ = input->IsBitmapImage() && !parsed_options.should_scale_input;
-   UpdateImageBitmapMemoryUsage();
+@@ -12,6 +12,7 @@
+ #include "base/numerics/clamped_math.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "gpu/command_buffer/client/shared_image_interface.h"
+ #include "gpu/command_buffer/common/shared_image_usage.h"
+ #include "gpu/config/gpu_feature_info.h"
+@@ -218,6 +219,53 @@ SkImageInfo GetSkImageInfo(const scoped_refptr<Image>& input) {
+   return input->PaintImageForCurrentFrame().GetSkImageInfo();
  }
  
-@@ -380,6 +381,8 @@ ImageBitmap::ImageBitmap(HTMLCanvasElement* canvas,
-     return;
- 
-   image_->SetOriginClean(canvas->OriginClean());
-+  xiumbrowser_exact_ = !parsed_options.should_scale_input &&
-+                !canvas->XiumBrowserDirtyIn(parsed_options.crop_rect);
-   UpdateImageBitmapMemoryUsage();
++// 不经画布得来的图：配置了种子时标明它是否每台机器都相同。
++void XiumBrowserTagSource(StaticBitmapImage* image, bool exact) {
++  uint64_t seed = 0;
++  if (!image || !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    return;
++  }
++  XiumBrowserNoise noise;
++  if (!exact) {
++    noise.mask = {gfx::Rect(image->GetSize())};
++  }
++  image->SetXiumBrowserNoise(std::move(noise));
++}
++
++// 把来源图欠着的噪声换算到裁剪、翻转、缩放之后的坐标里。未缩放的拷贝逐字节可知，来源
++// 精确则结果也精确；缩放是重采样，结果由机器决定。anti.bot checks the exact path
++// pixel for pixel: a clean canvas, createImageBitmap, drawImage, getImageData
++// (10.12.2026).
++void XiumBrowserCarryNoise(const StaticBitmapImage& source,
++                           const ImageBitmap::ParsedOptions& options,
++                           StaticBitmapImage* result) {
++  if (!result || !source.PendingXiumBrowserNoise()) {
++    return;
++  }
++  XiumBrowserNoise noise = *source.PendingXiumBrowserNoise();
++  const gfx::Rect whole(result->GetSize());
++  if (options.should_scale_input) {
++    noise.mask = {whole};
++  } else if (!noise.Exact() && !source.HasDefaultOrientation()) {
++    noise.mask = {whole};
++  } else {
++    Vector<gfx::Rect> mask;
++    for (gfx::Rect r : noise.mask) {
++      r.Intersect(options.source_rect);
++      if (r.IsEmpty()) {
++        continue;
++      }
++      r.Offset(-options.source_rect.OffsetFromOrigin());
++      if (options.flip_y) {
++        r.set_y(whole.height() - r.bottom());
++      }
++      mask.push_back(r);
++    }
++    noise.mask = std::move(mask);
++  }
++  result->SetXiumBrowserNoise(std::move(noise));
++}
++
+ scoped_refptr<StaticBitmapImage> ApplyTransformsFromOptions(
+     scoped_refptr<StaticBitmapImage> source,
+     const ImageBitmap::ParsedOptions& options,
+@@ -236,7 +284,10 @@ scoped_refptr<StaticBitmapImage> ApplyTransformsFromOptions(
+   params.sampling = options.sampling;
+   params.source_rect = options.source_rect;
+   params.dest_size = options.dest_size;
+-  return StaticBitmapImageTransform::Apply(source, params);
++  scoped_refptr<StaticBitmapImage> result =
++      StaticBitmapImageTransform::Apply(source, params);
++  XiumBrowserCarryNoise(*source, options, result.get());
++  return result;
  }
  
-@@ -404,6 +407,8 @@ ImageBitmap::ImageBitmap(OffscreenCanvas* offscreen_canvas,
+ scoped_refptr<StaticBitmapImage> MakeBlankImage(
+@@ -327,6 +378,8 @@ ImageBitmap::ImageBitmap(ImageElementBase* image,
+ 
+   auto static_input = UnacceleratedStaticBitmapImage::Create(
+       std::move(paint_image), input->Orientation());
++  // 解码出来的位图在每台机器上相同；SVG 里的字和曲线则由本机画出来。
++  XiumBrowserTagSource(static_input.get(), /*exact=*/input->IsBitmapImage());
+ 
+   image_ = ApplyTransformsFromOptions(static_input, parsed_options);
+   if (!image_)
+@@ -417,6 +470,8 @@ ImageBitmap::ImageBitmap(const SkPixmap& pixmap,
    if (!image_)
      return;
-   image_->SetOriginClean(offscreen_canvas->OriginClean());
-+  xiumbrowser_exact_ = !parsed_options.should_scale_input &&
-+                !offscreen_canvas->XiumBrowserDirtyIn(parsed_options.crop_rect);
+   image_->SetOriginClean(is_image_bitmap_origin_clean);
++  // 只有结构化克隆走这里，写出时噪声已经落在像素上（CopyBitmapData）。
++  XiumBrowserTagSource(image_.get(), /*exact=*/true);
+   image_->SetOrientation(image_orientation);
    UpdateImageBitmapMemoryUsage();
  }
+@@ -435,6 +490,8 @@ ImageBitmap::ImageBitmap(ImageData* data,
+   auto image = StaticBitmapImage::Create(sk_data, pm.info(), gfx::HDRMetadata(),
+                                          ImageOrientationEnum::kOriginTopLeft);
  
-@@ -442,6 +447,7 @@ ImageBitmap::ImageBitmap(ImageData* data,
-   if (!image_)
-     return;
++  XiumBrowserTagSource(image.get(), /*exact=*/true);
++
+   // Force a copy of the data during the transformation (so that we do not
+   // reference ImageData's mutable data).
+   image_ =
+@@ -505,6 +562,7 @@ scoped_refptr<StaticBitmapImage> ImageBitmap::Transfer() {
+       if (!copy) {
+         return nullptr;
+       }
++      copy->SetXiumBrowserNoise(image_->PendingXiumBrowserNoise());
+       image_ = std::move(copy);
+     }
+   }
+@@ -682,7 +740,9 @@ SkImageInfo ImageBitmap::GetBitmapSkImageInfo() const {
  
-+  xiumbrowser_exact_ = !parsed_options.should_scale_input;
-   UpdateImageBitmapMemoryUsage();
+ Vector<uint8_t> ImageBitmap::CopyBitmapData(const SkImageInfo& info,
+                                             bool apply_orientation) {
+-  return image_->CopyImageData(info, apply_orientation);
++  // 结构化克隆把像素写成字节交给另一个对象，标签带不过去：在这里落实。
++  return StaticBitmapImage::XiumBrowserNoised(image_)->CopyImageData(
++      info, apply_orientation);
  }
  
-@@ -460,6 +466,7 @@ ImageBitmap::ImageBitmap(ImageBitmap* bitmap,
-     return;
- 
-   image_->SetOriginClean(bitmap->OriginClean());
-+  xiumbrowser_exact_ = bitmap->XiumBrowserExact() && !parsed_options.should_scale_input;
-   UpdateImageBitmapMemoryUsage();
- }
- 
+ unsigned ImageBitmap::width() const {
 diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.h b/third_party/blink/renderer/core/imagebitmap/image_bitmap.h
-index 046bab1bcc..78fa7974a6 100644
+index 046bab1bcc..e69de29bb2 100644
 --- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.h
 +++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.h
-@@ -95,6 +95,15 @@ class CORE_EXPORT ImageBitmap final : public ScriptWrappable,
- 
-   bool IsNeutered() const override { return is_neutered_; }
-   bool OriginClean() const { return image_->OriginClean(); }
-+
-+  // XiumBrowser: whether these pixels are the same on every machine -- an unscaled
-+  // copy of ImageData, of a decoded raster image, of another such bitmap, or
-+  // of a canvas nothing platform-dependent was drawn on where the bitmap
-+  // reads it. A 2D canvas copies such a bitmap with drawImage as exactly as
-+  // the canvas itself, and noises it no more (see Canvas2DRecorderContext::
-+  // XiumBrowserExactSource). anti.bot checks that path pixel for pixel: a clean
-+  // canvas, createImageBitmap, drawImage, getImageData (10.12.2026).
-+  bool XiumBrowserExact() const { return xiumbrowser_exact_; }
-   bool IsPremultiplied() const { return image_->IsPremultiplied(); }
-   ImageOrientationEnum ImageOrientation() const {
-     return image_->Orientation().Orientation();
-@@ -179,6 +188,7 @@ class CORE_EXPORT ImageBitmap final : public ScriptWrappable,
-       CrossThreadOnceFunction<void(sk_sp<SkImage>, const ImageOrientationEnum)>
-           callback);
-   scoped_refptr<StaticBitmapImage> image_;
-+  bool xiumbrowser_exact_ = false;
-   bool is_neutered_ = false;
-   int32_t memory_usage_ = 0;
-   NO_UNIQUE_ADDRESS V8ExternalMemoryAccounterBase external_memory_accounter_;
+@@ -1,189 +0,0 @@
+-// Copyright 2013 The Chromium Authors
+-// Use of this source code is governed by a BSD-style license that can be
+-// found in the LICENSE file.
+-
+-#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_IMAGEBITMAP_IMAGE_BITMAP_H_
+-#define THIRD_PARTY_BLINK_RENDERER_CORE_IMAGEBITMAP_IMAGE_BITMAP_H_
+-
+-#include <memory>
+-
+-#include "base/memory/scoped_refptr.h"
+-#include "base/task/sequenced_task_runner.h"
+-#include "third_party/blink/public/mojom/css/preferred_color_scheme.mojom-blink.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+-#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+-#include "third_party/blink/renderer/bindings/core/v8/v8_image_bitmap_options.h"
+-#include "third_party/blink/renderer/core/core_export.h"
+-#include "third_party/blink/renderer/core/html/canvas/canvas_image_source.h"
+-#include "third_party/blink/renderer/core/imagebitmap/image_bitmap_source.h"
+-#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
+-#include "third_party/blink/renderer/platform/bindings/v8_external_memory_accounter.h"
+-#include "third_party/blink/renderer/platform/graphics/image.h"
+-#include "third_party/blink/renderer/platform/graphics/image_orientation.h"
+-#include "third_party/blink/renderer/platform/graphics/paint/paint_record.h"
+-#include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+-#include "third_party/blink/renderer/platform/wtf/functional.h"
+-#include "third_party/skia/include/core/SkRefCnt.h"
+-#include "ui/gfx/geometry/rect.h"
+-
+-namespace blink {
+-class HTMLCanvasElement;
+-class HTMLVideoElement;
+-class ImageData;
+-class ImageElementBase;
+-class ImageDecoder;
+-class OffscreenCanvas;
+-
+-class CORE_EXPORT ImageBitmap final : public ScriptWrappable,
+-                                      public CanvasImageSource,
+-                                      public ImageBitmapSource {
+-  DEFINE_WRAPPERTYPEINFO();
+-
+- public:
+-  // Expects the ImageElementBase to return/have an SVGImage.
+-  static ScriptPromise<ImageBitmap> CreateAsync(
+-      ImageElementBase*,
+-      std::optional<gfx::Rect>,
+-      ScriptState*,
+-      scoped_refptr<base::SequencedTaskRunner> task_runner,
+-      mojom::blink::PreferredColorScheme,
+-      ExceptionState&,
+-      const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  static sk_sp<SkImage> GetSkImageFromDecoder(std::unique_ptr<ImageDecoder>);
+-
+-  ImageBitmap(ImageElementBase*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(HTMLVideoElement*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(HTMLCanvasElement*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(OffscreenCanvas*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(ImageData*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(ImageBitmap*,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  ImageBitmap(scoped_refptr<StaticBitmapImage>);
+-  ImageBitmap(scoped_refptr<StaticBitmapImage>,
+-              std::optional<gfx::Rect>,
+-              const ImageBitmapOptions* = ImageBitmapOptions::Create());
+-  // This constructor may called by structured-cloning an ImageBitmap.
+-  // isImageBitmapOriginClean indicates whether the original ImageBitmap is
+-  // origin clean or not.
+-  ImageBitmap(const SkPixmap& pixmap,
+-              bool is_image_bitmap_origin_clean,
+-              ImageOrientationEnum);
+-
+-  scoped_refptr<StaticBitmapImage> BitmapImage() const { return image_; }
+-
+-  // Retrieve the SkImageInfo that best represents BitmapImage().
+-  SkImageInfo GetBitmapSkImageInfo() const;
+-
+-  // When apply_orientation is true this method will orient the data according
+-  // to the source's EXIF information.
+-  Vector<uint8_t> CopyBitmapData(const SkImageInfo& info,
+-                                 bool apply_orientation);
+-  unsigned width() const;
+-  unsigned height() const;
+-  gfx::Size Size() const;
+-
+-  bool IsNeutered() const override { return is_neutered_; }
+-  bool OriginClean() const { return image_->OriginClean(); }
+-  bool IsPremultiplied() const { return image_->IsPremultiplied(); }
+-  ImageOrientationEnum ImageOrientation() const {
+-    return image_->Orientation().Orientation();
+-  }
+-  scoped_refptr<StaticBitmapImage> Transfer();
+-  void close();
+-
+-  ~ImageBitmap() override;
+-
+-  // CanvasImageSource implementation
+-  scoped_refptr<Image> GetSourceImageForCanvas(SourceImageStatus*,
+-                                               const gfx::SizeF&) override;
+-  bool WouldTaintOrigin() const override {
+-    return image_ && !image_->OriginClean();
+-  }
+-  gfx::SizeF ElementSize(const gfx::SizeF&,
+-                         const RespectImageOrientationEnum) const override;
+-  bool IsImageBitmap() const override { return true; }
+-  bool IsAccelerated() const override;
+-
+-  // ImageBitmapSource implementation
+-  ImageBitmapSourceStatus CheckUsability() const override;
+-  ScriptPromise<ImageBitmap> CreateImageBitmap(ScriptState*,
+-                                               std::optional<gfx::Rect>,
+-                                               const ImageBitmapOptions*,
+-                                               ExceptionState&) override;
+-
+-  struct ParsedOptions {
+-    // If true, then the final result should be flipped vertically. This happens
+-    // in the space after `source_orientation` has been applied.
+-    bool flip_y = false;
+-    bool premultiply_alpha = true;
+-    // TODO(crbug.com/40773069): This is based on the incorrect values and needs
+-    // to be removed.
+-    bool should_scale_input = false;
+-    bool has_color_space_conversion = false;
+-    bool orientation_from_image = true;
+-    // TODO(crbug.com/40773069): The value of `resize_width`, `resize_height`,
+-    // and `crop_rect` are computed incorrectly. Remove this when all code that
+-    // uses it is removed.
+-    unsigned resize_width = 0;
+-    unsigned resize_height = 0;
+-    gfx::Rect crop_rect;
+-    cc::PaintFlags::FilterQuality resize_quality =
+-        cc::PaintFlags::FilterQuality::kLow;
+-
+-    // The sampling options to use. This will be set to nearest-neighbor if no
+-    // resampling is performed.
+-    SkSamplingOptions sampling;
+-
+-    // The orientation of the source.
+-    class ImageOrientation source_orientation;
+-
+-    // The `source_size`, `source_rect`, and `dest_size` parameters are all in
+-    // the space after the `source_orientation` has been applied.
+-    gfx::Size source_size;
+-    gfx::Rect source_rect;
+-    gfx::Size dest_size;
+-
+-    // Compute the parameters for creating and then resizing a subset of the
+-    // source image. In the underlying PaintImage, `source_skrect` corresponds
+-    // to `source_rect`, `source_skrect_valid` corresponds to the intersection
+-    // of that with the PaintImage size, and `dest_sksize` corresponds to the
+-    // output size.
+-    void ComputeSubsetParameters(SkIRect& source_skrect,
+-                                 SkIRect& source_skrect_valid,
+-                                 SkISize& dest_sksize) const;
+-  };
+-
+- private:
+-  void UpdateImageBitmapMemoryUsage();
+-  static void ResolvePromiseOnOriginalThread(
+-      ScriptPromiseResolver<ImageBitmap>*,
+-      bool origin_clean,
+-      std::unique_ptr<ParsedOptions>,
+-      sk_sp<SkImage>,
+-      const ImageOrientationEnum);
+-  static void RasterizeImageOnBackgroundThread(
+-      PaintRecord,
+-      const gfx::Rect&,
+-      scoped_refptr<base::SequencedTaskRunner>,
+-      CrossThreadOnceFunction<void(sk_sp<SkImage>, const ImageOrientationEnum)>
+-          callback);
+-  scoped_refptr<StaticBitmapImage> image_;
+-  bool is_neutered_ = false;
+-  int32_t memory_usage_ = 0;
+-  NO_UNIQUE_ADDRESS V8ExternalMemoryAccounterBase external_memory_accounter_;
+-};
+-
+-}  // namespace blink
+-
+-#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_IMAGEBITMAP_IMAGE_BITMAP_H_
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-index 5f1c6f5ed3..3f78ab5368 100644
+index 5f1c6f5ed3..142f56d3f9 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-@@ -613,6 +613,7 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
+@@ -12,6 +12,7 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/types/optional_util.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
+@@ -377,6 +378,8 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
+     return nullptr;
+   }
+ 
++  // 转移会清空画布，要贴在图像上的说明得先取出来。
++  const XiumBrowserNoise noise = GetXiumBrowserNoise();
+   ImageBitmap* image =
+       context_->TransferToImageBitmap(script_state, exception_state);
+   if (exception_state.HadException()) [[unlikely]] {
+@@ -389,6 +392,13 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
+                                       "ImageBitmap construction failed");
+   }
+ 
++  if (uint64_t seed = 0;
++      image && image->BitmapImage() && xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    image->BitmapImage()->SetXiumBrowserNoise(noise);
++    if (IsRenderingContext2D()) {
++      XiumBrowserResetDraws();
++    }
++  }
+   return image;
+ }
+ 
+@@ -423,6 +433,7 @@ scoped_refptr<Image> OffscreenCanvas::GetSourceImageForCanvas(
+   if (!image) {
+     image = CreateTransparentImage();
+   }
++  XiumBrowserTag(image.get());
+   *status = image ? kNormalSourceImageStatus : kInvalidSourceImageStatus;
+ 
+   return image;
+@@ -613,6 +624,7 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
      auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
          image_bitmap, options, function_type, start_time, execution_context,
          resolver);
-+    async_creator->XiumBrowserApplyNoise(XiumBrowserWantsCanvasNoise(), XiumBrowserNoiseMask());
++    async_creator->XiumBrowserApplyNoise(GetXiumBrowserNoise());
      async_creator->ScheduleAsyncBlobCreation(options->quality());
      return resolver->Promise();
    }
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 95fa446219..623617465b 100644
+index 95fa446219..8f00730b35 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -6,6 +6,9 @@
@@ -291,7 +702,7 @@ index 95fa446219..623617465b 100644
  #include <cmath>
  #include <cstdint>
  #include <cstdlib>
-@@ -1517,6 +1520,76 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1517,6 +1520,84 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
        DCHECK(!bounds.intersect(SkIRect::MakeXYWH(sx, sy, sw, sh)));
      }
@@ -312,88 +723,95 @@ index 95fa446219..623617465b 100644
 +    // Only once something platform-dependent has been drawn, and only where:
 +    // a canvas holding nothing but solid rects reads back the same on every
 +    // machine, and noise there is what gives us away. See
-+    // CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise.
++    // CanvasRenderingContextHost::GetXiumBrowserNoise.
 +    uint64_t noise_seed = 0;
 +    CanvasRenderingContextHost* xiumbrowser_host = GetCanvasRenderingContextHost();
-+    if (xiumbrowser::GetCanvasNoiseSeed(&noise_seed) &&
-+        (!xiumbrowser_host || xiumbrowser_host->XiumBrowserWantsCanvasNoise())) {
-+      SkPixmap out = image_data->GetSkPixmap();
-+      // The region with a one-pixel margin, clipped to the canvas, read
-+      // PREMULTIPLIED from the same snapshot and noised there (xiumbrowser_flat.h).
-+      // Only the pixels the noise moved are written over what the browser
-+      // already read into the ImageData, converted the way toDataURL's
-+      // encoder path converts the same noised pixels, so the two agree byte
-+      // for byte and every other pixel is Chrome's own.
-+      const int cw = snapshot->Size().width();
-+      const int ch = snapshot->Size().height();
-+      const int ox = std::max(0, sx - 1);
-+      const int oy = std::max(0, sy - 1);
-+      const int ow = std::min(cw, sx + sw + 1) - ox;
-+      const int oh = std::min(ch, sy + sh + 1) - oy;
-+      const int ix = std::max(0, sx);
-+      const int iy = std::max(0, sy);
-+      const int iw = std::min(cw, sx + sw) - ix;
-+      const int ih = std::min(ch, sy + sh) - iy;
-+      if (out.writable_addr() && out.rowBytes() > 0 && ow > 0 && oh > 0 &&
-+          iw > 0 && ih > 0 && out.colorType() == kRGBA_8888_SkColorType) {
-+        const SkImageInfo premul =
-+            SkImageInfo::Make(ow, oh, kRGBA_8888_SkColorType,
-+                              kPremul_SkAlphaType, out.info().refColorSpace());
-+        const size_t premul_row_bytes = premul.minRowBytes();
-+        Vector<uint8_t> original(
-+            static_cast<wtf_size_t>(premul_row_bytes * oh));
-+        if (snapshot->PaintImageForCurrentFrame().readPixels(
-+                premul, original.data(), premul_row_bytes, ox, oy)) {
-+          Vector<uint8_t> noised_premul = original;
-+          const Vector<gfx::Rect> mask =
-+              xiumbrowser_host ? xiumbrowser_host->XiumBrowserNoiseMask() : Vector<gfx::Rect>();
-+          xiumbrowser_flat::ApplyEdgeNoise(noise_seed, base::span(original),
-+                                    base::span(noised_premul),
-+                                    premul_row_bytes, ox, oy, ow, oh, ix, iy,
-+                                    iw, ih, cw, ch, /*bgra=*/false,
-+                                    /*opaque_blends=*/true, base::span(mask));
-+          // SAFETY: (ix - sx, iy - sy) lies inside the ImageData, and iw x ih
-+          // fits in what remains of it.
-+          uint8_t* dst = UNSAFE_BUFFERS(
-+              static_cast<uint8_t*>(out.writable_addr()) +
-+              static_cast<size_t>(iy - sy) * out.rowBytes() +
-+              static_cast<size_t>(ix - sx) * 4);
-+          xiumbrowser_flat::WriteNoised(
-+              base::span(original), base::span(noised_premul),
-+              premul_row_bytes, ix - ox, iy - oy, iw, ih, dst, out.rowBytes(),
-+              out.alphaType() != kPremul_SkAlphaType);
++    if (xiumbrowser_host && xiumbrowser::GetCanvasNoiseSeed(&noise_seed)) {
++      const XiumBrowserNoise noise = xiumbrowser_host->GetXiumBrowserNoise();
++      // 判断用的是要读的那部分外加一圈邻居，预乘形式。Only the pixels the
++      // noise moved are written over what the browser already read into the
++      // ImageData, converted the way toDataURL's encoder path converts the same
++      // noised pixels, so the two agree byte for byte and every other pixel is
++      // Chrome's own.
++      //
++      // 浮点的 ImageData 走同一条路：在 8 位副本上决定、写进浮点像素，页面把浮点值
++      // 量化回 8 位时与 8 位读回是同一幅画。
++      const gfx::Rect have = xiumbrowser_flat::ReadRect(noise, image_data_rect,
++                                                        snapshot->Size());
++      if (!have.IsEmpty()) {
++        SkBitmap storage;
++        SkPixmap decide;
++        // 刚读进 ImageData 的像素若已经够用，就不再读第二遍：GPU 画布上那是又一次同步。
++        // CPU 上除以 alpha 再乘回来逐字节还原；GPU 的除法略偏小，alpha 接近 255 时还原
++        // 会差一，所以那里只在没有半透明像素时这样做。
++        const PaintImage snapshot_image = snapshot->PaintImageForCurrentFrame();
++        sk_sp<SkColorSpace> canvas_space =
++            snapshot_image.GetSkImageInfo().refColorSpace();
++        if (!canvas_space) {
++          canvas_space = SkColorSpace::MakeSRGB();
++        }
++        const bool same_space = SkColorSpace::Equals(
++            canvas_space.get(), image_data_pixmap.colorSpace());
++        if (same_space && image_data_rect.Contains(have) &&
++            image_data_pixmap.colorType() == kRGBA_8888_SkColorType) {
++          gfx::Rect area = have;
++          area.Offset(-image_data_rect.OffsetFromOrigin());
++          decide =
++              xiumbrowser_flat::DecideFrom(image_data_pixmap, area, storage);
++          if (!storage.isNull() && snapshot->IsTextureBacked()) {
++            decide.reset();
++          }
++        }
++        if (!decide.addr()) {
++          storage.reset();
++          if (storage.tryAllocPixels(SkImageInfo::Make(
++                  have.width(), have.height(), kRGBA_8888_SkColorType,
++                  kPremul_SkAlphaType, canvas_space)) &&
++              snapshot_image.readPixels(
++                  storage.info(), storage.getPixels(), storage.rowBytes(),
++                  have.x(), have.y())) {
++            decide = storage.pixmap();
++          }
++        }
++        if (same_space) {
++          xiumbrowser_flat::Apply(
++              noise_seed, decide, have, image_data_rect, noise,
++              [&]() -> const SkPixmap& { return image_data_pixmap; });
++        } else {
++          xiumbrowser_flat::ApplyConverted(noise_seed, decide, have,
++                                           image_data_rect, noise,
++                                           image_data_pixmap);
 +        }
 +      }
 +    }
    }
  
    return image_data;
+@@ -1587,6 +1668,11 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
+   if (dest_rect.IsEmpty())
+     return;
+ 
++  // 页面自己的字节整个盖住了这块地方（不受裁剪、变换、混合影响）。
++  if (CanvasRenderingContextHost* host = GetCanvasRenderingContextHost()) {
++    host->XiumBrowserNoteExact(dest_rect);
++  }
++
+   gfx::Rect source_rect = dest_rect;
+   source_rect.Offset(-dest_offset);
+ 
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index 04f229e36d..52d2b14f29 100644
+index 04f229e36d..1c9b1e6760 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-@@ -101,7 +101,11 @@
- #include "third_party/blink/renderer/platform/fonts/font_description.h"
- #include "third_party/blink/renderer/platform/geometry/skia_geometry_utils.h"
- #include "third_party/blink/renderer/platform/geometry/stroke_data.h"
-+#include "components/xiumbrowser/xiumbrowser_noise.h"
-+#include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
- #include "third_party/blink/renderer/platform/graphics/bitmap_image.h"
-+#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
-+#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
- #include "third_party/blink/renderer/platform/graphics/blend_mode.h"
- #include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
- #include "third_party/blink/renderer/platform/graphics/color.h"
-@@ -133,6 +137,8 @@
- #include "third_party/skia/include/core/SkBitmap.h"
- #include "third_party/skia/include/core/SkBlendMode.h"
- #include "third_party/skia/include/core/SkClipOp.h"
-+#include "third_party/skia/include/core/SkImage.h"
-+#include "third_party/skia/include/core/SkPixmap.h"
- #include "third_party/skia/include/core/SkColor.h"
- #include "third_party/skia/include/core/SkM44.h"
- #include "third_party/skia/include/core/SkMatrix.h"
-@@ -147,6 +153,8 @@
+@@ -117,6 +117,7 @@
+ #include "third_party/blink/renderer/platform/graphics/paint/paint_filter.h"
+ #include "third_party/blink/renderer/platform/graphics/pattern.h"
+ #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
++#include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/video_frame_image_util.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/heap/member.h"
+@@ -147,6 +148,8 @@
  #include "ui/gfx/geometry/quad_f.h"
  #include "ui/gfx/geometry/rect.h"
  #include "ui/gfx/geometry/rect_f.h"
@@ -402,7 +820,7 @@ index 04f229e36d..52d2b14f29 100644
  #include "ui/gfx/geometry/size_f.h"
  #include "ui/gfx/geometry/skia_conversions.h"
  #include "ui/gfx/geometry/vector2d_f.h"
-@@ -852,6 +860,12 @@ void Canvas2DRecorderContext::ResetState() {
+@@ -852,6 +855,12 @@ void Canvas2DRecorderContext::ResetState() {
  
    ValidateStateStack();
    origin_tainted_by_content_ = false;
@@ -415,7 +833,7 @@ index 04f229e36d..52d2b14f29 100644
  }
  
  void Canvas2DRecorderContext::ClearCanvas(gfx::Size size) {
-@@ -870,6 +884,165 @@ void Canvas2DRecorderContext::ResetInternal() {
+@@ -870,6 +879,159 @@ void Canvas2DRecorderContext::ResetInternal() {
    }
  }
  
@@ -431,6 +849,10 @@ index 04f229e36d..52d2b14f29 100644
 +  }
 +  using DrawType = CanvasPerformanceMonitor::DrawType;
 +  bool platform_dependent = true;
++  // 精确，并且把画到的每个像素整个换掉，之前那里有什么都不再影响读回。
++  bool replaces = false;
++  // "copy" 先清空整张画布再画，精确的内容画上去之后，画布上就只剩它。
++  const bool copy = state.GlobalComposite() == SkBlendMode::kSrc;
 +  if (draw_type == DrawType::kImageData) {
 +    // putImageData: the page's own bytes, copied.
 +    platform_dependent = false;
@@ -444,8 +866,9 @@ index 04f229e36d..52d2b14f29 100644
 +          t.F() == std::round(t.F())) ||
 +        state.ShouldDrawShadows() || state.IsFilterUnresolved() ||
 +        state.IsFilterResolved() || state.GlobalAlpha() != 1.0 ||
-+        state.GlobalComposite() != SkBlendMode::kSrcOver ||
++        (state.GlobalComposite() != SkBlendMode::kSrcOver && !copy) ||
 +        state.HasComplexClip();
++    replaces = copy || xiumbrowser_opaque_image_draw_;
 +  } else if (draw_type == DrawType::kRectangle &&
 +             paint_type == CanvasRenderingContext2DState::kFillPaintType) {
 +    // fillRect is exact only in the plain case: a solid colour, fully
@@ -476,10 +899,22 @@ index 04f229e36d..52d2b14f29 100644
 +        (pattern && !exact_pattern) || state.ShouldDrawShadows() ||
 +        state.IsFilterUnresolved() || state.IsFilterResolved() ||
 +        state.GlobalAlpha() != 1.0 ||
-+        state.GlobalComposite() != SkBlendMode::kSrcOver ||
++        (state.GlobalComposite() != SkBlendMode::kSrcOver &&
++         !(copy && !pattern && style.IsOpaqueColor())) ||
 +        state.HasComplexClip();
++    replaces = !pattern && !style.GetCanvasGradient() &&
++               style.IsOpaqueColor();
 +  }
 +  if (!platform_dependent) {
++    // 有裁剪时，裁剪边可能不在整像素上，盖住的范围说不准；图层里画的东西要等图层合成时
++    // 才落到画布上。两种情况都不收回标记。
++    if (replaces && !state.HasClip() && layer_count_ == 0) {
++      if (copy) {
++        host->XiumBrowserNoteExact(gfx::Rect(host->Size()));
++      } else {
++        XiumBrowserNoteReplaced(state.GetTransform(), bounds);
++      }
++    }
 +    return;
 +  }
 +  // Where the draw can reach: its own dirty rectangle, as the browser
@@ -499,38 +934,43 @@ index 04f229e36d..52d2b14f29 100644
 +      return;
 +    }
 +  }
-+  host->XiumBrowserNoteDraw(true, gfx::SkIRectToRect(area));
++  host->XiumBrowserNoteDraw(gfx::SkIRectToRect(area));
++}
++
++void Canvas2DRecorderContext::XiumBrowserNoteReplaced(
++    const AffineTransform& transform,
++    const gfx::RectF& rect) {
++  CanvasRenderingContextHost* host = GetCanvasRenderingContextHost();
++  if (!host || !transform.IsIdentityOrTranslation()) {
++    return;
++  }
++  const gfx::RectF device = transform.MapRect(rect);
++  // 边不在整像素上时，边上那圈像素只是混进去一部分：只收回完全盖住的部分。
++  gfx::Rect covered = gfx::ToEnclosedRect(device);
++  covered.Intersect(gfx::Rect(host->Size()));
++  host->XiumBrowserNoteExact(covered);
 +}
 +
 +// static
-+bool Canvas2DRecorderContext::XiumBrowserExactSource(CanvasImageSource* source,
-+                                              Image* image,
-+                                              const gfx::Rect& source_rect) {
-+  if (source->IsImageBitmap()) {
-+    return static_cast<ImageBitmap*>(source)->XiumBrowserExact();
-+  }
-+  if (source->IsCanvasElement() || source->IsOffscreenCanvas()) {
-+    // Both are CanvasRenderingContextHosts, which is where the noise keeps
-+    // track of what was drawn.
-+    auto* host = static_cast<CanvasRenderingContextHost*>(source);
-+    if (!host->IsRenderingContext2D() && host->RenderingContext()) {
-+      // WebGL, WebGPU, bitmaprenderer: the copy already carries the noise
-+      // the canvas's own readback does (XiumBrowserNoisedGpuCanvas).
-+      return true;
-+    }
-+    return !host->XiumBrowserDirtyIn(source_rect);
-+  }
-+  if (source->IsVideoElement() || source->IsVideoFrame()) {
++bool Canvas2DRecorderContext::XiumBrowserExactSource(
++    Image* image,
++    const gfx::Rect& source_rect) {
++  if (!image) {
 +    return false;
++  }
++  // 画布、ImageBitmap，以及由它们做成的 VideoFrame：图像自己带着说明。没有说明的
++  // （视频帧）不知道是怎么来的。
++  if (auto* bitmap = DynamicTo<StaticBitmapImage>(image)) {
++    return bitmap->PendingXiumBrowserNoise() &&
++           !bitmap->PendingXiumBrowserNoise()->Touches(source_rect);
 +  }
 +  // 159 dropped IsImageElement(): what is left is <img>, SVG <image> and
 +  // CSS images.
-+  return image && image->IsBitmapImage();
++  return image->IsBitmapImage();
 +}
 +
 +// static
-+scoped_refptr<Image> Canvas2DRecorderContext::XiumBrowserNoisedGpuCanvas(
-+    CanvasImageSource* source,
++scoped_refptr<Image> Canvas2DRecorderContext::XiumBrowserNoisedGpuImage(
 +    scoped_refptr<Image> image) {
 +  // A WebGL canvas drawn into a 2D one is the same picture readPixels returns,
 +  // in real Chrome to the byte, and anti.bot compares the two: readPixels,
@@ -538,58 +978,74 @@ index 04f229e36d..52d2b14f29 100644
 +  // (10.12.2026): readPixels carried WebGL's noise, the copy carried the real
 +  // pixels and then the 2D canvas's own noise. So the copy is noised as
 +  // readPixels is, once, and XiumBrowserExactSource keeps the 2D noise off it.
-+  uint64_t seed = 0;
-+  if (!image || !image->IsStaticBitmapImage() ||
-+      !(source->IsCanvasElement() || source->IsOffscreenCanvas()) ||
-+      !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++  // createImageBitmap(webglCanvas) 同理，说明随 ImageBitmap 带过来。
++  //
++  // 2D 画布的图不在这里加噪：画过去的是同样的像素，标记随 XiumBrowserNoteDraw 落到
++  // 目的画布上，读回时按内容加的噪声与源画布相同，不必为每次 drawImage 读回一遍。
++  auto* bitmap = DynamicTo<StaticBitmapImage>(image.get());
++  if (!bitmap || !bitmap->PendingXiumBrowserNoise() ||
++      bitmap->PendingXiumBrowserNoise()->opaque_blends) {
 +    return image;
 +  }
-+  auto* host = static_cast<CanvasRenderingContextHost*>(source);
-+  if (host->IsRenderingContext2D() || !host->RenderingContext()) {
-+    return image;
-+  }
-+  PaintImage paint_image = image->PaintImageForCurrentFrame();
-+  const int w = paint_image.width();
-+  const int h = paint_image.height();
-+  if (w <= 0 || h <= 0) {
-+    return image;
-+  }
-+  const SkImageInfo info =
-+      SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType,
-+                        paint_image.GetSkImageInfo().refColorSpace());
-+  const size_t row_bytes = info.minRowBytes();
-+  Vector<uint8_t> original(static_cast<wtf_size_t>(row_bytes * h));
-+  if (!paint_image.readPixels(info, original.data(), row_bytes, 0, 0)) {
-+    return image;
-+  }
-+  Vector<uint8_t> noised = original;
-+  xiumbrowser_flat::ApplyEdgeNoise(seed, base::span(original), base::span(noised),
-+                            row_bytes, 0, 0, w, h, 0, 0, w, h, w, h,
-+                            /*bgra=*/false, /*opaque_blends=*/false);
-+  if (noised == original) {
-+    return image;
-+  }
-+  sk_sp<SkImage> copy =
-+      SkImages::RasterFromPixmapCopy(SkPixmap(info, noised.data(), row_bytes));
-+  if (!copy) {
-+    return image;
-+  }
-+  return UnacceleratedStaticBitmapImage::Create(
-+      std::move(copy), image->Orientation());
++  return StaticBitmapImage::XiumBrowserNoised(bitmap);
 +}
 +
  void Canvas2DRecorderContext::reset() {
    UseCounter::Count(GetTopExecutionContext(),
                      WebFeature::kCanvasRenderingContext2DReset);
-@@ -2342,6 +2513,7 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+@@ -2006,6 +2168,10 @@ void Canvas2DRecorderContext::clearRect(double x,
+       host->ClearRenderedText(canvas_clear_rect);
+     }
+   }
++  // 清成透明是最精确的一种覆盖。
++  if (!GetState().HasClip() && layer_count_ == 0) {
++    XiumBrowserNoteReplaced(GetTransform(), rect);
++  }
+   if (RectContainsTransformedRect(rect, clip_bounds)) {
+     CheckOverdraw(&clear_flags, CanvasRenderingContext2DState::kNoImage,
+                   OverdrawOp::kClearRect);
+@@ -2303,6 +2469,7 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+   scoped_refptr<Image> image;
+   gfx::SizeF default_object_size(Width(), Height());
+   SourceImageStatus source_image_status = kInvalidSourceImageStatus;
++  bool xiumbrowser_exact_frame = false;
+   if (image_source->IsVideoElement()) {
+     if (!static_cast<HTMLVideoElement*>(image_source)
+              ->HasAvailableVideoFrame()) {
+@@ -2314,10 +2481,22 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+       return;
+     }
+ 
++    // 由 WebGL 画布做成的 VideoFrame 要像画布本身那样带着噪声画过来。
++    // 由已知像素（解码的图片、干净的画布）做成的则与 <img> 一样是精确拷贝。
++    const auto noise =
++        static_cast<VideoFrame*>(image_source)->PendingXiumBrowserNoise();
++    xiumbrowser_exact_frame =
++        noise && noise->Exact() &&
++        frame->visible_rect().size() == frame->natural_size();
++    if (noise && !noise->Exact() && !noise->opaque_blends) {
++      image = XiumBrowserNoisedGpuImage(image_source->GetSourceImageForCanvas(
++          &source_image_status, default_object_size));
++    }
++
+     // When resizing CPU backed frames, prefer to first create an accelerated
+     // image if possible since it's much faster to scale on the GPU.
+-    if (src_rect.size() != dst_rect.size() && image_source->IsAccelerated() &&
+-        !frame->HasSharedImage()) {
++    if (!image && src_rect.size() != dst_rect.size() &&
++        image_source->IsAccelerated() && !frame->HasSharedImage()) {
+       image = image_source->GetSourceImageForCanvas(&source_image_status,
+                                                     default_object_size);
+ 
+@@ -2342,6 +2521,7 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
      if (!image || !image->width() || !image->height()) {
        return;
      }
-+    image = XiumBrowserNoisedGpuCanvas(image_source, std::move(image));
++    image = XiumBrowserNoisedGpuImage(std::move(image));
    }
  
    // The dest rect is filled in as zero for invalid images if unspecified, but
-@@ -2372,6 +2544,30 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+@@ -2372,6 +2552,32 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
    const bool is_opaque = image_source->IsOpaque();
    ResolveFilterAndEnsureOriginTaintedByContent(image_source);
  
@@ -601,14 +1057,14 @@ index 04f229e36d..52d2b14f29 100644
 +  // pixelscan said "Masking detected" (29.09.2026). The same holds for a
 +  // canvas where nothing platform-dependent was drawn in the part copied:
 +  // anti.bot copies one clean canvas onto another and checks every pixel
-+  // (10.12.2026), also through createImageBitmap (ImageBitmap::XiumBrowserExact). A
++  // (10.12.2026), also through createImageBitmap (XiumBrowserNoise::Exact). A
 +  // video or frame source still counts, and so does a canvas or bitmap where
 +  // text or curves were drawn: their pixels were never noised, and copying
 +  // them unnoised would be a way around the noise. So does SVG, which renders
 +  // text with the machine's fonts, and any scaling.
 +  xiumbrowser_exact_image_draw_ =
-+      XiumBrowserExactSource(image_source, image.get(),
-+                      gfx::ToEnclosingRect(src_rect)) &&
++      (xiumbrowser_exact_frame ||
++       XiumBrowserExactSource(image.get(), gfx::ToEnclosingRect(src_rect))) &&
 +      src_rect.size() == dst_rect.size() &&
 +      src_rect.x() == std::round(src_rect.x()) &&
 +      src_rect.y() == std::round(src_rect.y()) &&
@@ -616,31 +1072,34 @@ index 04f229e36d..52d2b14f29 100644
 +      dst_rect.y() == std::round(dst_rect.y()) &&
 +      dst_rect.width() == std::round(dst_rect.width()) &&
 +      dst_rect.height() == std::round(dst_rect.height());
++  xiumbrowser_opaque_image_draw_ =
++      xiumbrowser_exact_image_draw_ && image_source->IsOpaque();
 +
    Draw<OverdrawOp::kDrawImage>(
        /*draw_func=*/
        [this, image_source, image, src_rect, dst_rect, respect_orientation](
-@@ -2391,6 +2587,7 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
+@@ -2391,6 +2597,8 @@ void Canvas2DRecorderContext::drawImage(CanvasImageSource* image_source,
        is_opaque ? CanvasRenderingContext2DState::kOpaqueImage
                  : CanvasRenderingContext2DState::kNonOpaqueImage,
        CanvasPerformanceMonitor::DrawType::kImage, /*resolve_filter=*/false);
 +  xiumbrowser_exact_image_draw_ = false;
++  xiumbrowser_opaque_image_draw_ = false;
  }
  
  bool Canvas2DRecorderContext::RectContainsTransformedRect(
-@@ -2552,11 +2749,19 @@ CanvasPattern* Canvas2DRecorderContext::createPattern(
+@@ -2552,11 +2760,19 @@ CanvasPattern* Canvas2DRecorderContext::createPattern(
    if (!image_for_rendering) {
      return nullptr;
    }
 +  image_for_rendering =
-+      XiumBrowserNoisedGpuCanvas(image_source, std::move(image_for_rendering));
++      XiumBrowserNoisedGpuImage(std::move(image_for_rendering));
  
    bool origin_clean = !WouldTaintCanvasOrigin(image_source);
 -  return MakeGarbageCollected<CanvasPattern>(std::move(image_for_rendering),
 -                                             repeat_mode, origin_clean,
 -                                             respect_orientation);
 +  const bool xiumbrowser_exact = XiumBrowserExactSource(
-+      image_source, image_for_rendering.get(),
++      image_for_rendering.get(),
 +      gfx::Rect(gfx::ToCeiledSize(image_source->ElementSize(
 +          default_object_size, respect_orientation))));
 +  auto* pattern = MakeGarbageCollected<CanvasPattern>(
@@ -652,39 +1111,43 @@ index 04f229e36d..52d2b14f29 100644
  
  namespace {
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-index 7b6c76eb82..cc254b1421 100644
+index 7b6c76eb82..86a8320986 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-@@ -503,6 +503,28 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
+@@ -503,6 +503,32 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
      return nullptr;
    }
  
-+  // XiumBrowser: tells the host whether this draw is one a machine renders its own
-+  // way. See CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise.
-+  // Set by drawImage for the one call it is about to make when that call is a
-+  // plain copy of a decoded raster image: see XiumBrowserNoteDraw.
++  // XiumBrowser: set by drawImage for the one call it is about to make when that
++  // call is a plain copy of pixels that are the same on every machine, and
++  // when those pixels are all opaque: see XiumBrowserNoteDraw.
 +  bool xiumbrowser_exact_image_draw_ = false;
++  bool xiumbrowser_opaque_image_draw_ = false;
 +
++  // Tells the host whether this draw is one a machine renders its own way. See
++  // CanvasRenderingContextHost::XiumBrowserNoteDraw.
 +  void XiumBrowserNoteDraw(const CanvasRenderingContext2DState& state,
 +                    CanvasRenderingContext2DState::PaintType paint_type,
 +                    CanvasPerformanceMonitor::DrawType draw_type,
 +                    const gfx::RectF& bounds,
 +                    const SkIRect& clip_bounds);
-+  // Whether `source_rect` of `source` holds the same bytes on every machine:
++  // `rect`（变换前的坐标）里的像素刚被精确的值整个换掉。
++  void XiumBrowserNoteReplaced(const AffineTransform& transform,
++                               const gfx::RectF& rect);
++  // Whether `source_rect` of `image` holds the same bytes on every machine:
 +  // a decoded raster image, or a canvas where nothing platform-dependent was
 +  // drawn.
-+  static bool XiumBrowserExactSource(CanvasImageSource* source,
-+                              Image* image,
-+                              const gfx::Rect& source_rect);
-+  // A WebGL, WebGPU or bitmaprenderer canvas as an image source, carrying the
-+  // noise its own readPixels does; anything else unchanged.
-+  static scoped_refptr<Image> XiumBrowserNoisedGpuCanvas(CanvasImageSource* source,
-+                                                  scoped_refptr<Image> image);
++  static bool XiumBrowserExactSource(Image* image,
++                                     const gfx::Rect& source_rect);
++  // A WebGL or WebGPU canvas (or a bitmap of one) as an image source, carrying
++  // the noise its own readPixels does; anything else unchanged.
++  static scoped_refptr<Image> XiumBrowserNoisedGpuImage(
++      scoped_refptr<Image> image);
 +
    virtual bool HasAlpha() const = 0;
  
    virtual bool IsDesynchronized() const { NOTREACHED(); }
-@@ -819,6 +841,7 @@ void Canvas2DRecorderContext::Draw(
+@@ -819,6 +845,7 @@ void Canvas2DRecorderContext::Draw(
           !OriginClean());
  
    const CanvasRenderingContext2DState& state = GetState();
@@ -693,7 +1156,7 @@ index 7b6c76eb82..cc254b1421 100644
    if (ShouldUseCompositedDraw(paint_type, image_type)) {
      WillDraw(gfx::SkIRectToRect(clip_bounds), draw_type);
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.h
-index 58b36fc03e..04e929bb52 100644
+index 58b36fc03e..0bbfc458e5 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_pattern.h
 @@ -59,12 +59,20 @@ class MODULES_EXPORT CanvasPattern final : public ScriptWrappable {
@@ -717,12 +1180,718 @@ index 58b36fc03e..04e929bb52 100644
  };
  
  }  // namespace blink
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_style.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_style.h
+index 57b6d1ffb5..a7692f5652 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_style.h
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_style.h
+@@ -77,6 +77,9 @@ class CanvasStyle final {
+   // to be of type kColor.
+   void ApplyColorToFlags(cc::PaintFlags&, float global_alpha) const;
+ 
++  // XiumBrowser：纯色且完全不透明，填充等于覆盖。
++  bool IsOpaqueColor() const { return type_ == kColor && color_.IsOpaque(); }
++
+   bool IsEquivalentColor(Color color) const {
+     return type_ == kColor && color_ == color;
+   }
+diff --git a/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.cc b/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.cc
+index cc9461b98f..29cc1b7ddb 100644
+--- a/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.cc
++++ b/third_party/blink/renderer/modules/canvas/imagebitmap/image_bitmap_factories.cc
+@@ -35,6 +35,7 @@
+ 
+ #include "base/location.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_image_bitmap_options.h"
+@@ -478,6 +479,10 @@ void ImageBitmapFactories::ImageBitmapLoader::ResolvePromiseOnOriginalThread(
+       UnacceleratedStaticBitmapImage::Create(std::move(frame), orientation);
+ 
+   image->SetOriginClean(true);
++  // 解码出来的位图与 <img> 一样，每台机器上逐字节相同：画到画布上再读回仍是它自己。
++  if (uint64_t seed = 0; xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    image->SetXiumBrowserNoise(XiumBrowserNoise());
++  }
+   auto* image_bitmap =
+       MakeGarbageCollected<ImageBitmap>(image, crop_rect_, options_);
+   if (image_bitmap && image_bitmap->BitmapImage()) {
+diff --git a/third_party/blink/renderer/modules/webcodecs/image_decoder_external.cc b/third_party/blink/renderer/modules/webcodecs/image_decoder_external.cc
+index a744e2a598..06b61d54e9 100644
+--- a/third_party/blink/renderer/modules/webcodecs/image_decoder_external.cc
++++ b/third_party/blink/renderer/modules/webcodecs/image_decoder_external.cc
+@@ -8,6 +8,7 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/task/bind_post_task.h"
+ #include "base/task/thread_pool.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "third_party/blink/public/common/mime_util/mime_util.h"
+ #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-blink.h"
+ #include "third_party/blink/public/platform/task_type.h"
+@@ -600,11 +601,16 @@ void ImageDecoderExternal::OnDecodeReady(
+     return;
+   }
+ 
++  auto handle = base::MakeRefCounted<VideoFrameHandle>(
++      std::move(result->frame), std::move(result->sk_image),
++      /*timestamp=*/std::nullopt, GetExecutionContext());
++  // 解码出来的图片与 <img> 同一条规则：精确，画到画布上不再加噪。
++  if (uint64_t seed = 0; xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    handle->SetXiumBrowserNoise(XiumBrowserNoise());
++  }
+   request->result = ImageDecodeResult::Create();
+   request->result->setImage(
+-      MakeGarbageCollected<VideoFrame>(base::MakeRefCounted<VideoFrameHandle>(
+-          std::move(result->frame), std::move(result->sk_image),
+-          /*timestamp=*/std::nullopt, GetExecutionContext())));
++      MakeGarbageCollected<VideoFrame>(std::move(handle)));
+   request->result->setComplete(result->complete);
+   MaybeSatisfyPendingDecodes();
+ }
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_frame.cc b/third_party/blink/renderer/modules/webcodecs/video_frame.cc
+index e3d2e85a07..c139b5e75c 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_frame.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_frame.cc
+@@ -18,6 +18,7 @@
+ #include "base/time/time.h"
+ #include "cc/paint/skia_paint_canvas.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "gpu/command_buffer/client/raster_interface.h"
+ #include "media/base/format_utils.h"
+ #include "media/base/limits.h"
+@@ -67,11 +68,13 @@
+ #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/video_frame_image_util.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
+ #include "third_party/blink/renderer/platform/heap/cross_thread_handle.h"
+ #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
+ #include "third_party/blink/renderer/platform/wtf/hash_map.h"
+ #include "third_party/blink/renderer/platform/wtf/text/format.h"
+ #include "third_party/libyuv/include/libyuv/planar_functions.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "v8/include/v8.h"
+ 
+@@ -573,6 +576,32 @@ HeapVector<Member<PlaneLayout>> ConvertLayout(
+   return result;
+ }
+ 
++// 把帧欠着的噪声换算到由它取出来的 `image` 里：图只含可见区域，还可能缩放过。
++void XiumBrowserCarryNoise(VideoFrameHandle& handle,
++                           StaticBitmapImage& image) {
++  std::optional<XiumBrowserNoise> noise = handle.PendingXiumBrowserNoise();
++  if (!noise) {
++    return;
++  }
++  if (!noise->Exact()) {
++    const gfx::Rect visible = handle.frame()->visible_rect();
++    if (visible.size() != image.GetSize()) {
++      noise->mask = {gfx::Rect(image.GetSize())};
++    } else {
++      Vector<gfx::Rect> mask;
++      for (gfx::Rect r : noise->mask) {
++        r.Intersect(visible);
++        if (!r.IsEmpty()) {
++          r.Offset(-visible.OffsetFromOrigin());
++          mask.push_back(r);
++        }
++      }
++      noise->mask = std::move(mask);
++    }
++  }
++  image.SetXiumBrowserNoise(std::move(noise));
++}
++
+ }  // namespace
+ 
+ VideoFrame::VideoFrame(scoped_refptr<media::VideoFrame> frame,
+@@ -718,10 +747,16 @@ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+       }
+     }
+ 
+-    return MakeGarbageCollected<VideoFrame>(
++    auto* result = MakeGarbageCollected<VideoFrame>(
+         std::move(source_frame), ExecutionContext::From(script_state),
+         /*monitoring_source_id=*/std::string(), std::move(sk_image),
+         final_timestamp);
++    if (source->IsVideoFrame()) {
++      // 新帧引用同一块像素，欠的噪声也相同。
++      result->handle()->SetXiumBrowserNoise(
++          source->GetAsVideoFrame()->PendingXiumBrowserNoise());
++    }
++    return result;
+   }
+ 
+   // Some elements like OffscreenCanvas won't choose a default size, so we must
+@@ -737,6 +772,11 @@ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+     return nullptr;
+   }
+ 
++  std::optional<XiumBrowserNoise> xiumbrowser_noise;
++  if (auto* bitmap = DynamicTo<StaticBitmapImage>(image.get())) {
++    xiumbrowser_noise = bitmap->PendingXiumBrowserNoise();
++  }
++
+   const auto timestamp = base::Microseconds(
+       (init && init->hasTimestamp()) ? init->timestamp() : 0);
+   if (!init || !init->hasTimestamp()) {
+@@ -917,10 +957,99 @@ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+     frame->set_hdr_metadata(paint_image.GetHDRMetadata());
+   }
+ 
+-  return MakeGarbageCollected<VideoFrame>(
+-      base::MakeRefCounted<VideoFrameHandle>(
+-          std::move(frame), std::move(sk_image), /*timestamp=*/std::nullopt,
+-          ExecutionContext::From(script_state)));
++  auto handle = base::MakeRefCounted<VideoFrameHandle>(
++      std::move(frame), std::move(sk_image), /*timestamp=*/std::nullopt,
++      ExecutionContext::From(script_state));
++  handle->SetXiumBrowserNoise(std::move(xiumbrowser_noise));
++  return MakeGarbageCollected<VideoFrame>(std::move(handle));
++}
++
++scoped_refptr<media::VideoFrame> VideoFrame::XiumBrowserNoisedFrame(
++    VideoFrameHandle& handle) {
++  std::optional<XiumBrowserNoise> noise = handle.PendingXiumBrowserNoise();
++  scoped_refptr<media::VideoFrame> frame = handle.frame();
++  if (!noise || noise->Exact() || !frame || !media::IsRGB(frame->format()) ||
++      (!noise->opaque_blends && media::IsOpaque(frame->format()))) {
++    return nullptr;
++  }
++  // 按编码像素取整幅：说明里的矩形是这个坐标系，copyTo({rect}) 也可以取可见区域之外的
++  // 像素。
++  scoped_refptr<StaticBitmapImage> image;
++  if (sk_sp<SkImage> sk_image = handle.sk_image()) {
++    image = UnacceleratedStaticBitmapImage::Create(std::move(sk_image));
++  } else {
++    auto whole = media::VideoFrame::WrapVideoFrame(
++        frame, frame->format(), gfx::Rect(frame->coded_size()),
++        frame->coded_size());
++    if (!whole) {
++      return nullptr;
++    }
++    whole->metadata().transformation = media::kNoTransformation;
++    whole->set_color_space(frame->ColorSpace());
++    image = CreateImageFromVideoFrame(std::move(whole));
++  }
++  if (!image) {
++    return nullptr;
++  }
++  // CPU 帧的字节按 WebCodecs 的约定没有乘过 alpha。没动过的像素要与 getImageData 同一次
++  // 换算，所以直接向原图要这种字节，只把动过的像素改掉。
++  const PaintImage paint_image = image->PaintImageForCurrentFrame();
++  const gfx::Size size(paint_image.width(), paint_image.height());
++  const gfx::Rect have =
++      xiumbrowser_flat::ReadRect(*noise, gfx::Rect(size), size);
++  uint64_t seed = 0;
++  if (have.IsEmpty() || !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    return nullptr;
++  }
++  const sk_sp<SkColorSpace> color_space =
++      paint_image.GetSkImageInfo().refColorSpace();
++  SkBitmap decide;
++  if (!decide.tryAllocPixels(SkImageInfo::Make(
++          have.width(), have.height(), kRGBA_8888_SkColorType,
++          kPremul_SkAlphaType, color_space)) ||
++      !paint_image.readPixels(decide.info(), decide.getPixels(),
++                              decide.rowBytes(), have.x(), have.y())) {
++    return nullptr;
++  }
++  SkBitmap out;
++  const SkImageInfo out_info = SkImageInfo::Make(
++      size.width(), size.height(),
++      media::SkColorTypeForPlane(frame->format(),
++                                 media::VideoFrame::Plane::kARGB),
++      media::IsOpaque(frame->format()) ? kOpaque_SkAlphaType
++                                       : kUnpremul_SkAlphaType,
++      color_space);
++  bool failed = false;
++  SkPixmap out_pixels;
++  xiumbrowser_flat::Apply(
++      seed, decide.pixmap(), have, gfx::Rect(size), *noise,
++      [&]() -> const SkPixmap& {
++        if (!out_pixels.addr() && !failed) {
++          if (out.tryAllocPixels(out_info) &&
++              paint_image.readPixels(out_info, out.getPixels(), out.rowBytes(),
++                                     0, 0)) {
++            out_pixels = out.pixmap();
++          } else {
++            failed = true;
++          }
++        }
++        return out_pixels;
++      });
++  if (!out_pixels.addr()) {
++    return nullptr;
++  }
++  out.setImmutable();
++  sk_sp<SkImage> pixels = out.asImage();
++  auto result = media::CreateFromSkImage(
++      std::move(pixels), frame->visible_rect(), frame->natural_size(),
++      frame->timestamp(), /*force_opaque=*/media::IsOpaque(frame->format()));
++  if (!result || result->format() != frame->format()) {
++    return nullptr;
++  }
++  result->set_color_space(frame->ColorSpace());
++  result->metadata().transformation = frame->metadata().transformation;
++  result->metadata().frame_duration = frame->metadata().frame_duration;
++  return result;
+ }
+ 
+ VideoFrame* VideoFrame::Create(ScriptState* script_state,
+@@ -1409,6 +1538,10 @@ VideoFrame::CopyToPromise VideoFrame::copyTo(
+                                       "Cannot copy closed VideoFrame.");
+     return CopyToPromise();
+   }
++  if (scoped_refptr<media::VideoFrame> noised =
++          XiumBrowserNoisedFrame(*handle_)) {
++    local_frame = std::move(noised);
++  }
+ 
+   VideoFrameLayout dest_layout;
+   gfx::Rect src_rect;
+@@ -1551,8 +1684,10 @@ scoped_refptr<Image> VideoFrame::GetSourceImageForCanvas(
+           media::kNoTransformation));
+   if (auto sk_img = local_handle->sk_image()) {
+     *status = kNormalSourceImageStatus;
+-    return UnacceleratedStaticBitmapImage::Create(std::move(sk_img),
+-                                                  orientation_enum);
++    auto image = UnacceleratedStaticBitmapImage::Create(std::move(sk_img),
++                                                        orientation_enum);
++    XiumBrowserCarryNoise(*local_handle, *image);
++    return image;
+   }
+ 
+   auto image = CreateImageFromVideoFrame(local_handle->frame());
+@@ -1561,6 +1696,7 @@ scoped_refptr<Image> VideoFrame::GetSourceImageForCanvas(
+     return nullptr;
+   }
+ 
++  XiumBrowserCarryNoise(*local_handle, *image);
+   *status = kNormalSourceImageStatus;
+   return image;
+ }
+@@ -1656,10 +1792,11 @@ ScriptPromise<ImageBitmap> VideoFrame::CreateImageBitmap(
+       local_handle->frame()->metadata().transformation.value_or(
+           media::kNoTransformation));
+   if (auto sk_img = local_handle->sk_image()) {
++    auto source = UnacceleratedStaticBitmapImage::Create(std::move(sk_img),
++                                                         orientation_enum);
++    XiumBrowserCarryNoise(*local_handle, *source);
+     auto* image_bitmap = MakeGarbageCollected<ImageBitmap>(
+-        UnacceleratedStaticBitmapImage::Create(std::move(sk_img),
+-                                               orientation_enum),
+-        crop_rect, options);
++        std::move(source), crop_rect, options);
+     return ImageBitmapSource::FulfillImageBitmap(script_state, image_bitmap,
+                                                  options, exception_state);
+   }
+@@ -1674,6 +1811,7 @@ ScriptPromise<ImageBitmap> VideoFrame::CreateImageBitmap(
+     return EmptyPromise();
+   }
+ 
++  XiumBrowserCarryNoise(*local_handle, *image);
+   auto* image_bitmap =
+       MakeGarbageCollected<ImageBitmap>(image, crop_rect, options);
+   return ImageBitmapSource::FulfillImageBitmap(script_state, image_bitmap,
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_frame.h b/third_party/blink/renderer/modules/webcodecs/video_frame.h
+index 53898e8ba9..fcc9f1f3a8 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_frame.h
++++ b/third_party/blink/renderer/modules/webcodecs/video_frame.h
+@@ -125,6 +125,15 @@ class MODULES_EXPORT VideoFrame final : public ScriptWrappable,
+   scoped_refptr<VideoFrameHandle> handle() const { return handle_; }
+   scoped_refptr<media::VideoFrame> frame() const { return handle_->frame(); }
+ 
++  // XiumBrowser：见 VideoFrameHandle::SetXiumBrowserNoise。
++  std::optional<XiumBrowserNoise> PendingXiumBrowserNoise() const {
++    return handle_->PendingXiumBrowserNoise();
++  }
++  // `handle` 里的帧落实噪声之后的样子，几何、格式与色彩空间都与原帧相同，像素在内存里。
++  // 不欠噪声（多数帧如此）时返回 nullptr，调用方照旧用原帧。
++  scoped_refptr<media::VideoFrame> XiumBrowserNoisedFrame(
++      VideoFrameHandle& handle);
++
+   bool WouldTaintOrigin() const override;
+ 
+   // GarbageCollected override
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_frame_handle.cc b/third_party/blink/renderer/modules/webcodecs/video_frame_handle.cc
+index b19c88a7e5..40ae530cac 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_frame_handle.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_frame_handle.cc
+@@ -77,6 +77,17 @@ sk_sp<SkImage> VideoFrameHandle::sk_image() {
+   return sk_image_;
+ }
+ 
++void VideoFrameHandle::SetXiumBrowserNoise(
++    std::optional<XiumBrowserNoise> noise) {
++  base::AutoLock locker(lock_);
++  xiumbrowser_noise_ = std::move(noise);
++}
++
++std::optional<XiumBrowserNoise> VideoFrameHandle::PendingXiumBrowserNoise() {
++  base::AutoLock locker(lock_);
++  return xiumbrowser_noise_;
++}
++
+ void VideoFrameHandle::Invalidate() {
+   base::AutoLock locker(lock_);
+   InvalidateLocked();
+@@ -93,6 +104,9 @@ scoped_refptr<VideoFrameHandle> VideoFrameHandle::Clone() {
+                                     frame_, sk_image_, timestamp_,
+                                     close_auditor_, monitoring_source_id_)
+                               : nullptr;
++  if (cloned_handle) {
++    cloned_handle->SetXiumBrowserNoise(xiumbrowser_noise_);
++  }
+ 
+   if (close_on_clone_)
+     InvalidateLocked();
+@@ -102,11 +116,15 @@ scoped_refptr<VideoFrameHandle> VideoFrameHandle::Clone() {
+ 
+ scoped_refptr<VideoFrameHandle> VideoFrameHandle::CloneForInternalUse() {
+   base::AutoLock locker(lock_);
+-  return frame_ ? base::MakeRefCounted<VideoFrameHandle>(
+-                      frame_, sk_image_, timestamp_,
+-                      scoped_refptr<WebCodecsLogger::VideoFrameCloseAuditor>(),
+-                      monitoring_source_id_)
+-                : nullptr;
++  if (!frame_) {
++    return nullptr;
++  }
++  auto cloned_handle = base::MakeRefCounted<VideoFrameHandle>(
++      frame_, sk_image_, timestamp_,
++      scoped_refptr<WebCodecsLogger::VideoFrameCloseAuditor>(),
++      monitoring_source_id_);
++  cloned_handle->SetXiumBrowserNoise(xiumbrowser_noise_);
++  return cloned_handle;
+ }
+ 
+ void VideoFrameHandle::InvalidateLocked() {
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_frame_handle.h b/third_party/blink/renderer/modules/webcodecs/video_frame_handle.h
+index 5e7f455a44..a909c21c41 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_frame_handle.h
++++ b/third_party/blink/renderer/modules/webcodecs/video_frame_handle.h
+@@ -10,6 +10,7 @@
+ #include "base/thread_annotations.h"
+ #include "third_party/blink/renderer/modules/modules_export.h"
+ #include "third_party/blink/renderer/modules/webcodecs/webcodecs_logger.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/thread_safe_ref_counted.h"
+ #include "third_party/skia/include/core/SkRefCnt.h"
+@@ -76,6 +77,12 @@ class MODULES_EXPORT VideoFrameHandle
+   // backed VideoFrame.
+   sk_sp<SkImage> sk_image();
+ 
++  // XiumBrowser：由画布或 ImageBitmap 做成的帧欠着的噪声，坐标是 frame() 的编码像素。
++  // 帧里放的是真实像素：编码、显示不该为噪声付一次 GPU 读回，等页面真要读时
++  // （copyTo、texImage2D、drawImage）再落实。
++  void SetXiumBrowserNoise(std::optional<XiumBrowserNoise> noise);
++  std::optional<XiumBrowserNoise> PendingXiumBrowserNoise();
++
+   // Releases the underlying media::VideoFrame reference, affecting all
+   // blink::VideoFrames and blink::Planes that hold a reference to |this|.
+   void Invalidate();
+@@ -123,6 +130,7 @@ class MODULES_EXPORT VideoFrameHandle
+   base::Lock lock_;
+   sk_sp<SkImage> sk_image_ GUARDED_BY(lock_);
+   scoped_refptr<media::VideoFrame> frame_ GUARDED_BY(lock_);
++  std::optional<XiumBrowserNoise> xiumbrowser_noise_ GUARDED_BY(lock_);
+   scoped_refptr<WebCodecsLogger::VideoFrameCloseAuditor> close_auditor_;
+   Vector<WebGPUExternalTextureExpireCallback>
+       webgpu_external_texture_expire_callbacks_;
+diff --git a/third_party/blink/renderer/modules/webgpu/external_image_utils.cc b/third_party/blink/renderer/modules/webgpu/external_image_utils.cc
+index d0830dba5b..c812d2597c 100644
+--- a/third_party/blink/renderer/modules/webgpu/external_image_utils.cc
++++ b/third_party/blink/renderer/modules/webgpu/external_image_utils.cc
+@@ -16,6 +16,7 @@
+ #include "third_party/blink/renderer/platform/graphics/gpu/image_extractor.h"
+ #include "third_party/blink/renderer/platform/graphics/gpu/webgpu_mailbox_texture.h"
+ #include "third_party/blink/renderer/platform/graphics/skia/skia_utils.h"
++#include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
+ 
+ namespace blink {
+@@ -61,6 +62,11 @@ std::optional<ExternalImageSource> GetExternalImageSourceFromCanvasImageSource(
+   // GetSourceImageForCanvas() would always return a StaticBitmapImage.
+   sk_sp<SkImage> sk_image = nullptr;
+   bool image_is_default_orientation = image_for_canvas->HasDefaultOrientation();
++  // 画布与 ImageBitmap 欠着的噪声在进纹理之前落实：copyTextureToBuffer 读回来的才与
++  // getImageData / readPixels 是同一幅画。
++  if (auto* bitmap = DynamicTo<StaticBitmapImage>(image_for_canvas.get())) {
++    image_for_canvas = StaticBitmapImage::XiumBrowserNoised(bitmap);
++  }
+   if (auto* image = DynamicTo<StaticBitmapImage>(image_for_canvas.get())) {
+     if (image_is_default_orientation) {
+       result.image = image;
+diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
+index 8f1c0282af..4d8361b379 100644
+--- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
+@@ -32,6 +32,9 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/image_data_buffer.h"
+ 
++#include "components/xiumbrowser/xiumbrowser_noise.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
++
+ #include "base/compiler_specific.h"
+ #include "base/logging.h"
+ #include "base/memory/ptr_util.h"
+@@ -39,6 +42,7 @@
+ #include "third_party/blink/renderer/platform/image-encoders/image_encoder_utils.h"
+ #include "third_party/blink/renderer/platform/wtf/text/base64.h"
+ #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ #include "third_party/skia/include/core/SkData.h"
+ #include "third_party/skia/include/core/SkImage.h"
+ #include "third_party/skia/include/core/SkSurface.h"
+@@ -131,6 +135,48 @@ std::unique_ptr<ImageDataBuffer> ImageDataBuffer::Create(
+   return buffer;
+ }
+ 
++// Called by toDataURL() when the canvas wants noise — see
++// CanvasRenderingContextHost::GetXiumBrowserNoise. It used to run inside
++// Create() for every caller, which also noised video snapshots and the
++// accessibility and inspector paths, and gave the canvas no say. toBlob() and
++// convertToBlob() noise their source pixels once in CanvasAsyncBlobCreator,
++// because their progressive encoder never passes through here.
++// getImageData() is perturbed separately but by the SAME function on the same
++// absolute coordinates, so all of them agree — a site that compares a pixel
++// from getImageData against the decoded PNG sees no contradiction.
++void ImageDataBuffer::ApplyXiumBrowserNoise(const XiumBrowserNoise& noise,
++                                            StaticBitmapImage& image) {
++  uint64_t seed = 0;
++  if (!is_valid_ || noise.Exact() || !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    return;
++  }
++  // 不透明的 WebGL 画布没有覆盖率可动。
++  if (!noise.opaque_blends && image.IsOpaque()) {
++    return;
++  }
++  // See xiumbrowser_flat.h for what is noised and why, and for why the alpha type of
++  // this pixmap is asked and not assumed.
++  SkBitmap raw;
++  if (!noise.opaque_blends && image.IsPremultiplied() &&
++      pixmap_.alphaType() == kUnpremul_SkAlphaType &&
++      xiumbrowser_flat::MayBeClipped(pixmap_)) {
++    PaintImage paint_image = image.PaintImageForCurrentFrame();
++    const SkImageInfo info = paint_image.GetSkImageInfo();
++    if (!raw.tryAllocPixels(info) ||
++        !paint_image.readPixels(info, raw.getPixels(), raw.rowBytes(), 0, 0)) {
++      return;
++    }
++  }
++  const SkPixmap raw_pixmap = raw.pixmap();
++  if (!xiumbrowser_flat::NoiseForEncoder(
++          seed, pixmap_, xiumbrowser_noised_pixels_, noise,
++          raw.isNull() ? nullptr : &raw_pixmap)) {
++    return;
++  }
++  pixmap_.reset(pixmap_.info(), xiumbrowser_noised_pixels_.data(),
++                pixmap_.rowBytes());
++}
++
+ std::unique_ptr<ImageDataBuffer> ImageDataBuffer::Create(
+     const SkPixmap& pixmap,
+     const gfx::HDRMetadata& hdr_metadata) {
+diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.h b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
+index 8bcc28380b..f5a3368574 100644
+--- a/third_party/blink/renderer/platform/graphics/image_data_buffer.h
++++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
+@@ -33,6 +33,7 @@
+ #include "base/containers/span.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
+ #include "third_party/blink/renderer/platform/image-encoders/image_encoder.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+@@ -54,6 +55,14 @@ class PLATFORM_EXPORT ImageDataBuffer {
+       const SkPixmap&,
+       const gfx::HDRMetadata& hdr_metadata = gfx::HDRMetadata());
+ 
++  // Applies the configured canvas noise to an owned copy, and repoints
++  // pixmap_ at it. Doing it in place would mutate the live canvas and make the
++  // perturbation cumulative — the second toDataURL() would then differ from the
++  // first, which is worse than not perturbing at all.
++  // `image` 是生成这个缓冲区的那幅图：WebGL 要在转成非预乘之前的像素上做判断。
++  void ApplyXiumBrowserNoise(const XiumBrowserNoise& noise,
++                             StaticBitmapImage& image);
++
+   String ToDataURL(const ImageEncodingMimeType mime_type,
+                    const double& quality) const;
+   bool EncodeImage(const ImageEncodingMimeType mime_type,
+@@ -71,6 +80,7 @@ class PLATFORM_EXPORT ImageDataBuffer {
+   sk_sp<SkImage> retained_image_;
+   SkPixmap pixmap_;
+   gfx::HDRMetadata hdr_metadata_;
++  Vector<uint8_t> xiumbrowser_noised_pixels_;
+   bool is_valid_ = false;
+ };
+ 
+diff --git a/third_party/blink/renderer/platform/graphics/static_bitmap_image.cc b/third_party/blink/renderer/platform/graphics/static_bitmap_image.cc
+index a588009869..541ff73f4f 100644
+--- a/third_party/blink/renderer/platform/graphics/static_bitmap_image.cc
++++ b/third_party/blink/renderer/platform/graphics/static_bitmap_image.cc
+@@ -5,13 +5,16 @@
+ #include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
+ 
+ #include "base/numerics/checked_math.h"
++#include "components/xiumbrowser/xiumbrowser_noise.h"
+ #include "gpu/command_buffer/client/gles2_interface.h"
+ #include "third_party/blink/renderer/platform/graphics/accelerated_static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/graphics_context.h"
+ #include "third_party/blink/renderer/platform/graphics/image_observer.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/paint_image.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
+ #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
++#include "third_party/skia/include/core/SkBitmap.h"
+ #include "third_party/skia/include/core/SkCanvas.h"
+ #include "third_party/skia/include/core/SkImage.h"
+ #include "third_party/skia/include/core/SkPaint.h"
+@@ -45,6 +48,76 @@ gfx::Size StaticBitmapImage::SizeWithConfig(SizeConfig config) const {
+   return size;
+ }
+ 
++void StaticBitmapImage::SetXiumBrowserNoise(
++    std::optional<XiumBrowserNoise> noise) {
++  // 画布的快照可能是同一个缓存对象，每次取用都会重贴一遍标签：没变就留着已算好的结果。
++  if (xiumbrowser_noise_ == noise) {
++    return;
++  }
++  xiumbrowser_noise_ = std::move(noise);
++  xiumbrowser_noised_ = nullptr;
++}
++
++// static
++scoped_refptr<StaticBitmapImage> StaticBitmapImage::XiumBrowserNoised(
++    scoped_refptr<StaticBitmapImage> image) {
++  uint64_t seed = 0;
++  if (!image || !image->xiumbrowser_noise_ ||
++      image->xiumbrowser_noise_->Exact() ||
++      !xiumbrowser::GetCanvasNoiseSeed(&seed)) {
++    return image;
++  }
++  if (image->xiumbrowser_noised_) {
++    return image->xiumbrowser_noised_;
++  }
++  XiumBrowserNoise noise = *image->xiumbrowser_noise_;
++  // 不透明的 WebGL 画布没有覆盖率可动，不值得为它读回一次。它已经就是答案：不标成精确，
++  // 画到 2D 画布上时会被当成 2D 内容再加一遍噪。
++  if (!noise.opaque_blends && image->IsOpaque()) {
++    image->SetXiumBrowserNoise(XiumBrowserNoise());
++    return image;
++  }
++  PaintImage paint_image = image->PaintImageForCurrentFrame();
++  if (!paint_image) {
++    return image;
++  }
++  const SkImageInfo info = paint_image.GetSkImageInfo();
++  // 带方向标签的图，像素次序与矩形所在的坐标系不同：保守地当作整幅。
++  if (!image->HasDefaultOrientation()) {
++    noise.mask = {gfx::Rect(info.width(), info.height())};
++  }
++  SkBitmap pixels;
++  if (!xiumbrowser_flat::Writable(info.colorType()) ||
++      !pixels.tryAllocPixels(info) ||
++      !paint_image.readPixels(info, pixels.getPixels(), pixels.rowBytes(), 0,
++                              0)) {
++    return image;
++  }
++  bool changed = false;
++  const SkPixmap pixmap = pixels.pixmap();
++  xiumbrowser_flat::ApplyWhole(seed, pixmap, noise,
++                               [&]() -> const SkPixmap& {
++                                 changed = true;
++                                 return pixmap;
++                               });
++  if (!changed) {
++    // 没有像素会动，原图就是答案：记下来，下次不必再读回。
++    image->SetXiumBrowserNoise(XiumBrowserNoise());
++    return image;
++  }
++  pixels.setImmutable();
++  scoped_refptr<StaticBitmapImage> noised =
++      UnacceleratedStaticBitmapImage::Create(
++          pixels.asImage(), image->Orientation(), image->GetHdrMetadata());
++  if (!noised) {
++    return image;
++  }
++  noised->SetOriginClean(image->OriginClean());
++  noised->SetXiumBrowserNoise(XiumBrowserNoise());
++  image->xiumbrowser_noised_ = noised;
++  return noised;
++}
++
+ Vector<uint8_t> StaticBitmapImage::CopyImageData(const SkImageInfo& info,
+                                                  bool apply_orientation) {
+   if (info.isEmpty())
+diff --git a/third_party/blink/renderer/platform/graphics/static_bitmap_image.h b/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
+index 7070c4d79b..273d8df5fe 100644
+--- a/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
++++ b/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
+@@ -5,6 +5,8 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_STATIC_BITMAP_IMAGE_H_
+ #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_STATIC_BITMAP_IMAGE_H_
+ 
++#include <optional>
++
+ #include "base/byte_size.h"
+ #include "base/notreached.h"
+ #include "components/viz/common/resources/shared_image_format_utils.h"
+@@ -12,6 +14,7 @@
+ #include "gpu/command_buffer/common/shared_image_usage.h"
+ #include "third_party/angle/include/GLES2/gl2.h"
+ #include "third_party/blink/renderer/platform/graphics/image.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
+ #include "third_party/blink/renderer/platform/wtf/casting.h"
+ #include "third_party/skia/include/core/SkRefCnt.h"
+ #include "ui/gfx/hdr_metadata.h"
+@@ -96,6 +99,22 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
+   bool OriginClean() const { return is_origin_clean_; }
+   void SetOriginClean(bool flag) { is_origin_clean_ = flag; }
+ 
++  // XiumBrowser：这幅图尚未施加的噪声，由画布或 ImageBitmap 的来源填上，跟着图像走过
++  // createImageBitmap、transferToImageBitmap、bitmaprenderer 与 worker 之间的转移。
++  // 没有值 = 来源不明（视频帧等）；有值且 Exact() = 每台机器上都逐字节相同。
++  // 只在配置了画布种子时才会有值。
++  const std::optional<XiumBrowserNoise>& PendingXiumBrowserNoise() const {
++    return xiumbrowser_noise_;
++  }
++  void SetXiumBrowserNoise(std::optional<XiumBrowserNoise> noise);
++
++  // 把 `image` 欠着的噪声落到像素上，返回一幅 Exact() 的图；没有欠账时原样返回。
++  // 凡是把画布像素交给页面能读回的地方（纹理上传、VideoFrame.copyTo、结构化克隆），
++  // 都应当经过这里，读到的才与 getImageData / readPixels 是同一幅画。
++  // 需要从 GPU 读回，所以只在真有像素可能变动时才做。
++  static scoped_refptr<StaticBitmapImage> XiumBrowserNoised(
++      scoped_refptr<StaticBitmapImage> image);
++
+   // StaticBitmapImage needs to store the orientation of the image itself,
+   // because the underlying representations do not. If the bitmap represents
+   // a non-default orientation it must be explicitly given in the constructor.
+@@ -144,6 +163,10 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
+   // AcceleratedStaticBitmapImage. To change this property, the call site would
+   // have to call SetOriginClean().
+   bool is_origin_clean_ = true;
++
++  std::optional<XiumBrowserNoise> xiumbrowser_noise_;
++  // XiumBrowserNoised() 的结果。同一幅图常被反复画或上传，每次都读回一遍太贵。
++  scoped_refptr<StaticBitmapImage> xiumbrowser_noised_;
+ };
+ 
+ template <>
 diff --git a/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h b/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h
 new file mode 100644
-index 0000000000..2fa8e6c7ed
+index 0000000000..b81bda1607
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,704 @@
 +// Copyright 2026 The Fury Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -734,14 +1903,23 @@ index 0000000000..2fa8e6c7ed
 +#include <array>
 +#include <cstddef>
 +#include <cstdint>
++#include <cstring>
 +#include <utility>
 +
++#include "base/check_op.h"
 +#include "base/compiler_specific.h"
 +#include "base/containers/span.h"
++#include "base/functional/function_ref.h"
++#include "base/numerics/safe_conversions.h"
++#include "third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h"
 +#include "third_party/blink/renderer/platform/wtf/vector.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkColor.h"
 +#include "third_party/skia/include/core/SkImageInfo.h"
 +#include "third_party/skia/include/core/SkPixmap.h"
 +#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/skia_span_util.h"
 +
 +// Canvas noise that looks like a different rasteriser, not like noise.
 +//
@@ -776,10 +1954,10 @@ index 0000000000..2fa8e6c7ed
 +// alone (measured on the Windows build box, 29.09.2026). Coverage at the
 +// edges is what differs between GPUs there, so that is all WebGL moves.
 +//
-+// Pixels are PREMULTIPLIED here, on every path. getImageData noises a
++// Pixels are PREMULTIPLIED here, on every path. getImageData decides on a
 +// premultiplied copy, NoiseForEncoder below does the same for what toDataURL
 +// and toBlob are about to encode, whichever way those pixels arrived, and
-+// WriteNoised puts back only the pixels the noise moved, so all three agree
++// WriteMoved touches only the pixels the noise moved, so all three agree
 +// byte for byte. Coordinates are absolute
 +// canvas coordinates; a neighbour outside the canvas is not considered, so a
 +// partial read decides every pixel as a whole-canvas read does.
@@ -801,8 +1979,8 @@ index 0000000000..2fa8e6c7ed
 +// when the noise followed (x, y) (10.12.2026, its "Graphics Integrity" said
 +// suspicious). The same goes for a tile drawn twice in different places.
 +//
-+// `mask`, when not empty, limits the noise to those canvas rectangles: the
-+// places something platform-dependent was drawn (CanvasRenderingContextHost::
++// XiumBrowserNoise::mask limits the noise to the places something
++// platform-dependent was drawn (CanvasRenderingContextHost::
 +// XiumBrowserNoteDraw). A canvas with one line of text and a field of exact solid
 +// cells beside it reads back the cells untouched, as on every machine.
 +namespace xiumbrowser_flat {
@@ -853,192 +2031,534 @@ index 0000000000..2fa8e6c7ed
 +  return ClearOfTheMiddle(c, a) && Premul(Unpremul(c, a), a) == c;
 +}
 +
-+// `original` and `noised` are the same premultiplied 4-byte pixels covering
-+// the canvas rectangle [ox, ox+ow) x [oy, oy+oh), `row_bytes` apart. Pixels
-+// inside [nx, nx+nw) x [ny, ny+nh) are noised in `noised`; the rest of the
-+// rectangle is the margin a partial read supplies for its neighbours. The
-+// canvas is [0, cw) x [0, ch). `bgra` says where red and blue sit.
-+inline void ApplyEdgeNoise(uint64_t seed,
-+                           base::span<const uint8_t> original,
-+                           base::span<uint8_t> noised,
-+                           size_t row_bytes,
-+                           int ox,
-+                           int oy,
-+                           int ow,
-+                           int oh,
-+                           int nx,
-+                           int ny,
-+                           int nw,
-+                           int nh,
-+                           int cw,
-+                           int ch,
-+                           bool bgra,
-+                           bool opaque_blends = true,
-+                           base::span<const gfx::Rect> mask = {}) {
-+  auto usable = [&](int x, int y) {
-+    return x >= 0 && y >= 0 && x < cw && y < ch && x >= ox && y >= oy &&
-+           x < ox + ow && y < oy + oh;
-+  };
-+  auto at = [&](int x, int y) -> size_t {
-+    return static_cast<size_t>(y - oy) * row_bytes +
-+           static_cast<size_t>(x - ox) * 4;
-+  };
-+  auto equal = [&](size_t a, size_t b) {
-+    return original[a] == original[b] && original[a + 1] == original[b + 1] &&
-+           original[a + 2] == original[b + 2] &&
-+           original[a + 3] == original[b + 3];
-+  };
-+  // Red, green, blue, alpha whatever the byte order: toDataURL's pixels are
-+  // BGRA on macOS and getImageData's RGBA, and a key read in memory order
-+  // noised the same pixel two ways (verify-0030, 10.12.2026).
-+  auto pixel = [&](size_t a) -> uint64_t {
-+    const size_t r = bgra ? a + 2 : a;
-+    const size_t b = bgra ? a : a + 2;
-+    return static_cast<uint64_t>(original[r]) |
-+           static_cast<uint64_t>(original[a + 1]) << 8 |
-+           static_cast<uint64_t>(original[b]) << 16 |
-+           static_cast<uint64_t>(original[a + 3]) << 24;
-+  };
-+  auto masked_in = [&](int x, int y) {
-+    if (mask.empty()) {
-+      return true;
++// premultipliedAlpha: false 的画布有两种读法：readPixels 与 toDataURL 拿到没乘过 alpha 的
++// 原色，只改 alpha；drawImage 拿到乘过的，看不见原色。要两边仍是同一幅画，凡是乘出
++// `was` 的原色，在新的 alpha 下都得乘出 `now`。只要有一个不成立，两条路径就都不动它。
++inline bool KeepsColour(int was, int now, int alpha, int a2) {
++  for (int c = Unpremul(was, alpha); c >= 0 && Premul(c, alpha) == was; --c) {
++    if (Premul(c, a2) != now) {
++      return false;
 +    }
-+    for (const gfx::Rect& r : mask) {
-+      if (r.Contains(x, y)) {
-+        return true;
-+      }
++  }
++  for (int c = Unpremul(was, alpha) + 1;
++       c <= 255 && Premul(c, alpha) == was; ++c) {
++    if (Premul(c, a2) != now) {
++      return false;
 +    }
-+    return false;
++  }
++  return true;
++}
++
++// 预乘空间里的一个像素。
++struct Pixel {
++  uint8_t r = 0;
++  uint8_t g = 0;
++  uint8_t b = 0;
++  uint8_t a = 0;
++
++  bool operator==(const Pixel&) const = default;
++};
++
++// 一个像素该变成什么：只取决于种子、它自己的值与规则，与位置和邻居都无关。不动时返回
++// 原值。邻居方面的条件由 ForEachMoved 检查。
++inline Pixel Moved(uint64_t seed,
++                   const Pixel& was,
++                   const blink::XiumBrowserNoise& noise) {
++  const int alpha = was.a;
++  // 红绿蓝 alpha 的固定次序，与内存布局无关：toDataURL 在 macOS 上拿到的是 BGRA，
++  // getImageData 是 RGBA，按内存次序取键会把同一个像素动成两种样子。
++  const uint64_t key =
++      alpha == 255 ? static_cast<uint64_t>(was.r) |
++                         static_cast<uint64_t>(was.g) << 8 |
++                         static_cast<uint64_t>(was.b) << 16 |
++                         static_cast<uint64_t>(was.a) << 24
++                   : (uint64_t{1} << 32) | static_cast<uint64_t>(alpha);
++  const uint64_t h = Mix(seed ^ key);
++  if (h & 1) {
++    return was;
++  }
++  Pixel now = was;
++  if (alpha == 255) {
++    const std::array<uint8_t*, 3> channels = {&now.r, &now.g, &now.b};
++    uint8_t& c = *channels[(h >> 3) % 3];
++    c = ((h >> 5) & 1) ? (c < 255 ? c + 1 : c - 1) : (c > 0 ? c - 1 : c + 1);
++    return now;
++  }
++  // 颜色大于 alpha 的“预乘”像素没有对应的覆盖率：着色器直接写出了没乘过 alpha 的
++  // 颜色，它是页面算好的精确值，收到 alpha 以内就把颜色改了。
++  if (was.r > alpha || was.g > alpha || was.b > alpha) {
++    return was;
++  }
++  // Coverage, one step, and the SAME colour at the new coverage: the
++  // premultiplied channels scale with alpha, as they would out of a
++  // rasteriser that covered this pixel a little more or less.
++  //
++  // The first version only clamped RGB to the new alpha, which keeps
++  // the premultiplied numbers and so changes the colour: getImageData
++  // unpremultiplies, and a pixel at alpha 70 moved 2-4 levels off the
++  // fill colour, one at alpha 1 -> 2 moved 127. verify-0030 caught it on
++  // the first macOS 155 build (30.09.2026); no Windows run had executed
++  // that script.
++  const int a2 = std::clamp((h & 2) ? alpha + 1 : alpha - 1, 1, 254);
++  auto scale = [&](int c) {
++    return static_cast<uint8_t>(
++        std::min((c * a2 + alpha / 2) / alpha, a2));
 +  };
-+  static constexpr std::array<std::pair<int, int>, 4> kNeighbours = {
-+      {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
-+  for (int y = ny; y < ny + nh; ++y) {
-+    for (int x = nx; x < nx + nw; ++x) {
-+      if (!usable(x, y) || !masked_in(x, y)) {
-+        continue;
-+      }
-+      const size_t p = at(x, y);
-+      if (p + 3 >= original.size() || p + 3 >= noised.size()) {
-+        continue;
-+      }
-+      const uint8_t alpha = original[p + 3];
-+      if (alpha == 0) {
-+        continue;
-+      }
-+      bool all_equal = true;
-+      bool none_equal = true;
-+      bool all_opaque = true;
-+      for (const auto& d : kNeighbours) {
-+        const int qx = x + d.first;
-+        const int qy = y + d.second;
-+        if (!usable(qx, qy)) {
-+          continue;
-+        }
-+        const size_t q = at(qx, qy);
-+        if (q + 3 >= original.size()) {
-+          continue;
-+        }
-+        const bool same = equal(p, q);
-+        all_equal = all_equal && same;
-+        none_equal = none_equal && !same;
-+        all_opaque = all_opaque && original[q + 3] == 255;
-+      }
-+      if (all_equal) {
-+        continue;
-+      }
-+      const uint64_t key =
-+          alpha == 255 ? pixel(p) : (uint64_t{1} << 32) | alpha;
-+      const uint64_t h = Mix(seed ^ key);
-+      if (h & 1) {
-+        continue;
-+      }
-+      if (alpha < 255) {
-+        if (!none_equal) {
-+          continue;
-+        }
-+        // Coverage, one step, and the SAME colour at the new coverage: the
-+        // premultiplied channels scale with alpha, as they would out of a
-+        // rasteriser that covered this pixel a little more or less.
-+        //
-+        // The first version only clamped RGB to the new alpha, which keeps
-+        // the premultiplied numbers and so changes the colour: getImageData
-+        // unpremultiplies, and a pixel at alpha 70 moved 2-4 levels off the
-+        // fill colour, one at alpha 1 -> 2 moved 127. verify-0030 caught it on
-+        // the first macOS 155 build (30.09.2026); no Windows run had executed
-+        // that script.
-+        const int next = (h & 2) ? alpha + 1 : alpha - 1;
-+        const int a2 = next < 1 ? 1 : next > 254 ? 254 : next;
-+        noised[p + 3] = static_cast<uint8_t>(a2);
-+        for (size_t c = 0; c < 3; ++c) {
-+          const int scaled = (original[p + c] * a2 + alpha / 2) / alpha;
-+          noised[p + c] = static_cast<uint8_t>(scaled > a2 ? a2 : scaled);
-+        }
-+        if (!RoundTrips(noised[p], a2) || !RoundTrips(noised[p + 1], a2) ||
-+            !RoundTrips(noised[p + 2], a2)) {
-+          for (size_t c = 0; c < 4; ++c) {
-+            noised[p + c] = original[p + c];
-+          }
-+        }
-+      } else if (opaque_blends && none_equal && all_opaque) {
-+        const size_t colour = (h >> 3) % 3;
-+        const size_t channel = (bgra && colour != 1) ? 2 - colour : colour;
-+        uint8_t& v = noised[p + channel];
-+        v = ((h >> 5) & 1) ? (v < 255 ? v + 1 : v - 1) : (v > 0 ? v - 1 : v + 1);
-+      }
-+    }
++  now = Pixel{.r = scale(was.r),
++              .g = scale(was.g),
++              .b = scale(was.b),
++              .a = static_cast<uint8_t>(a2)};
++  if (a2 == alpha || !RoundTrips(now.r, a2) || !RoundTrips(now.g, a2) ||
++      !RoundTrips(now.b, a2)) {
++    return was;
++  }
++  if (noise.straight &&
++      (!KeepsColour(was.r, now.r, alpha, a2) ||
++       !KeepsColour(was.g, now.g, alpha, a2) ||
++       !KeepsColour(was.b, now.b, alpha, a2))) {
++    return was;
++  }
++  return now;
++}
++
++// 决定 `want` 里哪些像素要动时需要读出的区域：want 与 mask 的交集外扩一圈邻居，
++// 裁到画布内。为空表示没有像素会动，调用方可以连读回都省掉。
++inline gfx::Rect ReadRect(const blink::XiumBrowserNoise& noise,
++                          const gfx::Rect& want,
++                          const gfx::Size& canvas) {
++  gfx::Rect all;
++  for (const gfx::Rect& r : noise.mask) {
++    gfx::Rect part = gfx::IntersectRects(r, want);
++    part.Intersect(gfx::Rect(canvas));
++    all.Union(part);
++  }
++  if (all.IsEmpty()) {
++    return all;
++  }
++  all.Outset(1);
++  all.Intersect(gfx::Rect(canvas));
++  return all;
++}
++
++// 一段像素与它某一侧的邻居逐个比较，结果累积进 `marks`（每个像素一项）：
++//   第 0 位：与到目前为止比过的每个邻居都不同，且不透明像素的这些邻居也都不透明；
++//   第 1 位：至少有一个邻居的 alpha 与它不同。
++//
++// 加噪的耗时页面量得出来，300x150 的 getImageData 曾是 Chrome 的十倍。这个循环扫过
++// 每一个像素，所以没有分支，并要求向量化：正式构建带着 PGO 剖面，剖面里没有我们的函数，
++// 编译器当它是冷代码，不说就生成逐个处理的指令，慢好几倍。
++[[gnu::hot]] inline void CompareWithNeighbours(const uint8_t* here,
++                                               const uint8_t* neighbour,
++                                               uint32_t* marks,
++                                               size_t count) {
++#pragma clang loop vectorize(enable) interleave(enable)
++  for (size_t i = 0; i < count; ++i) {
++    uint32_t v;
++    uint32_t q;
++    // SAFETY: 调用方保证三个指针各有 `count` 个像素可读写。
++    UNSAFE_BUFFERS(memcpy(&v, here + i * 4, 4));
++    UNSAFE_BUFFERS(memcpy(&q, neighbour + i * 4, 4));
++    const uint32_t differs = v != q ? 1u : 0u;
++    const uint32_t a = v >> 24;
++    const uint32_t b = q >> 24;
++    const uint32_t kept = (a != 255 ? 1u : 0u) | (b == 255 ? 1u : 0u);
++    const uint32_t edge = a != b ? 2u : 0u;
++    UNSAFE_BUFFERS(marks[i]) =
++        (UNSAFE_BUFFERS(marks[i]) & ((differs & kept) | 2u)) | edge;
 +  }
 +}
 +
-+// Writes into `dst` the pixels the noise moved, and nothing else. `original`
-+// and `noised` are premultiplied, `src_row_bytes` apart, and the pixel at
-+// (sx, sy) in them is the first of `dst`, which holds w x h pixels of the same
-+// 8-bit layout, `dst_row_bytes` apart, unpremultiplied when `dst_unpremul`.
++// 对 `want` 里每个该动的像素调用 moved(x, y, 原值, 新值)，坐标都是画布坐标。
 +//
-+// `dst` already holds what the browser itself read back, and every pixel the
-+// noise left alone has to stay exactly that. Converting the whole region from
-+// premultiplied ourselves did not: a flat rgba(102,102,102,0.4) fill is
++// 每个像素的回调推迟到下一行判断完之后，所以回调可以直接改 `pixels` 自己的内存：没有哪次
++// 判断会看到改过的邻居，也就不必为此另存一份。
++//
++// `pixels` 是画布矩形 `have` 的 8 位预乘像素。`have` 必须比 `want` 多出一圈
++// （画布边缘除外），这样 1x1 的读取与整幅读取对每个像素的判断相同；ReadRect()
++// 给出的就是这样的矩形。
++template <typename Fn>
++[[gnu::hot]] void ForEachMoved(uint64_t seed,
++                               base::span<const uint8_t> pixels,
++                               size_t row_bytes,
++                               bool bgra,
++                               const gfx::Rect& have,
++                               const gfx::Rect& want,
++                               const blink::XiumBrowserNoise& noise,
++                               Fn&& moved) {
++  const gfx::Rect target = gfx::IntersectRects(have, want);
++  // 1x1 的画布没有邻居可比。
++  if (target.IsEmpty() || noise.Exact() || have.size() == gfx::Size(1, 1)) {
++    return;
++  }
++  CHECK_GE(row_bytes, static_cast<size_t>(have.width()) * 4);
++  CHECK_GE(pixels.size(), row_bytes * static_cast<size_t>(have.height() - 1) +
++                              static_cast<size_t>(have.width()) * 4);
++
++  // 渐变里相同的颜色一再出现，而 Moved() 只看像素自己：记住算过的，省掉哈希与除法。
++  struct Known {
++    uint32_t value = 0;
++    // 要动为 1，不动为 0。
++    uint32_t moves = 0;
++    Pixel was;
++    Pixel now;
++  };
++  // 表按要看的像素多少取大小：页面逐像素读时，清一张大表比判断本身还贵。
++  const int known_bits =
++      target.size().Area64() > 4096 ? 12 : (target.size().Area64() > 64 ? 8 : 4);
++  blink::Vector<Known> known(1u << known_bits);
++  Known* const table = known.data();
++
++  struct Move {
++    int x = 0;
++    Pixel was;
++    Pixel now;
++  };
++  // 一行最多这么多个，多留一格：下面总是先写再决定要不要留下。
++  const auto width =
++      base::checked_cast<blink::wtf_size_t>(target.width()) + 1u;
++  blink::Vector<uint32_t> marks(width);
++  blink::Vector<Move> current(width);
++  blink::Vector<Move> previous(width);
++  size_t current_count = 0;
++  size_t previous_count = 0;
++  auto flush = [&](int y) {
++    for (const Move& m : base::span(previous).first(previous_count)) {
++      moved(m.x, y, m.was, m.now);
++    }
++  };
++
++  // [left, right) 这一段里要动的像素追加到 `current`。
++  auto scan = [&](int left, int right, int y) {
++    const size_t count = static_cast<size_t>(right - left);
++    // SAFETY: (left, y) 在 `have` 内，上面的 CHECK 保证整段都在 pixels 里；下面各次
++    // 比较只取 `have` 之内的邻居。
++    const uint8_t* here =
++        UNSAFE_BUFFERS(pixels.data() +
++                       static_cast<size_t>(y - have.y()) * row_bytes +
++                       static_cast<size_t>(left - have.x()) * 4);
++    uint32_t* mark = marks.data();
++    std::fill_n(mark, count, 1u);
++    const size_t first = left > have.x() ? 0 : 1;
++    const size_t last = right < have.right() ? count : count - 1;
++    if (first < count) {
++      UNSAFE_BUFFERS(CompareWithNeighbours(here + first * 4,
++                                           here + first * 4 - 4, mark + first,
++                                           count - first));
++    }
++    if (last > 0) {
++      UNSAFE_BUFFERS(CompareWithNeighbours(here, here + 4, mark, last));
++    }
++    if (y > have.y()) {
++      UNSAFE_BUFFERS(
++          CompareWithNeighbours(here, here - row_bytes, mark, count));
++    }
++    if (y + 1 < have.bottom()) {
++      UNSAFE_BUFFERS(
++          CompareWithNeighbours(here, here + row_bytes, mark, count));
++    }
++
++    // WebGL 半透明着色面的内部：四邻 alpha 全同，那是页面算出来的颜色渐变，不是
++    // 光栅化的边缘，任何机器上都没有覆盖率可言。所以它还要求第 1 位。
++    const uint32_t need = noise.opaque_blends ? 1u : 3u;
++    Move* out = current.data();
++    for (size_t i = 0; i < count; ++i) {
++      // 平的背景占了多数画布的绝大部分：四个一起看，都不要就一起跳过。
++      if (i + 4 <= count &&
++          !(UNSAFE_BUFFERS(mark[i] | mark[i + 1] | mark[i + 2] | mark[i + 3]) &
++            1)) {
++        i += 3;
++        continue;
++      }
++      if ((UNSAFE_BUFFERS(mark[i]) & need) != need) {
++        continue;
++      }
++      uint32_t v;
++      UNSAFE_BUFFERS(memcpy(&v, here + i * 4, 4));
++      const uint32_t alpha = v >> 24;
++      if (alpha == 0 || (alpha == 255 && !noise.opaque_blends)) {
++        continue;
++      }
++      Known& entry =
++          UNSAFE_BUFFERS(table[(v * 0x9e3779b1u) >> (32 - known_bits)]);
++      // 全透明像素到不了这里，所以 0 可以表示空位。
++      if (entry.value != v) {
++        const uint8_t low = v & 0xff;
++        const uint8_t high = (v >> 16) & 0xff;
++        entry.value = v;
++        entry.was = Pixel{.r = bgra ? high : low,
++                          .g = static_cast<uint8_t>((v >> 8) & 0xff),
++                          .b = bgra ? low : high,
++                          .a = static_cast<uint8_t>(alpha)};
++        entry.now = Moved(seed, entry.was, noise);
++        entry.moves = entry.now == entry.was ? 0 : 1;
++      }
++      // 动不动是哈希的一位，分支预测猜不中：总是写，只在要动时才往前走一格。
++      UNSAFE_BUFFERS(out[current_count]) =
++          Move{left + static_cast<int>(i), entry.was, entry.now};
++      current_count += entry.moves;
++    }
++  };
++
++  // 每行先把盖住它的矩形并成互不重叠的区间：矩形可能有几十个且相互重叠，逐像素去问
++  // “在不在某个矩形里”会让大画布的读回慢上几十倍。
++  blink::Vector<std::pair<int, int>, 16> runs;
++  for (int y = target.y(); y < target.bottom(); ++y) {
++    runs.clear();
++    for (const gfx::Rect& r : noise.mask) {
++      const int left = std::max(r.x(), target.x());
++      const int right = std::min(r.right(), target.right());
++      if (y >= r.y() && y < r.bottom() && left < right) {
++        runs.emplace_back(left, right);
++      }
++    }
++    std::sort(runs.begin(), runs.end());
++    int x = target.x();
++    for (const auto& [left, right] : runs) {
++      x = std::max(x, left);
++      if (x < right) {
++        scan(x, right, y);
++        x = right;
++      }
++    }
++    flush(y - 1);
++    std::swap(previous, current);
++    previous_count = current_count;
++    current_count = 0;
++  }
++  flush(target.bottom() - 1);
++}
++
++// 被动过的像素怎样写进目的像素。
++enum class Colour {
++  kPremul,    // 目的是预乘的。
++  kUnpremul,  // 目的是非预乘的，颜色由新的预乘值除出来。
++  kKeep,      // 目的本来就没乘过 alpha（straight），只动 alpha。
++};
++
++inline bool Writable(SkColorType type) {
++  return type == kRGBA_8888_SkColorType || type == kBGRA_8888_SkColorType ||
++         type == kRGBA_F16_SkColorType || type == kRGBA_F16Norm_SkColorType;
++}
++
++inline void WriteMoved(const SkPixmap& dst,
++                       int x,
++                       int y,
++                       const Pixel& was,
++                       const Pixel& now,
++                       Colour colour) {
++  if (dst.colorType() == kRGBA_8888_SkColorType ||
++      dst.colorType() == kBGRA_8888_SkColorType) {
++    const bool bgra = dst.colorType() == kBGRA_8888_SkColorType;
++    const bool divide = colour == Colour::kUnpremul && now.a < 255;
++    auto out = [&](uint8_t c) {
++      return divide ? static_cast<uint8_t>(Unpremul(c, now.a)) : c;
++    };
++    // SAFETY: 调用方保证 (x, y) 在 dst 内。
++    uint8_t* d = static_cast<uint8_t*>(dst.writable_addr(x, y));
++    if (colour != Colour::kKeep || now.a == 255) {
++      UNSAFE_BUFFERS(d[bgra ? 2 : 0]) = out(now.r);
++      UNSAFE_BUFFERS(d[1]) = out(now.g);
++      UNSAFE_BUFFERS(d[bgra ? 0 : 2]) = out(now.b);
++    }
++    UNSAFE_BUFFERS(d[3]) = now.a;
++    return;
++  }
++  // 16 位浮点。噪声是在 8 位副本上决定的，这里保证量化回 8 位后与 8 位读回相同：
++  // 不透明像素按同样的档数平移，保住浮点里多出来的小数；半透明像素取新的颜色比值。
++  SkColor4f c = dst.getColor4f(x, y);
++  auto shift = [](float value, int from, int to) {
++    const float next = value + (to - from) / 255.0f;
++    return value < 0 || value > 1 ? to / 255.0f : next;
++  };
++  if (now.a == 255) {
++    c.fR = shift(c.fR, was.r, now.r);
++    c.fG = shift(c.fG, was.g, now.g);
++    c.fB = shift(c.fB, was.b, now.b);
++  } else {
++    c.fR = static_cast<float>(now.r) / now.a;
++    c.fG = static_cast<float>(now.g) / now.a;
++    c.fB = static_cast<float>(now.b) / now.a;
++    c.fA = shift(c.fA, was.a, now.a);
++  }
++  // erase() 把颜色当 sRGB 换算到目的色彩空间，而 c 已经在目的空间里：去掉标签再写。
++  const SkIRect one = SkIRect::MakeXYWH(x, y, 1, 1);
++  SkPixmap(dst.info().makeColorSpace(nullptr), dst.writable_addr(),
++           dst.rowBytes())
++      .erase(c, &one);
++}
++
++inline Colour ColourFor(const SkPixmap& dst,
++                        const blink::XiumBrowserNoise& noise) {
++  if (dst.alphaType() != kUnpremul_SkAlphaType) {
++    return Colour::kPremul;
++  }
++  return noise.straight ? Colour::kKeep : Colour::kUnpremul;
++}
++
++// `src` 里 `area` 那块的 8 位预乘像素，一切判断都在它上面做，所以各条读取路径给出同一个
++// 答案，不管各自的目的格式是什么。
++//
++// 本来就是预乘的 8 位像素直接用；非预乘但只有全透明与全不透明像素时两种写法字节相同，
++// 也直接用。只有真的需要换算时才分配 `storage`。失败返回空。
++[[gnu::hot]] inline SkPixmap DecideFrom(const SkPixmap& src,
++                           const gfx::Rect& area,
++                           SkBitmap& storage) {
++  SkPixmap part;
++  if (!src.extractSubset(&part, gfx::RectToSkIRect(area))) {
++    return {};
++  }
++  if (part.colorType() == kRGBA_8888_SkColorType ||
++      part.colorType() == kBGRA_8888_SkColorType) {
++    bool same = part.alphaType() != kUnpremul_SkAlphaType;
++    if (!same) {
++      same = true;
++      for (int y = 0; y < part.height() && same; ++y) {
++        // SAFETY: 第 y 行有 width() 个像素。
++        const auto row = UNSAFE_BUFFERS(base::span(
++            part.addr32(0, y), static_cast<size_t>(part.width())));
++        uint32_t other = 0;
++#pragma clang loop vectorize(enable) interleave(enable)
++        for (uint32_t v : row) {
++          other |= static_cast<uint32_t>(((v >> 24) != 255) & (v != 0));
++        }
++        same = other == 0;
++      }
++    }
++    if (same) {
++      return part;
++    }
++  }
++  if (!storage.tryAllocPixels(SkImageInfo::Make(
++          area.width(), area.height(), kRGBA_8888_SkColorType,
++          kPremul_SkAlphaType, src.info().refColorSpace())) ||
++      !part.readPixels(storage.pixmap())) {
++    return {};
++  }
++  return storage.pixmap();
++}
++
++// 给一幅像素加噪，它的左上角在画布的 `origin`，大小是 `size`。`decide` 是画布矩形 `have`
++// 的 8 位预乘像素。第一次真要写时才调用 `dst` 取目的地，没有像素会动就什么都不拷贝。
++// 目的地可以与 `decide` 是同一块内存。
++//
++// 没被噪声动过的像素一个字节都不碰。Converting the whole region from
++// premultiplied ourselves did not keep that: a flat rgba(102,102,102,0.4) fill is
 +// premultiplied 41 at alpha 102, exactly between 102 and 103 unpremultiplied,
 +// and Chrome reads 103 where Skia's conversion on the CPU gives 102. Every
 +// half-transparent pixel of a noised canvas moved (7103 of 7200 in
 +// verify-0030's veil scene, core 158, 26.11.2026).
-+inline void WriteNoised(base::span<const uint8_t> original,
-+                        base::span<const uint8_t> noised,
-+                        size_t src_row_bytes,
-+                        int sx,
-+                        int sy,
-+                        int w,
-+                        int h,
-+                        uint8_t* dst,
-+                        size_t dst_row_bytes,
-+                        bool dst_unpremul) {
-+  for (int y = 0; y < h; ++y) {
-+    for (int x = 0; x < w; ++x) {
-+      const size_t s = static_cast<size_t>(sy + y) * src_row_bytes +
-+                       static_cast<size_t>(sx + x) * 4;
-+      if (s + 3 >= original.size() || s + 3 >= noised.size()) {
-+        continue;
++inline void Apply(uint64_t seed,
++                  const SkPixmap& decide,
++                  const gfx::Rect& have,
++                  const gfx::Rect& want,
++                  const blink::XiumBrowserNoise& noise,
++                  base::FunctionRef<const SkPixmap&()> dst) {
++  if (!decide.addr()) {
++    return;
++  }
++  ForEachMoved(seed, gfx::SkPixmapToSpan(decide), decide.rowBytes(),
++               decide.colorType() == kBGRA_8888_SkColorType, have, want, noise,
++               [&](int x, int y, const Pixel& was, const Pixel& now) {
++                 const SkPixmap& out = dst();
++                 WriteMoved(out, x - want.x(), y - want.y(), was, now,
++                            ColourFor(out, noise));
++               });
++}
++
++// 给一整幅图加噪（左上角即画布原点）。判断依据是 `src`：它若是预乘的就按原字节判断，这样
++// 颜色大于 alpha 的像素还认得出来。
++inline void ApplyWhole(uint64_t seed,
++                       const SkPixmap& src,
++                       const blink::XiumBrowserNoise& noise,
++                       base::FunctionRef<const SkPixmap&()> dst) {
++  if (!Writable(src.colorType())) {
++    return;
++  }
++  // 16 位浮点的 WebGL 缓冲区不能用 8 位的 readPixels 读，没有可以对照的加噪值，
++  // 改了导出的图反而与页面读到的浮点值矛盾。
++  if (!noise.opaque_blends && src.colorType() != kRGBA_8888_SkColorType &&
++      src.colorType() != kBGRA_8888_SkColorType) {
++    return;
++  }
++  const gfx::Size size(src.width(), src.height());
++  const gfx::Rect have = ReadRect(noise, gfx::Rect(size), size);
++  if (have.IsEmpty()) {
++    return;
++  }
++  SkBitmap storage;
++  Apply(seed, DecideFrom(src, have, storage), have, gfx::Rect(size), noise,
++        dst);
++}
++
++// 非预乘像素里有没有可能是截平出来的：半透明而某个颜色到顶。没有的话，乘回 alpha 就是
++// 原来的预乘值，不必为 NoiseForEncoder 的 `raw` 再从 GPU 读一遍。
++inline bool MayBeClipped(const SkPixmap& src) {
++  if (src.colorType() != kRGBA_8888_SkColorType &&
++      src.colorType() != kBGRA_8888_SkColorType) {
++    return true;
++  }
++  for (int y = 0; y < src.height(); ++y) {
++    // SAFETY: 第 y 行有 width() 个像素。
++    const auto row = UNSAFE_BUFFERS(
++        base::span(src.addr32(0, y), static_cast<size_t>(src.width())));
++    uint32_t clipped = 0;
++#pragma clang loop vectorize(enable) interleave(enable)
++    for (uint32_t v : row) {
++      const uint32_t a = v >> 24;
++      const bool full = ((v & 0xff) == 0xff) | ((v & 0xff00) == 0xff00) |
++                        ((v & 0xff0000) == 0xff0000);
++      clipped |= static_cast<uint32_t>(full & (a != 0) & (a != 255));
++    }
++    if (clipped) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Apply() 的另一种写法：`dst` 与画布不在同一个色彩空间，getImageData({colorSpace}) 会这样。
++// 判断仍在画布自己的空间里做（`decide`），否则同一个像素按两种空间读会动成两种样子；动过
++// 的像素连同噪声一起换算过去，没动过的一个字节都不碰。
++inline void ApplyConverted(uint64_t seed,
++                           const SkPixmap& decide,
++                           const gfx::Rect& have,
++                           const gfx::Rect& want,
++                           const blink::XiumBrowserNoise& noise,
++                           const SkPixmap& dst) {
++  SkBitmap moved;
++  if (!decide.addr() ||
++      !moved.tryAllocPixels(SkImageInfo::Make(
++          want.width(), want.height(), kRGBA_8888_SkColorType,
++          kUnpremul_SkAlphaType, decide.info().refColorSpace()))) {
++    return;
++  }
++  moved.eraseColor(SK_ColorTRANSPARENT);
++  const SkPixmap moved_pixels = moved.pixmap();
++  bool any = false;
++  Apply(seed, decide, have, want, noise, [&]() -> const SkPixmap& {
++    any = true;
++    return moved_pixels;
++  });
++  SkBitmap converted;
++  if (!any || !converted.tryAllocPixels(dst.info()) ||
++      !moved_pixels.readPixels(converted.pixmap())) {
++    return;
++  }
++  const size_t size = static_cast<size_t>(dst.info().bytesPerPixel());
++  for (int y = 0; y < want.height(); ++y) {
++    for (int x = 0; x < want.width(); ++x) {
++      // 动过的像素 alpha 至少是 1。
++      if (*moved_pixels.addr32(x, y) >> 24) {
++        // SAFETY: (x, y) 在三幅同样大小的图内，每个像素 `size` 字节。
++        UNSAFE_BUFFERS(
++            memcpy(dst.writable_addr(x, y), converted.getAddr(x, y), size));
 +      }
-+      if (original[s] == noised[s] && original[s + 1] == noised[s + 1] &&
-+          original[s + 2] == noised[s + 2] &&
-+          original[s + 3] == noised[s + 3]) {
-+        continue;
-+      }
-+      // SAFETY: (x, y) lies inside the w x h pixels `dst` holds.
-+      uint8_t* d = UNSAFE_BUFFERS(dst + static_cast<size_t>(y) * dst_row_bytes +
-+                                  static_cast<size_t>(x) * 4);
-+      const int a = noised[s + 3];
-+      for (size_t c = 0; c < 3; ++c) {
-+        UNSAFE_BUFFERS(d[c]) = static_cast<uint8_t>(
-+            dst_unpremul && a < 255 ? Unpremul(noised[s + c], a) : noised[s + c]);
-+      }
-+      UNSAFE_BUFFERS(d[3]) = static_cast<uint8_t>(a);
 +    }
 +  }
 +}
 +
 +// Noises the pixels an encoder is about to read, into `out`, in the encoder's
-+// own format. False, with nothing written, when there is nothing to noise in
-+// them (not 8-bit RGBA or BGRA).
++// own format. False, with nothing written, when there is nothing to noise.
 +//
 +// The encoder's pixels may be unpremultiplied: ImageDataBuffer converts them
 +// before encoding and CanvasAsyncBlobCreator leaves it to the encoder, and
@@ -1046,124 +2566,82 @@ index 0000000000..2fa8e6c7ed
 +// unpremultiplied numbers as if they were premultiplied clamped each channel
 +// to alpha, and a PNG's half-transparent pixels came out a different colour
 +// from getImageData's -- (0, 106, 149, 12) there and (0, 21, 21, 12) in the
-+// PNG, on core 157 (measured 26.11.2026). So: a premultiplied copy to decide
-+// and noise in, and WriteNoised to put the moved pixels into a copy of the
-+// encoder's own.
++// PNG, on core 157 (measured 26.11.2026). So the pixmap's own alpha type is
++// asked, never assumed.
++//
++// `raw`：转换之前的预乘像素，WebGL 用。转成非预乘会把颜色大于 alpha 的像素截平，
++// 从转换后的像素里分不出“真的是白色边缘”和“着色器没预乘”，而 readPixels 分得出。
 +inline bool NoiseForEncoder(uint64_t seed,
 +                            const SkPixmap& src,
 +                            blink::Vector<uint8_t>& out,
-+                            base::span<const gfx::Rect> mask = {}) {
-+  const SkColorType type = src.colorType();
-+  if (!src.addr() || src.rowBytes() == 0 || src.width() <= 0 ||
-+      src.height() <= 0 ||
-+      (type != kBGRA_8888_SkColorType && type != kRGBA_8888_SkColorType)) {
++                            const blink::XiumBrowserNoise& noise,
++                            const SkPixmap* raw = nullptr) {
++  if (!src.addr() || src.width() <= 0 || src.height() <= 0 ||
++      !Writable(src.colorType())) {
 +    return false;
 +  }
-+  const size_t row_bytes = src.rowBytes();
-+  const size_t total = row_bytes * static_cast<size_t>(src.height());
-+  const bool unpremul = src.alphaType() == kUnpremul_SkAlphaType;
-+  const SkImageInfo premul =
-+      unpremul ? src.info().makeAlphaType(kPremul_SkAlphaType) : src.info();
-+  blink::Vector<uint8_t> original(static_cast<blink::wtf_size_t>(total));
-+  SkPixmap original_pixmap(premul, original.data(), row_bytes);
-+  if (!src.readPixels(original_pixmap)) {
-+    return false;
-+  }
-+  blink::Vector<uint8_t> noised = original;
-+  ApplyEdgeNoise(seed, base::span(original), base::span(noised), row_bytes, 0,
-+                 0, src.width(), src.height(), 0, 0, src.width(), src.height(),
-+                 src.width(), src.height(), type == kBGRA_8888_SkColorType,
-+                 /*opaque_blends=*/true, mask);
-+  out.resize(static_cast<blink::wtf_size_t>(total));
-+  // SAFETY: `src` holds `total` bytes, rowBytes() apart for height() rows.
-+  UNSAFE_BUFFERS(std::copy(static_cast<const uint8_t*>(src.addr()),
-+                           static_cast<const uint8_t*>(src.addr()) + total,
-+                           out.data()));
-+  WriteNoised(base::span(original), base::span(noised), row_bytes, 0, 0,
-+              src.width(), src.height(), out.data(), row_bytes, unpremul);
-+  return true;
++  SkPixmap copy;
++  ApplyWhole(seed, raw ? *raw : src, noise, [&]() -> const SkPixmap& {
++    if (!copy.addr()) {
++      base::span<const uint8_t> bytes = gfx::SkPixmapToSpan(src);
++      out.resize(base::checked_cast<blink::wtf_size_t>(bytes.size()));
++      base::span(out).copy_from(bytes);
++      copy.reset(src.info(), out.data(), src.rowBytes());
++    }
++    return copy;
++  });
++  return copy.addr() != nullptr;
 +}
 +
 +}  // namespace xiumbrowser_flat
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_FLAT_H_
-diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
-index 8f1c0282af..0dea0ca184 100644
---- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
-+++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
-@@ -32,6 +32,9 @@
- 
- #include "third_party/blink/renderer/platform/graphics/image_data_buffer.h"
- 
-+#include "components/xiumbrowser/xiumbrowser_noise.h"
-+#include "third_party/blink/renderer/platform/graphics/xiumbrowser_flat.h"
+diff --git a/third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h b/third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h
+new file mode 100644
+index 0000000000..ddbeab3d87
+--- /dev/null
++++ b/third_party/blink/renderer/platform/graphics/xiumbrowser_noise_spec.h
+@@ -0,0 +1,43 @@
++// Copyright 2026 The Fury Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
 +
- #include "base/compiler_specific.h"
- #include "base/logging.h"
- #include "base/memory/ptr_util.h"
-@@ -131,6 +134,31 @@ std::unique_ptr<ImageDataBuffer> ImageDataBuffer::Create(
-   return buffer;
- }
- 
-+// Called by toDataURL() when the canvas wants noise — see
-+// CanvasRenderingContextHost::XiumBrowserWantsCanvasNoise. It used to run inside
-+// Create() for every caller, which also noised video snapshots and the
-+// accessibility and inspector paths, and gave the canvas no say. toBlob() and
-+// convertToBlob() noise their source pixels once in CanvasAsyncBlobCreator,
-+// because their progressive encoder never passes through here.
-+// getImageData() is perturbed separately but by the SAME function on the same
-+// absolute coordinates, so all of them agree — a site that compares a pixel
-+// from getImageData against the decoded PNG sees no contradiction.
-+void ImageDataBuffer::ApplyXiumBrowserNoise(const Vector<gfx::Rect>& mask) {
-+  uint64_t seed = 0;
-+  if (!xiumbrowser::GetCanvasNoiseSeed(&seed)) {
-+    return;
-+  }
-+  // See xiumbrowser_flat.h for what is noised and why, and for why the alpha type of
-+  // this pixmap is asked and not assumed.
-+  if (!is_valid_ ||
-+      !xiumbrowser_flat::NoiseForEncoder(seed, pixmap_, xiumbrowser_noised_pixels_,
-+                                  base::span(mask))) {
-+    return;
-+  }
-+  pixmap_.reset(pixmap_.info(), xiumbrowser_noised_pixels_.data(),
-+                pixmap_.rowBytes());
-+}
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_NOISE_SPEC_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_NOISE_SPEC_H_
 +
- std::unique_ptr<ImageDataBuffer> ImageDataBuffer::Create(
-     const SkPixmap& pixmap,
-     const gfx::HDRMetadata& hdr_metadata) {
-diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.h b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
-index 8bcc28380b..024786f93c 100644
---- a/third_party/blink/renderer/platform/graphics/image_data_buffer.h
-+++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
-@@ -38,6 +38,7 @@
- #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
- #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
- #include "third_party/blink/renderer/platform/wtf/vector.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
 +#include "ui/gfx/geometry/rect.h"
- #include "third_party/skia/include/core/SkPixmap.h"
- #include "third_party/skia/include/core/SkRefCnt.h"
- #include "ui/gfx/hdr_metadata.h"
-@@ -54,6 +55,13 @@ class PLATFORM_EXPORT ImageDataBuffer {
-       const SkPixmap&,
-       const gfx::HDRMetadata& hdr_metadata = gfx::HDRMetadata());
- 
-+  // Applies the configured canvas noise to an owned copy, and repoints
-+  // pixmap_ at it. Doing it in place would mutate the live canvas and make the
-+  // perturbation cumulative — the second toDataURL() would then differ from the
-+  // first, which is worse than not perturbing at all.
-+  // `mask`: the canvas rectangles to noise, see xiumbrowser_flat.h.
-+  void ApplyXiumBrowserNoise(const Vector<gfx::Rect>& mask);
 +
-   String ToDataURL(const ImageEncodingMimeType mime_type,
-                    const double& quality) const;
-   bool EncodeImage(const ImageEncodingMimeType mime_type,
-@@ -71,6 +79,7 @@ class PLATFORM_EXPORT ImageDataBuffer {
-   sk_sp<SkImage> retained_image_;
-   SkPixmap pixmap_;
-   gfx::HDRMetadata hdr_metadata_;
-+  Vector<uint8_t> xiumbrowser_noised_pixels_;
-   bool is_valid_ = false;
- };
- 
++namespace blink {
++
++// 一幅图里哪些像素是“由机器决定的”，以及读回时该按哪种规则加噪。
++//
++// 画布自己知道答案（CanvasRenderingContextHost::XiumBrowserNoise），但像素会离开
++// 画布：createImageBitmap、transferToImageBitmap、VideoFrame、texImage2D、
++// bitmaprenderer。真 Chrome 里这些路径读出来是同一幅画，所以这份说明跟着
++// StaticBitmapImage 走，每条路径读到 CPU 时都用同一条规则，而不是各猜各的。
++struct XiumBrowserNoise {
++  // 需要加噪的矩形，图像像素坐标。空 = 这幅图在每台机器上逐字节相同。
++  Vector<gfx::Rect> mask;
++  // 不透明内容里的混色过渡是否也动一档。2D 为 true；WebGL/WebGPU 为 false，
++  // 因为光滑着色的内部处处与邻居不同（理由见 xiumbrowser_flat.h）。
++  bool opaque_blends = true;
++  // premultipliedAlpha: false 的 WebGL：缓冲区里的颜色没有乘过 alpha，挪覆盖率时
++  // 颜色必须原样不动。
++  bool straight = false;
++
++  bool Exact() const { return mask.empty(); }
++  bool Touches(const gfx::Rect& rect) const {
++    for (const gfx::Rect& r : mask) {
++      if (r.Intersects(rect)) {
++        return true;
++      }
++    }
++    return false;
++  }
++  bool operator==(const XiumBrowserNoise&) const = default;
++};
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_XIUMBROWSER_NOISE_SPEC_H_

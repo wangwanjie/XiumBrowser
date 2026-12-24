@@ -1,0 +1,278 @@
+diff --git a/components/xiumbrowser/BUILD.gn b/components/xiumbrowser/BUILD.gn
+index 3be1d2a630..19ff6e11ab 100644
+--- a/components/xiumbrowser/BUILD.gn
++++ b/components/xiumbrowser/BUILD.gn
+@@ -14,6 +14,7 @@ component("xiumbrowser") {
+   sources = [
+     "xiumbrowser_config.cc",
+     "xiumbrowser_config.h",
++    "xiumbrowser_netinfo.h",
+     "xiumbrowser_noise.cc",
+     "xiumbrowser_noise.h",
+     "xiumbrowser_switches.cc",
+diff --git a/components/xiumbrowser/xiumbrowser_netinfo.h b/components/xiumbrowser/xiumbrowser_netinfo.h
+new file mode 100644
+index 0000000000..34546f932e
+--- /dev/null
++++ b/components/xiumbrowser/xiumbrowser_netinfo.h
+@@ -0,0 +1,56 @@
++// Copyright 2026 The Fury Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef COMPONENTS_XIUMBROWSER_XIUMBROWSER_NETINFO_H_
++#define COMPONENTS_XIUMBROWSER_XIUMBROWSER_NETINFO_H_
++
++#include <cmath>
++#include <optional>
++#include <string>
++
++#include "components/xiumbrowser/xiumbrowser_config.h"
++
++namespace xiumbrowser {
++
++// navigator.connection 与 RTT / Downlink / ECT 请求头必须给出同一组值，读取与
++// 校验因此只写一份：JS 端在 modules/netinfo（0122），请求头在 //content 的导航
++// 请求和 blink 的子资源请求（0124）。无效或缺失的字段返回 nullopt，调用方沿用
++// Chromium 自己的估计。
++
++inline std::optional<std::string> NetInfoEffectiveType() {
++  if (const XiumBrowserConfig* config = XiumBrowserConfig::Get()) {
++    std::optional<std::string> value =
++        config->GetString("netinfo.effectiveType");
++    if (value && (*value == "slow-2g" || *value == "2g" || *value == "3g" ||
++                  *value == "4g")) {
++      return value;
++    }
++  }
++  return std::nullopt;
++}
++
++inline std::optional<int> NetInfoRtt() {
++  if (const XiumBrowserConfig* config = XiumBrowserConfig::Get()) {
++    std::optional<int> value = config->GetInt("netinfo.rtt");
++    if (value && *value >= 0 && *value <= 3000 && *value % 50 == 0) {
++      return value;
++    }
++  }
++  return std::nullopt;
++}
++
++inline std::optional<double> NetInfoDownlink() {
++  if (const XiumBrowserConfig* config = XiumBrowserConfig::Get()) {
++    std::optional<double> value = config->GetDouble("netinfo.downlink");
++    if (value && *value >= 0 && *value <= 10 &&
++        std::abs(*value * 20 - std::round(*value * 20)) < 1e-6) {
++      return value;
++    }
++  }
++  return std::nullopt;
++}
++
++}  // namespace xiumbrowser
++
++#endif  // COMPONENTS_XIUMBROWSER_XIUMBROWSER_NETINFO_H_
+diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
+index ce04834fe1..d2950b9e24 100644
+--- a/content/browser/client_hints/client_hints.cc
++++ b/content/browser/client_hints/client_hints.cc
+@@ -20,6 +20,8 @@
+ #include "base/strings/string_util.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
++#include "components/xiumbrowser/xiumbrowser_netinfo.h"
+ #include "content/browser/devtools/devtools_instrumentation.h"
+ #include "content/browser/preloading/prerender/prerender_host.h"
+ #include "content/browser/renderer_host/frame_tree.h"
+@@ -240,8 +242,18 @@ void AddDeviceMemoryHeader(net::HttpRequestHeaders* headers,
+                            bool use_deprecated_version = false) {
+   CHECK(headers, base::NotFatalUntil::M160);
+   blink::ApproximatedDeviceMemory::Initialize();
+-  const float device_memory =
++  float device_memory =
+       blink::ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++  // XiumBrowser（0124）：与 navigator.deviceMemory 同源。服务器回一个 Accept-CH
++  // 就能拿到这个头，本机内存与 persona 不同时两边会直接对不上。
++  if (const xiumbrowser::XiumBrowserConfig* config =
++          xiumbrowser::XiumBrowserConfig::Get()) {
++    if (std::optional<double> value =
++            config->GetDouble("navigator.deviceMemory");
++        value && *value > 0) {
++      device_memory = static_cast<float>(*value);
++    }
++  }
+   CHECK_LT(0.0, device_memory, base::NotFatalUntil::M160);
+   SetHeaderToDouble(headers,
+                     use_deprecated_version
+@@ -257,6 +269,15 @@ void AddDPRHeader(net::HttpRequestHeaders* headers,
+   CHECK(headers, base::NotFatalUntil::M160);
+   CHECK(context, base::NotFatalUntil::M160);
+   double device_scale_factor = GetDeviceScaleFactor();
++  // XiumBrowser（0124）：window.devicePixelRatio（0020）读的是同一个键。
++  if (const xiumbrowser::XiumBrowserConfig* config =
++          xiumbrowser::XiumBrowserConfig::Get()) {
++    if (std::optional<double> value =
++            config->GetDouble("screen.devicePixelRatio");
++        value && *value > 0) {
++      device_scale_factor = *value;
++    }
++  }
+   double zoom_factor = GetZoomFactor(context, url);
+   SetHeaderToDouble(headers,
+                     use_deprecated_version ? WebClientHintsType::kDpr_DEPRECATED
+@@ -330,6 +351,16 @@ gfx::Size GetScaledViewportSize(BrowserContext* context,
+     viewport_size =
+         ScaleToRoundedSize(viewport_size, 980.0 / viewport_size.width());
+   }
++#else
++  // XiumBrowser（0124）：手机 persona 走上面 Android 的同一条规则，否则导航请求
++  // 的 Viewport-Width 是手机的 CSS 宽度，而真机固定为 980。
++  if (const xiumbrowser::XiumBrowserConfig* config =
++          xiumbrowser::XiumBrowserConfig::Get();
++      config && config->GetBool("mobile.enabled").value_or(false) &&
++      viewport_size.width() > 0) {
++    viewport_size =
++        ScaleToRoundedSize(viewport_size, 980.0 / viewport_size.width());
++  }
+ #endif
+ 
+   double zoom_factor = GetZoomFactor(context, url);
+@@ -388,6 +419,12 @@ void AddRttHeader(net::HttpRequestHeaders* headers,
+                   const GURL& url) {
+   CHECK(headers, base::NotFatalUntil::M160);
+ 
++  // XiumBrowser（0124）：以下三个头与 navigator.connection（0122）同值。
++  if (std::optional<int> value = xiumbrowser::NetInfoRtt()) {
++    SetHeaderToInt(headers, WebClientHintsType::kRtt_DEPRECATED, *value);
++    return;
++  }
++
+   std::optional<net::EffectiveConnectionType> web_holdback_ect =
+       GetWebHoldbackEffectiveConnectionType();
+ 
+@@ -409,6 +446,11 @@ void AddDownlinkHeader(net::HttpRequestHeaders* headers,
+                        network::NetworkQualityTracker* network_quality_tracker,
+                        const GURL& url) {
+   CHECK(headers, base::NotFatalUntil::M160);
++  if (std::optional<double> value = xiumbrowser::NetInfoDownlink()) {
++    SetHeaderToDouble(headers, WebClientHintsType::kDownlink_DEPRECATED,
++                      *value);
++    return;
++  }
+   std::optional<net::EffectiveConnectionType> web_holdback_ect =
+       GetWebHoldbackEffectiveConnectionType();
+ 
+@@ -435,6 +477,10 @@ void AddEctHeader(net::HttpRequestHeaders* headers,
+                   network::NetworkQualityTracker* network_quality_tracker,
+                   const GURL& url) {
+   CHECK(headers, base::NotFatalUntil::M160);
++  if (std::optional<std::string> value = xiumbrowser::NetInfoEffectiveType()) {
++    SetHeaderToString(headers, WebClientHintsType::kEct_DEPRECATED, *value);
++    return;
++  }
+ 
+   std::optional<net::EffectiveConnectionType> web_holdback_ect =
+       GetWebHoldbackEffectiveConnectionType();
+diff --git a/third_party/blink/renderer/core/DEPS b/third_party/blink/renderer/core/DEPS
+index acd21acc9e..97e771e7f7 100644
+--- a/third_party/blink/renderer/core/DEPS
++++ b/third_party/blink/renderer/core/DEPS
+@@ -70,6 +70,7 @@ include_rules = [
+     "+cc/trees/ukm_manager.h",
+     "+components/subresource_filter/core/common/scoped_rule.h",
+     "+components/xiumbrowser/xiumbrowser_config.h",
++    "+components/xiumbrowser/xiumbrowser_netinfo.h",
+     "+components/xiumbrowser/xiumbrowser_noise.h",
+     "+components/performance_manager/public/mojom/coordination_unit.mojom-blink.h",
+     "+components/performance_manager/public/mojom/web_memory.mojom-blink.h",
+diff --git a/third_party/blink/renderer/core/loader/frame_fetch_context.cc b/third_party/blink/renderer/core/loader/frame_fetch_context.cc
+index 422b8e9d3a..f663a20e86 100644
+--- a/third_party/blink/renderer/core/loader/frame_fetch_context.cc
++++ b/third_party/blink/renderer/core/loader/frame_fetch_context.cc
+@@ -43,6 +43,8 @@ BASE_FEATURE(kFastMemoryCacheWithDevTools, base::FEATURE_ENABLED_BY_DEFAULT);
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "build/build_config.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
++#include "components/xiumbrowser/xiumbrowser_netinfo.h"
+ #include "mojo/public/cpp/bindings/associated_remote.h"
+ #include "net/http/structured_headers.h"
+ #include "services/network/public/cpp/client_hints.h"
+@@ -141,6 +143,19 @@ namespace blink {
+ 
+ namespace {
+ 
++// XiumBrowser（0124）：子资源请求的 Device-Memory 与 navigator.deviceMemory 同源。
++float XiumBrowserDeviceMemory() {
++  if (const xiumbrowser::XiumBrowserConfig* config =
++          xiumbrowser::XiumBrowserConfig::Get()) {
++    if (std::optional<double> value =
++            config->GetDouble("navigator.deviceMemory");
++        value && *value > 0) {
++      return static_cast<float>(*value);
++    }
++  }
++  return ApproximatedDeviceMemory::GetApproximatedDeviceMemory();
++}
++
+ // Creates a serialized AtomicString header value out of the input string, using
+ // structured headers as described in
+ // https://www.rfc-editor.org/rfc/rfc8941.html.
+@@ -668,7 +683,7 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+     request.SetHttpHeaderField(
+         http_names::kDeviceMemory_DEPRECATED,
+         AtomicString(String::Number(
+-            ApproximatedDeviceMemory::GetApproximatedDeviceMemory())));
++            XiumBrowserDeviceMemory())));
+   }
+ 
+   if (ShouldSendClientHint(*policy, resource_origin,
+@@ -677,7 +692,7 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+     request.SetHttpHeaderField(
+         http_names::kDeviceMemory,
+         AtomicString(String::Number(
+-            ApproximatedDeviceMemory::GetApproximatedDeviceMemory())));
++            XiumBrowserDeviceMemory())));
+   }
+ 
+   if (ShouldSendClientHint(*policy, resource_origin,
+@@ -691,6 +706,10 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+ 
+     uint32_t rtt = GetNetworkStateNotifier().RoundRtt(
+         request.Url().Host().ToString(), http_rtt);
++    // XiumBrowser（0124）：以下三个头与 navigator.connection（0122）同值。
++    if (std::optional<int> value = xiumbrowser::NetInfoRtt()) {
++      rtt = static_cast<uint32_t>(*value);
++    }
+     request.SetHttpHeaderField(http_names::kRtt_DEPRECATED,
+                                AtomicString(String::Number(rtt)));
+   }
+@@ -706,6 +725,9 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+ 
+     double mbps = GetNetworkStateNotifier().RoundMbps(
+         request.Url().Host().ToString(), throughput_mbps);
++    if (std::optional<double> value = xiumbrowser::NetInfoDownlink()) {
++      mbps = *value;
++    }
+     request.SetHttpHeaderField(http_names::kDownlink_DEPRECATED,
+                                AtomicString(String::Number(mbps)));
+   }
+@@ -719,10 +741,13 @@ void FrameFetchContext::AddClientHintsIfNecessary(
+       holdback_ect = GetNetworkStateNotifier().EffectiveType();
+     }
+ 
+-    request.SetHttpHeaderField(
+-        http_names::kEct_DEPRECATED,
+-        AtomicString(NetworkStateNotifier::EffectiveConnectionTypeToString(
+-            holdback_ect.value())));
++    AtomicString ect(NetworkStateNotifier::EffectiveConnectionTypeToString(
++        holdback_ect.value()));
++    if (std::optional<std::string> value =
++            xiumbrowser::NetInfoEffectiveType()) {
++      ect = AtomicString(String::FromUtf8(*value));
++    }
++    request.SetHttpHeaderField(http_names::kEct_DEPRECATED, ect);
+   }
+ 
+   // Only send User Agent hints if the info is available

@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/modules/webaudio/audio_context.cc b/third_party/blink/renderer/modules/webaudio/audio_context.cc
-index 2640cbbe2d..c7e0133220 100644
+index 2640cbbe2d..8d56a85459 100644
 --- a/third_party/blink/renderer/modules/webaudio/audio_context.cc
 +++ b/third_party/blink/renderer/modules/webaudio/audio_context.cc
 @@ -14,6 +14,7 @@
@@ -32,7 +32,7 @@ index 2640cbbe2d..c7e0133220 100644
    SendLogMessage(__func__,
                   Format("=> (base latency={:.3f} seconds))", base_latency_));
  
-@@ -1424,6 +1440,18 @@ double AudioContext::outputLatency() const {
+@@ -1424,6 +1440,20 @@ double AudioContext::outputLatency() const {
  
    DeferredTaskHandler::GraphAutoLocker locker(GetDeferredTaskHandler());
  
@@ -42,7 +42,9 @@ index 2640cbbe2d..c7e0133220 100644
 +  if (const xiumbrowser::XiumBrowserConfig* config = xiumbrowser::XiumBrowserConfig::Get()) {
 +    if (std::optional<double> latency =
 +            config->GetDouble("audio.outputLatency")) {
-+      if (*latency >= 0) {
++      // 没有启动的 context 还没有输出，真机上读到的恒为 0；这时给常量等于
++      // 说一台没出声的设备已经有了输出延迟。
++      if (*latency >= 0 && output_position_.hardware_output_latency > 0) {
 +        return *latency;
 +      }
 +    }
@@ -52,18 +54,21 @@ index 2640cbbe2d..c7e0133220 100644
    return std::round(output_position_.hardware_output_latency / factor) * factor;
  }
 diff --git a/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.cc b/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.cc
-index 7e3eedd835..7b0b35b1dd 100644
+index 7e3eedd835..431c7b90b0 100644
 --- a/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.cc
 +++ b/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.cc
-@@ -5,6 +5,7 @@
+@@ -4,7 +4,10 @@
+ 
  #include "third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.h"
  
++#include "base/bit_cast.h"
++#include "base/containers/span.h"
  #include "base/trace_event/typed_macros.h"
 +#include "components/xiumbrowser/xiumbrowser_config.h"
  #include "third_party/blink/renderer/bindings/modules/v8/v8_dynamics_compressor_options.h"
  #include "third_party/blink/renderer/modules/webaudio/audio_graph_tracer.h"
  #include "third_party/blink/renderer/modules/webaudio/audio_node_input.h"
-@@ -91,6 +92,50 @@ void DynamicsCompressorHandler::Process(uint32_t frames_to_process) {
+@@ -91,6 +94,52 @@ void DynamicsCompressorHandler::Process(uint32_t frames_to_process) {
    scoped_refptr<AudioBus> input_bus = Input(0).Bus();
    dynamics_compressor_->Process(input_bus.get(), output_bus, frames_to_process);
  
@@ -85,11 +90,13 @@ index 7e3eedd835..7b0b35b1dd 100644
 +  // after it the way the machine's own rounding would.
 +  //
 +  // Relative, a few units in the last place: a sample is scaled by
-+  // 1 + k * 2^-21, |k| in 1..8. Zero stays zero, so silence is exact. The
-+  // factor is a function of (seed, channel, absolute frame), so rendering the
-+  // same graph twice, offline or live, gives the same samples.
++  // 1 + k * 2^-21, |k| in 1..8. Zero stays zero, so silence is exact.
++  //
++  // 系数只由 (seed, 样本绝对值) 决定。它曾经混入声道号和绝对帧号，而压缩器把
++  // 单声道输入复制到左右声道并乘同一增益，真机上 L 与 R 逐位相等；混入声道号
++  // 后两边不等，页面一行 every() 就能看出来。相同的样本得到相同的结果，稳态
++  // 直流也保持恒定；取绝对值则保持正负对称，就像机器自己的舍入误差。
 +  if (xiumbrowser_audio_seed_ && !output_bus->IsSilent()) {
-+    const uint64_t first_frame = Context()->CurrentSampleFrame();
 +    for (unsigned channel = 0; channel < output_bus->NumberOfChannels();
 +         ++channel) {
 +      base::span<float> samples =
@@ -99,8 +106,8 @@ index 7e3eedd835..7b0b35b1dd 100644
 +          continue;
 +        }
 +        uint64_t h = *xiumbrowser_audio_seed_;
-+        h = (h ^ (channel * 0x9e3779b9u)) * 0x100000001b3ULL;
-+        h = (h ^ (first_frame + i)) * 0x100000001b3ULL;
++        h = (h ^ (base::bit_cast<uint32_t>(samples[i]) & 0x7fffffffu)) *
++            0x100000001b3ULL;
 +        h ^= h >> 29;
 +        h *= 0xbf58476d1ce4e5b9ULL;
 +        h ^= h >> 31;
@@ -114,7 +121,7 @@ index 7e3eedd835..7b0b35b1dd 100644
    reduction_.store(
        dynamics_compressor_->ParameterValue(DynamicsCompressor::kParamReduction),
        std::memory_order_relaxed);
-@@ -121,6 +166,11 @@ void DynamicsCompressorHandler::Initialize() {
+@@ -121,6 +170,11 @@ void DynamicsCompressorHandler::Initialize() {
    AudioHandler::Initialize();
    dynamics_compressor_ = std::make_unique<DynamicsCompressor>(
        Context()->sampleRate(), kDefaultNumberOfOutputChannels);
@@ -127,7 +134,7 @@ index 7e3eedd835..7b0b35b1dd 100644
  
  bool DynamicsCompressorHandler::RequiresTailProcessing() const {
 diff --git a/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.h b/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.h
-index 0e4b3091ca..b600fde5eb 100644
+index 0e4b3091ca..137e5a61d7 100644
 --- a/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.h
 +++ b/third_party/blink/renderer/modules/webaudio/dynamics_compressor_handler.h
 @@ -7,6 +7,7 @@
