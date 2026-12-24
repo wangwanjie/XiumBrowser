@@ -163,6 +163,9 @@ const TOOLS: &[Tool] = &[
             "background": { "type": "boolean", "description": "open the window behind the person's other \
                 windows without taking focus, for work they do not need to watch. Not headless: it is an \
                 ordinary window, and they can switch to it at any time" },
+            "allow_unresolved_exit": { "type": "boolean", "description": "open even when the proxy's exit could \
+                not be checked and nothing is known about it. The browser then claims UTC and en-US, which sites \
+                can tell from the exit's country. Only after the person agreed to it" },
         }, "required": ["profile"] }),
     },
     Tool {
@@ -539,11 +542,19 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
         "xiumbrowser_start_profile" => {
             let Found { id, name, team } = resolve(backend, args).await?;
             let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
+            let unresolved = args.get("allow_unresolved_exit").and_then(Value::as_bool).unwrap_or(false);
+            // 只在要求时才带上，和 `background` 一样由这里逐个挑选：模型给的参数从不原样转发。
+            let with_exit = |mut p: Value| {
+                if unresolved {
+                    p["allow_unresolved_exit"] = json!(true);
+                }
+                p
+            };
             let r = if team {
                 // Through the window: it takes the team's lock, opens the
                 // proxy with the organisation key and hands the agent one
                 // profile, as its Open button does.
-                let r = backend("team.launch", json!({ "id": id, "background": background })).await?;
+                let r = backend("team.launch", with_exit(json!({ "id": id, "background": background }))).await?;
                 if r.get("already_open").and_then(Value::as_bool) == Some(true) {
                     return Ok(text(&json!({ "opened": name, "id": id, "team": true, "already_open": true,
                         "note": "it was already open on this machine; if a page tool says it has no automation \
@@ -551,7 +562,7 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 }
                 r
             } else {
-                backend("profile.launch", json!({ "id": id, "cdp": true, "background": background })).await?
+                backend("profile.launch", with_exit(json!({ "id": id, "cdp": true, "background": background }))).await?
             };
             if r.get("ws_endpoint").is_none() {
                 // The launch worked but the core refused the debugging port: a
@@ -559,7 +570,12 @@ async fn call_tool(backend: &Backend, name: &str, args: &Value) -> anyhow::Resul
                 return Ok(text(&json!({ "opened": name, "id": id, "page_tools": false,
                     "note": "the window is open, but this profile does not allow automation" })));
             }
-            Ok(text(&json!({ "opened": name, "id": id, "page_tools": true, "background": background })))
+            let mut out = json!({ "opened": name, "id": id, "page_tools": true, "background": background });
+            // 出口提醒（没查到、变了、与固定时区冲突）：助手该先告诉人，再去登录账号。
+            if let Some(w) = r.get("warnings").filter(|w| w.as_array().is_some_and(|a| !a.is_empty())) {
+                out["warnings"] = w.clone();
+            }
+            Ok(text(&out))
         }
         "xiumbrowser_stop_profile" => {
             let Found { id, name, team } = resolve(backend, args).await?;
@@ -1223,7 +1239,7 @@ mod tests {
                     "profiles.list" => json!([{ "id": "p1", "name": "Shop DE", "tags": [], "running": false }]),
                     "profile.launch" => {
                         log.lock().unwrap().push(params);
-                        json!({ "pid": 1, "ws_endpoint": "ws://127.0.0.1:1/x" })
+                        json!({ "pid": 1, "ws_endpoint": "ws://127.0.0.1:1/x", "warnings": [{ "code": "exit_changed" }] })
                     }
                     _ => json!({}),
                 })
@@ -1231,11 +1247,16 @@ mod tests {
         });
         let r = call(&*b, "xiumbrowser_start_profile", json!({ "profile": "p1", "background": true })).await;
         assert_eq!(r["isError"], false, "{r}");
+        assert!(r.to_string().contains("exit_changed"), "what the launch warned about reaches the assistant: {r}");
         call(&*b, "xiumbrowser_start_profile", json!({ "profile": "p1" })).await;
+        let more = json!({ "profile": "p1", "allow_unresolved_exit": true, "server": { "url": "x" }, "profile_key": "00" });
+        call(&*b, "xiumbrowser_start_profile", more).await;
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0]["background"], true, "{seen:?}");
         assert_eq!(seen[1]["background"], false, "a plain start must stay in front: {seen:?}");
         assert!(seen.iter().all(|p| p["cdp"] == true));
+        assert!(seen[1].get("allow_unresolved_exit").is_none());
+        assert_eq!(seen[2], json!({ "id": "p1", "cdp": true, "background": false, "allow_unresolved_exit": true }));
     }
 
     #[tokio::test]

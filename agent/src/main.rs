@@ -320,7 +320,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // nothing, which checkers read as "WebRTC disabled" and which no user
     // sees. tools/detect-suite/checkers passes the exit it measured.
     if let Some(ip) = opt("--exit-ip") {
-        ipc::add_webrtc_exit(&mut config, Some(&ip));
+        ipc::add_webrtc_exit(&mut config, Some(&ip), None);
     }
     // For bisecting a checker's verdict from a terminal: a JSON merge patch
     // over the derived config (RFC 7386; null removes a key, and the launch
@@ -1038,6 +1038,16 @@ pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::ENV;
+
+    /// 内核升级时只改了 core/CHROMIUM_VERSION 而漏改这里，Client Hints 里的完整
+    /// 版本号就会与 UA 及真实内核对不上。
+    #[test]
+    fn the_chrome_version_is_the_cores() {
+        let core = include_str!("../../core/CHROMIUM_VERSION").trim();
+        assert_eq!(super::CHROME_FULL_VERSION, core);
+        assert_eq!(core.split('.').count(), 4, "{core}");
+        assert_eq!(core.split('.').next(), Some(super::CHROME_MAJOR.to_string().as_str()));
+    }
 
     /// Held by every test that writes XIUMBROWSER_CORE or XIUMBROWSER_HOME.
     ///

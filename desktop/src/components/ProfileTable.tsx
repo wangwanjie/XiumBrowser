@@ -2,6 +2,8 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PersonaIndex } from "../consistency";
+import { HOST_OS } from "../editor/device";
 import { flag } from "../flag";
 import { useI18n, type Key } from "../i18n";
 import { Icon, IconButton } from "./Icon";
@@ -96,7 +98,9 @@ export interface ProfileTableProps extends RowHandlers {
   proxyActions?: Map<string, ProxyAction>;
   /** The catalogue's persona ids, so a row on a persona that no longer exists
    *  says so before Open is pressed. Null while unknown. */
-  personas?: Set<string> | null;
+  personas?: PersonaIndex | null;
+  /** 指纹完全相同的环境：id → 另一个的名称（consistency.ts）。 */
+  twins?: ReadonlyMap<string, string>;
   /** Profile id → how many profiles come out of the same exit (consistency.ts). */
   sharing?: Map<string, number>;
   /** 勾选状态，按 profileKey。三个都缺省时不显示选择列（共享页）。 */
@@ -132,6 +136,7 @@ export function ProfileTable(props: ProfileTableProps) {
     pending,
     proxyActions,
     personas,
+    twins,
     sharing,
     selected,
     onToggleAll,
@@ -153,8 +158,8 @@ export function ProfileTable(props: ProfileTableProps) {
   // 绑定线路的环境（R9）：与 App 的 ActionContext 同一个启动闸，行上的「去修复」才与网络列一致。
   const routeGate = useRouteGate(given);
   const ctx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null, stale, routeGate }),
-    [local, me?.user_id, thisMachine, pending, personas, stale, routeGate],
+    () => ({ local, userId: me?.user_id, machine: thisMachine, pending, personas: personas ?? null, hostOs: HOST_OS, twins, stale, routeGate }),
+    [local, me?.user_id, thisMachine, pending, personas, twins, stale, routeGate],
   );
   const selectable = selected !== undefined && props.onToggle !== undefined && onToggleAll !== undefined;
   const canCheckRole = me?.role === "owner" || me?.role === "admin";

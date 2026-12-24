@@ -491,6 +491,8 @@ button.scopeButton {
 }
 
 .notice.infoBar {
+  /* 启动提醒每条一行（launchNotice.ts）。 */
+  white-space: pre-line;
   border-inline-start-color: var(--line-strong);
 }
 

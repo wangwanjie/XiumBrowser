@@ -55,7 +55,7 @@ export function useWorkspaceData(options: {
   const [profilesSnap, setProfilesSnap] = useState<Snapshot<Profile[]> | null>(null);
   // For the row verdicts (consistency.ts): which personas exist, and which
   // exit each proxy was last seen coming out of.
-  const [personaIds, setPersonaIds] = useState<Set<string> | null>(null);
+  const [personaIds, setPersonaIds] = useState<ReadonlyMap<string, string> | null>(null);
   const [proxyList, setProxyList] = useState<LocalProxy[] | null>(null);
   // 共享列表单独一个快照：失败时保留旧行并给出原因，可单独重试（docs/27 A04、A09）。
   const [sharedSnap, setSharedSnap] = useState<Snapshot<Profile[]> | null>(null);
@@ -179,8 +179,9 @@ export function useWorkspaceData(options: {
         }
         if (ps.status === "fulfilled") {
           setPersonaIds((prev) => {
-            const next = new Set(ps.value.map((x) => x.id));
-            return prev && prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next;
+            // id → 系统：行上的提醒既要知道人设还在不在，也要知道它是哪种系统。
+            const next = new Map(ps.value.map((x) => [x.id, x.os]));
+            return prev && prev.size === next.size && [...next].every(([id, os]) => prev.get(id) === os) ? prev : next;
           });
         }
         if (list.status === "fulfilled") {

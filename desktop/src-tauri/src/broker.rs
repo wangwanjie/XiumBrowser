@@ -169,7 +169,11 @@ async fn dispatch(app: &AppHandle, method: &str, params: Value) -> Result<Value,
                 return Ok(json!({ "already_open": true }));
             }
             let flag = |k: &str| params.get(k).and_then(Value::as_bool).unwrap_or(false);
-            let show = commands::Show { background: flag("background"), headless: flag("headless") };
+            let show = commands::Show {
+                background: flag("background"),
+                headless: flag("headless"),
+                allow_unresolved_exit: flag("allow_unresolved_exit"),
+            };
             tracing::info!(profile = %id, ?show, "assistant opens a team profile");
             commands::launch_for_assistant(&state, &id, show).await
         }

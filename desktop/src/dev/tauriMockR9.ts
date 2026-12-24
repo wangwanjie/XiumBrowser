@@ -101,7 +101,7 @@ const r9Profiles: Profile[] = [];
 
 function profileRow(id: string, name: string, route: string | null, running: boolean): Profile {
   return {
-    id, origin: "local", shared_with: 0, project_id: "p-local", project_name: "本地调试", name, tags: ["线路"], status: "warming", persona_id: "mac-chrome", fp_seed: 1,
+    id, origin: "local", shared_with: 0, project_id: "p-local", project_name: "本地调试", name, tags: ["线路"], status: "warming", persona_id: "mac-chrome", fp_seed: [...id].reduce((n, c) => n * 31 + c.charCodeAt(0), 7) % 1e9,
     proxy: route ? { id: `xbroute-${route}`, name: `线路：${routes.find((r) => r.id === route)?.name}（需新版本 / requires a newer XiumBrowser）`, kind: "xbroute", display: "xiumbrowser-route.invalid:9", has_rotation: false, country: null, last_ip: null, last_timezone: null } : null,
     timezone: null, languages: null, lock: null, permissions: ["view", "launch", "edit_profile", "edit_fingerprint", "edit_proxy", "reveal_secrets", "export_cookies", "create_profile", "delete_profile", "manage_access"], running, last_opened_at: ago(60), allow_no_proxy: false,
   } as Profile;

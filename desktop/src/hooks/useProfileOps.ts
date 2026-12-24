@@ -65,7 +65,8 @@ export function useProfileOps(deps: Deps) {
   /** 失败原因转成行内错误；缺代理时附带修复入口。 */
   const failure = (e: unknown): RowError => {
     const d = depsRef.current;
-    return { text: d.say(e), fix: e instanceof ApiError && e.code === "err.noProxy" ? "proxy" : undefined };
+    const inProxy = e instanceof ApiError && (e.code === "err.noProxy" || e.code === "err.exitUnresolved");
+    return { text: d.say(e), fix: inProxy ? "proxy" : undefined };
   };
 
   /** 按稳定键取最新的行并判定。行已不在列表中时返回 null。 */
@@ -95,7 +96,24 @@ export function useProfileOps(deps: Deps) {
     mark(key, op);
     rowError(key, null);
     try {
-      const res = await api.launch(row.id, op === "takeOver", row.origin);
+      const force = op === "takeOver";
+      const res = await api.launch(row.id, force, row.origin).catch(async (e: unknown) => {
+        // 出口位置未知：由人决定要不要照样打开。批量打开不逐个弹窗（runItem），
+        // 失败留在行上，之后单独打开这一行即可确认。
+        if (!(e instanceof ApiError) || e.code !== "err.exitUnresolved") {
+          throw e;
+        }
+        const go = await d.ask({
+          title: d.t("row.openAnywayTitle", { name: row.name }),
+          detail: d.say(e),
+          confirmLabel: d.t("row.openAnyway"),
+          danger: true,
+        });
+        if (go === null) {
+          throw e;
+        }
+        return api.launch(row.id, force, row.origin, true);
+      });
       d.onLaunched?.(row, res);
       await d.refresh();
       return true;
