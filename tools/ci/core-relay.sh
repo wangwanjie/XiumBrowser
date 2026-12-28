@@ -307,6 +307,67 @@ stop_ninja() {
   done
 }
 
+# 跑一次 ninja 并按截止时间看守，结果写进 cmd_build 的 status 与 timed_out。
+# ninja 后台跑；输出完整写日志，控制台只抽样进度行，避免日志过大
+run_ninja() {
+  (cd "${src}" && exec "${ninja}" -C "${out_rel}" "${jobs_arg[@]+"${jobs_arg[@]}"}" "$@") > "${log}" 2>&1 &
+  local pid=$!
+  local last_report=0
+  local now
+  while kill -0 "${pid}" 2>/dev/null; do
+    now="$(date +%s)"
+    if [ "${now}" -ge "${deadline}" ]; then
+      say "到达本段截止时间，停止 ninja"
+      timed_out=1
+      stop_ninja "${pid}"
+      break
+    fi
+    if [ $((now - last_report)) -ge 300 ]; then
+      last_report="${now}"
+      printf '   %s %s\n' "$(date -u +%H:%M:%S)" "$(grep -a -o '^\[[0-9]*/[0-9]*\]' "${log}" | tail -1 || true)"
+    fi
+    sleep 10
+  done
+  status=0
+  wait "${pid}" || status=$?
+}
+
+# 先用 -k 0 编补丁改过的文件：接口对不上时一次报出全部错误，不必编几个小时才看到
+# 第一个。通过后留下标记，后面的段不再重复；补丁变了是从头编，标记自然不在。
+preflight_patched() {
+  local marker="${out_dir}/relay-preflight.ok"
+  if [ -f "${marker}" ]; then
+    return 0
+  fi
+  local list="${out_dir}/relay-preflight.txt"
+  (cd "${src}" && "${ninja}" -C "${out_rel}" -t compdb cxx objcxx cc objc) \
+    | sed -n '/^\[/,$p' \
+    | python3 "${here}/tools/ci/patched-objects.py" "${core}/patches" > "${list}"
+  local objects=()
+  local line
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if [ -n "${line}" ]; then
+      objects+=("${line}")
+    fi
+  done < "${list}"
+  if [ "${#objects[@]}" -eq 0 ]; then
+    die "没有找到补丁文件对应的编译目标"
+  fi
+  say "预检：先编补丁改过的 ${#objects[@]} 个文件"
+  run_ninja -k 0 "${objects[@]}"
+  if [ "${timed_out}" = 1 ]; then
+    return 0
+  fi
+  if [ "${status}" -ne 0 ]; then
+    echo "---- 预检错误 ----" >&2
+    grep -a -E -A 4 'error:|error [A-Z]+[0-9]+' "${log}" | cut -c1-600 | head -400 >&2 || true
+    die "预检失败：补丁文件编译不过（退出码 ${status}）"
+  fi
+  say "预检通过"
+  touch "${marker}"
+}
+
 cmd_build() {
   resolve_target "$1"
   local deadline="${2:?缺少截止时间（epoch 秒）}"
@@ -332,28 +393,13 @@ cmd_build() {
 
   local log="${out_dir}/relay-build.log"
   local timed_out=0
-  # ninja 后台跑，前台按截止时间看守；输出完整写日志，控制台只抽样进度行，避免日志过大
-  local ninja_targets=()
-  set_ninja_targets
-  (cd "${src}" && exec "${ninja}" -C "${out_rel}" "${jobs_arg[@]+"${jobs_arg[@]}"}" "${ninja_targets[@]}") > "${log}" 2>&1 &
-  local pid=$!
-  local last_report=0
-  while kill -0 "${pid}" 2>/dev/null; do
-    now="$(date +%s)"
-    if [ "${now}" -ge "${deadline}" ]; then
-      say "到达本段截止时间，停止 ninja"
-      timed_out=1
-      stop_ninja "${pid}"
-      break
-    fi
-    if [ $((now - last_report)) -ge 300 ]; then
-      last_report="${now}"
-      printf '   %s %s\n' "$(date -u +%H:%M:%S)" "$(grep -a -o '^\[[0-9]*/[0-9]*\]' "${log}" | tail -1 || true)"
-    fi
-    sleep 10
-  done
   local status=0
-  wait "${pid}" || status=$?
+  preflight_patched
+  if [ "${timed_out}" = 0 ]; then
+    local ninja_targets=()
+    set_ninja_targets
+    run_ninja "${ninja_targets[@]}"
+  fi
 
   local progress
   progress="$(grep -a -o '^\[[0-9]*/[0-9]*\]' "${log}" | tail -1 || true)"
