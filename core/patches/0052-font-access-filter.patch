@@ -70,7 +70,7 @@ index 5e4985cbca..b6c86567d5 100644
  }
  
  const char kColorEmojiLocale[] = "und-Zsye";
-@@ -180,8 +184,18 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -180,8 +184,19 @@ const FontPlatformData* FontCache::GetFontPlatformData(
    }
  #endif
  
@@ -82,7 +82,8 @@ index 5e4985cbca..b6c86567d5 100644
 +  // 名称检查只看页面写下的名字，而系统还接受全名与 PostScript 名：隐藏了
 +  // "Menlo" 之后，"Menlo-Regular" 与 local("Menlo Bold") 仍会解析到同一字体。
 +  // 因此对解析出来的字体再按它自己的家族名判断一次。
-+  if (result && creation_params.CreationType() == kCreateFontByFamily &&
++  if (result &&
++      creation_params.CreationType() == FontFaceCreationType::kFamily &&
 +      xiumbrowser_internal::ShouldHideResolvedFont(*result,
 +                                                   alternate_font_name)) {
 +    return nullptr;
@@ -91,7 +92,7 @@ index 5e4985cbca..b6c86567d5 100644
  }
  
  void FontCache::AcceptLanguagesChanged(const String& accept_languages) {
-@@ -304,11 +318,48 @@ void ResumeFilter() {
+@@ -304,11 +319,48 @@ void ResumeFilter() {
    --g_xiumbrowser_filter_suspended;
  }
  
@@ -140,7 +141,7 @@ index 5e4985cbca..b6c86567d5 100644
    if (const XiumBrowserFontRule* rule = XiumBrowserFonts()) {
      const std::string lower = XiumBrowserLower(family.Utf8());
      const bool listed = rule->names.count(lower) > 0;
-@@ -317,8 +368,6 @@ bool ShouldHideFont(const AtomicString& family, AlternateFontName alternate) {
+@@ -317,8 +369,6 @@ bool ShouldHideFont(const AtomicString& family, AlternateFontName alternate) {
    return false;
  }
  
