@@ -190,17 +190,9 @@ setup_env() {
   fi
 }
 
-# 下载并解开官方源码包到 core/src（去掉顶层 chromium-<版本>/ 目录）
-fetch_tarball() {
-  local version="$1"
-  local flavor="${XIUM_TARBALL_FLAVOR:-lite}"
-  local name="chromium-${version}"
-  if [ "${flavor}" = "lite" ]; then
-    name="${name}-lite"
-  fi
-  local url="https://commondatastorage.googleapis.com/chromium-browser-official/${name}.tar.xz"
-  say "下载并解包 ${url}"
-  mkdir -p "${src}"
+# 下载一次并解包到 core/src；失败返回非零。放在 if 条件里调用，靠 pipefail 判断成败
+unpack_tarball() {
+  local url="$1"
   if is_windows; then
     # Windows 上 tar 处理不了源码包里的符号链接，交给 Python 流式解包并把链接换成副本
     python "${here}/tools/ci/extract-tarball.py" "${url}" "${src}"
@@ -212,6 +204,33 @@ fetch_tarball() {
       curl -fsSL --retry 5 --retry-delay 10 "${url}" | tar -x -C "${src}" --strip-components=1
     fi
   fi
+}
+
+# 下载并解开官方源码包到 core/src（去掉顶层 chromium-<版本>/ 目录）
+fetch_tarball() {
+  local version="$1"
+  local flavor="${XIUM_TARBALL_FLAVOR:-lite}"
+  local name="chromium-${version}"
+  if [ "${flavor}" = "lite" ]; then
+    name="${name}-lite"
+  fi
+  local url="https://commondatastorage.googleapis.com/chromium-browser-official/${name}.tar.xz"
+  say "下载并解包 ${url}"
+  mkdir -p "${src}"
+  # 边下边解，连接中途断开时 curl 接不上已经喂给 tar 的数据，只能清空重来
+  local attempt
+  for attempt in 1 2 3 4; do
+    if unpack_tarball "${url}"; then
+      break
+    fi
+    if [ "${attempt}" = 4 ]; then
+      die "源码包下载 ${attempt} 次都失败：${url}"
+    fi
+    say "第 ${attempt} 次下载中断，清空后重试"
+    rm -rf "${src}"
+    mkdir -p "${src}"
+    sleep $((attempt * 20))
+  done
   [ -f "${src}/DEPS" ] || die "解包后没有 ${src}/DEPS"
   echo "${version}" > "${src}/.xium_chromium_version"
 }
@@ -361,7 +380,7 @@ preflight_patched() {
   fi
   if [ "${status}" -ne 0 ]; then
     echo "---- 预检错误 ----" >&2
-    grep -a -E -A 4 'error:|error [A-Z]+[0-9]+' "${log}" | cut -c1-600 | head -400 >&2 || true
+    python3 "${here}/tools/ci/ninja-errors.py" "${log}" >&2 || true
     die "预检失败：补丁文件编译不过（退出码 ${status}）"
   fi
   say "预检通过"
