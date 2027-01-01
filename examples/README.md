@@ -41,7 +41,7 @@ wrong.
 | `GET`  | `/v1/profiles`        | profiles, with which are running; each row has `origin`, `local` or `team` |
 | `GET`  | `/v1/proxies`         | the proxy pool |
 | `GET`  | `/v1/personas`        | the persona catalogue |
-| `POST` | `/v1/profiles/start`  | `{"id": "...", "cdp": true}` |
+| `POST` | `/v1/profiles/start`  | `{"id": "...", "cdp"?, "background"?, "headless"?, "allow_unresolved_exit"?}`; other fields are ignored |
 | `POST` | `/v1/profiles/stop`   | `{"id": "..."}` |
 | `POST` | `/v1/profiles`        | create one or a batch, see below |
 | `POST` | `/v1/profiles/update` | `{"id": "...", "name"?, "tags"?, "stage"?, "notes"?, "start_urls"?, "proxy"? or "proxy_line"?}`; only what is given changes |
@@ -62,6 +62,9 @@ wrong.
     "ws": { "puppeteer": "ws://...", "selenium": "ws://..." }
 } }
 ```
+
+The answer also has `warnings`, empty when there is nothing to say; the user
+guide lists the codes ([docs/19-guide.md](../docs/19-guide.md), "The local API").
 
 The endpoint is under both names because the two libraries people actually use
 spell it differently and neither accepts the other's.

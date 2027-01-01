@@ -268,6 +268,14 @@ pub struct Profile {
     pub last_opened_at: Option<String>,
 }
 
+/// 一次启动的出口（`launch_exits`）。IP 只存不读：比较和提醒都用不到它。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchExit {
+    pub proxy_id: Option<String>,
+    pub country: Option<String>,
+    pub timezone: Option<String>,
+}
+
 impl Store {
     pub async fn open(path: &Path) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent() {
@@ -404,6 +412,19 @@ impl Store {
             );
 
             CREATE INDEX IF NOT EXISTS credentials_by_profile ON credentials(profile_id);
+
+            -- 每个环境上一次启动时的出口，供下一次启动比较「出口变了没有」。
+            -- 单独一张表而不是 profiles 的列：团队环境不在 profiles 里，也要比较。
+            -- 只存在这台机器上，不随导出、上传离开。
+            CREATE TABLE IF NOT EXISTS launch_exits (
+                profile_id  TEXT PRIMARY KEY,
+                -- 当时走的代理，直连为 NULL：换了代理就不能再拿旧地点顶替。
+                proxy_id    TEXT,
+                ip          TEXT,
+                country     TEXT,
+                timezone    TEXT,
+                at          TEXT NOT NULL
+            );
 
             -- Added after the first release of the schema. SQLite has no
             -- IF NOT EXISTS for columns, so these run through a separate path
@@ -911,6 +932,42 @@ impl Store {
         Ok(())
     }
 
+    /// 记下这个环境这次启动的出口，见 `launch_exits`。
+    pub async fn record_launch_exit(
+        &self,
+        profile_id: &str,
+        proxy_id: Option<&str>,
+        ip: Option<&str>,
+        country: Option<&str>,
+        timezone: Option<&str>,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO launch_exits (profile_id, proxy_id, ip, country, timezone, at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(profile_id) DO UPDATE SET
+                proxy_id = excluded.proxy_id, ip = excluded.ip, country = excluded.country,
+                timezone = excluded.timezone, at = excluded.at",
+        )
+        .bind(profile_id)
+        .bind(proxy_id)
+        .bind(ip)
+        .bind(country)
+        .bind(timezone)
+        .bind(now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// 这个环境上一次启动时的出口；从未记过时为 None。
+    pub async fn last_launch_exit(&self, profile_id: &str) -> anyhow::Result<Option<LaunchExit>> {
+        let row = sqlx::query("SELECT proxy_id, country, timezone FROM launch_exits WHERE profile_id = ?")
+            .bind(profile_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|r| LaunchExit { proxy_id: r.get("proxy_id"), country: r.get("country"), timezone: r.get("timezone") }))
+    }
+
     /// The cookie key of a local profile that has one of its own (#67).
     ///
     /// `Ok(None)` is the usual answer: the profile's cookies are under this
@@ -1197,7 +1254,8 @@ impl Store {
                     x.id AS px_id, x.name AS px_name, x.kind AS px_kind, x.host AS px_host,
                     x.port AS px_port, x.username AS px_user, x.password AS px_pass,
                     x.last_country AS px_country, x.last_ip AS px_ip,
-                    x.last_timezone AS px_tz, x.last_location AS px_loc
+                    x.last_timezone AS px_tz, x.last_location AS px_loc,
+                    x.checker_url AS px_checker
              FROM profiles f
              LEFT JOIN projects p ON p.id = f.project_id AND p.deleted_at IS NULL
              LEFT JOIN proxies x ON x.id = f.proxy_id AND x.deleted_at IS NULL
@@ -1209,9 +1267,13 @@ impl Store {
 
         Ok(row.map(|r| {
             let sealed: Option<String> = r.get("px_pass");
+            let checker: Option<String> = r.get("px_checker");
             let mut profile = row_to_profile(r);
             if let Some(proxy) = profile.proxy.as_mut() {
                 proxy.password = sealed.map(|v| self.vault.open_value(&v));
+                // 启动时的出口查询要问操作者指定的检测服务。原先这里没有带上，
+                // 启动一律去问默认的 ipinfo.io，与「检测」按钮问的不是同一家。
+                proxy.checker_url = checker;
             }
             profile
         }))
@@ -1383,6 +1445,8 @@ impl Store {
             .bind(id)
             .execute(&self.pool)
             .await?;
+        // 「彻底删除」也包括它去过哪里。
+        sqlx::query("DELETE FROM launch_exits WHERE profile_id = ?").bind(id).execute(&self.pool).await?;
         Ok(())
     }
 
@@ -2155,6 +2219,44 @@ mod tests {
         // Leaving a cookie jar behind for a profile the operator believes they
         // destroyed is the opposite of what emptying a trash means.
         assert!(!dir.exists(), "the profile directory survived the purge");
+    }
+
+    #[tokio::test]
+    async fn the_last_launch_exit_is_kept_per_profile_and_goes_with_it() {
+        let s = store().await;
+        let project = s.default_project().await.unwrap();
+        let id = s.upsert_profile(&blank(&project, "a")).await.unwrap();
+        assert_eq!(s.last_launch_exit(&id).await.unwrap(), None);
+        s.record_launch_exit(&id, Some("px"), Some("198.51.100.7"), Some("DE"), Some("Europe/Berlin")).await.unwrap();
+        // 再启动一次：覆盖，而不是多一行。
+        s.record_launch_exit(&id, None, None, Some("US"), None).await.unwrap();
+        // 团队环境不在 profiles 里，也记得住。
+        s.record_launch_exit("team-1", None, None, Some("FR"), None).await.unwrap();
+        assert_eq!(
+            s.last_launch_exit(&id).await.unwrap(),
+            Some(LaunchExit { proxy_id: None, country: Some("US".into()), timezone: None })
+        );
+        s.delete_profile(&id).await.unwrap();
+        s.purge_profile(&id, std::path::Path::new("/nonexistent")).await.unwrap();
+        assert_eq!(s.last_launch_exit(&id).await.unwrap(), None);
+        assert!(s.last_launch_exit("team-1").await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_launch_asks_the_checker_the_proxy_names() {
+        let s = store().await;
+        let project = s.default_project().await.unwrap();
+        let proxy: Proxy = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "px", "kind": "socks5", "host": "192.0.2.1", "port": 1080,
+            "username": null, "password": null, "last_country": null, "last_ip": null,
+            "rotate_url": null, "checker_url": "https://checker.example.test/json"
+        }))
+        .unwrap();
+        let mut p = blank(&project, "a");
+        p.proxy_id = Some(s.upsert_proxy(&proxy).await.unwrap());
+        let id = s.upsert_profile(&p).await.unwrap();
+        let read = s.profile(&id).await.unwrap().unwrap();
+        assert_eq!(read.proxy.unwrap().checker_url.as_deref(), Some("https://checker.example.test/json"));
     }
 
     #[tokio::test]

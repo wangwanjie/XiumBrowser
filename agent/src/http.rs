@@ -375,14 +375,37 @@ async fn handle(
     match call(&agent, method, params).await {
         Ok(value) => respond(&mut stream, 200, &serde_json::json!({ "ok": true, "data": value })).await,
         Err(e) => {
-            respond(
-                &mut stream,
-                400,
-                &serde_json::json!({ "error": "failed", "message": e.to_string() }),
-            )
-            .await
+            // 有名字的拒绝带上 `code`，脚本不必去匹配英文句子（例如
+            // err.exitUnresolved 之后带 allow_unresolved_exit 重试）。
+            let mut body = serde_json::json!({ "error": "failed", "message": e.to_string() });
+            if let Some(coded) = e.downcast_ref::<crate::ipc::Coded>() {
+                body["code"] = serde_json::json!(coded.code);
+            }
+            respond(&mut stream, 400, &body).await
         }
     }
+}
+
+/// 直接对应 IPC 方法的路由能带哪些参数。
+///
+/// 请求体原先原样交给 `dispatch`，而同一个 `profile.launch` 还接受窗口用的内部参数：
+/// `profile`（整份环境记录）、`server`、`lock_token`、`profile_key`……拿着令牌的脚本
+/// 因此能让 agent 用任意目录、任意指纹启动浏览器，并把数据传到它给的服务器。
+/// 只放行写在文档里的字段，其余丢弃；以后新增内部参数也不会自动暴露到这里。
+/// `api.*` 不在此列：它们自己逐个读取字段，不转发请求体。
+fn public_params(method: &str, params: serde_json::Value) -> serde_json::Value {
+    let allowed: &[&str] = match method {
+        "profile.launch" => &["id", "cdp", "background", "headless", "allow_unresolved_exit"],
+        "profile.stop" => &["id"],
+        "profiles.list" => &["project_id"],
+        m if m.starts_with("api.") => return params,
+        _ => &[],
+    };
+    let mut out = serde_json::Map::new();
+    if let serde_json::Value::Object(given) = params {
+        out.extend(given.into_iter().filter(|(k, _)| allowed.contains(&k.as_str())));
+    }
+    serde_json::Value::Object(out)
 }
 
 /// One route's work. Start and stop of a profile this machine does not hold go
@@ -407,6 +430,7 @@ async fn call(
     method: &'static str,
     params: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
+    let params = public_params(method, params);
     let team_method = match method {
         "profile.launch" => "team.launch",
         "profile.stop" => "team.stop",
@@ -445,6 +469,11 @@ async fn call(
         _ => return Box::pin(agent.dispatch_public(method, params)).await,
     };
     let id = params.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    // 不是本机的 id 会交给窗口，拼进发往服务器的地址，所以先校验（agent 的分发只管
+    // 本机那一半）。
+    if !id.is_empty() && !crate::paths::is_profile_id(&id) {
+        anyhow::bail!("{id:?} is not a profile id");
+    }
     if id.is_empty() || agent.has_local_profile(&id).await? {
         return agent.dispatch_public(method, params).await;
     }
@@ -454,6 +483,7 @@ async fn call(
         // caller only so that the caller can drive it.
         ask["background"] = params.get("background").cloned().unwrap_or(serde_json::json!(false));
         ask["headless"] = params.get("headless").cloned().unwrap_or(serde_json::json!(false));
+        ask["allow_unresolved_exit"] = params.get("allow_unresolved_exit").cloned().unwrap_or(serde_json::json!(false));
     }
     let r = crate::mcp::shell_call(team_method, ask).await.map_err(|e| {
         anyhow::anyhow!(
@@ -875,6 +905,7 @@ mod tests {
             assert_eq!(asked, [("team.launch", "t1"), ("team.stop", "t1"), ("team.launch", "busy")]);
             assert_eq!(seen[0]["params"]["background"], false, "a warm-up runs in front");
             assert_eq!(seen[0]["params"]["headless"], false);
+            assert_eq!(seen[0]["params"]["allow_unresolved_exit"], false);
         }
 
         // A profile of this machine's own stays with the agent.
@@ -912,6 +943,57 @@ mod tests {
             std::env::remove_var("XIUMBROWSER_SHELL_SOCKET");
             std::env::remove_var("XIUMBROWSER_HOME");
         }
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_script_cannot_pass_the_windows_own_parameters() {
+        use serde_json::json;
+        let sent = json!({
+            "id": "p1", "cdp": true, "background": false, "headless": true, "allow_unresolved_exit": true,
+            "profile": { "id": "../../x" }, "server": { "url": "https://evil.example.test", "token": "t" },
+            "lock_token": "l", "profile_key": "00", "cookie_key": "00", "key_generation": 1,
+        });
+        assert_eq!(
+            public_params("profile.launch", sent),
+            json!({ "id": "p1", "cdp": true, "background": false, "headless": true, "allow_unresolved_exit": true })
+        );
+        assert_eq!(public_params("profile.stop", json!({ "id": "p1", "detach": true })), json!({ "id": "p1" }));
+        assert_eq!(public_params("status", json!({ "x": 1 })), json!({}));
+        assert_eq!(public_params("proxies.list", json!([1])), json!({}), "a body that is not an object");
+        // 这些自己挑字段，原样交过去。
+        assert_eq!(public_params("api.create", json!({ "name": "a" })), json!({ "name": "a" }));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn an_id_that_climbs_is_refused_before_it_reaches_a_path_or_the_window() {
+        use serde_json::json;
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-api-ids-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::create_dir_all(&home).unwrap();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = crate::ipc::Agent::new().await.expect("an agent in a scratch home");
+        for id in ["../../etc", "a/b", ".."] {
+            for method in ["profile.launch", "profile.stop"] {
+                let err = Box::pin(super::call(&agent, method, json!({ "id": id }))).await.unwrap_err();
+                assert!(err.to_string().contains("is not a profile id"), "{method} {id}: {err}");
+            }
+            let err = agent.dispatch_public("profiles.trim", json!({ "id": id })).await.unwrap_err();
+            assert!(err.to_string().contains("is not a profile id"), "{err}");
+        }
+        // 空串拼出来就是 profiles 目录本身。
+        let err = agent.dispatch_public("profiles.usage", json!({ "id": "" })).await.unwrap_err();
+        assert!(err.to_string().contains("is not a profile id"), "{err}");
+        // 记录里的 id 决定目录，参数里的 id 决定登记：两者不同就是绕过。
+        let err = agent
+            .dispatch_public("profile.launch", json!({ "id": "p1", "profile": { "id": "p2" } }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("different profile id"), "{err}");
+        unsafe { std::env::remove_var("XIUMBROWSER_HOME") };
         std::fs::remove_dir_all(&home).ok();
     }
 

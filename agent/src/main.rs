@@ -320,7 +320,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // nothing, which checkers read as "WebRTC disabled" and which no user
     // sees. tools/detect-suite/checkers passes the exit it measured.
     if let Some(ip) = opt("--exit-ip") {
-        ipc::add_webrtc_exit(&mut config, Some(&ip));
+        ipc::add_webrtc_exit(&mut config, Some(&ip), None);
     }
     // For bisecting a checker's verdict from a terminal: a JSON merge patch
     // over the derived config (RFC 7386; null removes a key, and the launch
@@ -611,8 +611,9 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 ///
 /// XiumBrowser 0.1.0：首个自建内核（Chrome 158.0.8127.89，补丁与上游 0.9.0 相同，品牌改为 XiumBrowser）。
 /// XiumBrowser 0.10.2：版本号与上游对齐，补丁序列为上游 0.10.2（Chrome 159.0.8154.59）。
-/// 本仓库发布对应内核前，下面的 CORE_BUILD_ENGINE 哈希仍是占位，要换成本仓库构建出的内核。
-pub const CORE_BUILD: &str = "0.10.2";
+/// XiumBrowser 0.10.7：Chromium 版本不变，补丁做了一致性整改（画布/WebGL 噪声、Client Hints 头
+/// 等，见 core/patches/series），由 core-build.yml 运行 52717916042 编出。
+pub const CORE_BUILD: &str = "0.10.7";
 
 /// `0.2.10` as (0, 2, 10); None for anything else.
 pub fn parse_release(s: &str) -> Option<(u32, u32, u32)> {
@@ -666,15 +667,22 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 /// ones that were current. The owner of this project saw the bar on a core
 /// byte-identical to 0.2.10 (08.10.2026) and rightly asked why. Comparing the
 /// file settles it without a 150 MB download. Update these with CORE_BUILD.
-#[cfg(target_os = "macos")]
+/// macOS 的哈希含签名，每次打包都会变：取 core build 运行里最新的那份包（collect-core.sh 发的
+/// 就是它），同一次运行重跑过打包就要重新填。
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
-    "dac90d48b82c25d28f0013844206564cacb388b7ec7949703e6a4800669979f6",
+    "77a40008d5ebc3acb73f6b5fe9e71b8776d582b2f61779af747550d96ebc8347",
+));
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
+    "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
+    "10c1e9089f6ebc7f27780b76e9734a0dd108a29ab718ba020018deee9b57a8bd",
 ));
 #[cfg(windows)]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "chrome.dll",
-    "e072045bee4e90ad2b96635937da1a78af33e9cad3780c4230ab9d9933f437c7",
+    "249732f91a8a44a75d13317222814233eaf6a9d90073a0f65c9f3845968dc595",
 ));
 #[cfg(not(any(target_os = "macos", windows)))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = None;
@@ -1038,6 +1046,16 @@ pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::ENV;
+
+    /// 内核升级时只改了 core/CHROMIUM_VERSION 而漏改这里，Client Hints 里的完整
+    /// 版本号就会与 UA 及真实内核对不上。
+    #[test]
+    fn the_chrome_version_is_the_cores() {
+        let core = include_str!("../../core/CHROMIUM_VERSION").trim();
+        assert_eq!(super::CHROME_FULL_VERSION, core);
+        assert_eq!(core.split('.').count(), 4, "{core}");
+        assert_eq!(core.split('.').next(), Some(super::CHROME_MAJOR.to_string().as_str()));
+    }
 
     /// Held by every test that writes XIUMBROWSER_CORE or XIUMBROWSER_HOME.
     ///

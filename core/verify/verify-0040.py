@@ -85,9 +85,27 @@ PROBE = """
   const live = new AudioContext();
   const latency = {base: live.baseLatency, output: live.outputLatency,
                    rate: live.sampleRate};
-  live.close();
+  const state = live.state;
+  // 静音播放一小段：outputLatency 只有真正开始输出后才不为 0
+  const quiet = live.createGain(), tone = live.createOscillator();
+  quiet.gain.value = 0;
+  tone.connect(quiet).connect(live.destination); tone.start();
+  await live.resume();
+  for (let i = 0; i < 30 && !live.outputLatency; i++) {
+    await new Promise(r => setTimeout(r, 100));
+  }
+  latency.playing = live.outputLatency;
+  latency.state = state;
+  await live.close();
 
-  return JSON.stringify({one, two, latency});
+  // 单声道进压缩器：同一增益乘同一样本，左右声道逐位相等
+  const st = new OfflineAudioContext(2, 5000, 44100);
+  const so = st.createOscillator(); so.type = 'triangle'; so.frequency.value = 10000;
+  so.connect(st.createDynamicsCompressor()).connect(st.destination); so.start();
+  const sb = await st.startRendering(), L = sb.getChannelData(0), R = sb.getChannelData(1);
+  const lrOff = L.reduce((n, v, i) => n + (v !== R[i]), 0);
+
+  return JSON.stringify({one, two, latency, lrOff});
 })()
 """
 
@@ -152,7 +170,9 @@ def main():
 
     config = {"noise": {"audioSeed": SEED_A},
               "audio": {"outputLatency": LATENCY}}
-    with launch(CORE, config) as s:
+    # 允许无手势播放，否则 resume() 会一直等用户点击
+    with launch(CORE, config,
+                extra_args=("--autoplay-policy=no-user-gesture-required",)) as s:
         a = json.loads(s.js(PROBE))
         print(f"  seed A sum: {a['one']['sum']!r}")
         print(f"  latency: {a['latency']}")
@@ -183,18 +203,24 @@ def main():
                      f"a constant source renders exactly its constant "
                      f"({flat['flatOff']} of 1000 samples off 0.5)")
 
-        claims.check(abs(a["latency"]["output"] - LATENCY) < 1e-12,
-                     f"outputLatency is the persona's "
-                     f"(got {a['latency']['output']})")
-        claims.check(0 < a["latency"]["output"] < 1,
+        claims.check(a["lrOff"] == 0,
+                     f"单声道经过压缩器，左右声道逐位相等（{a['lrOff']} 个样本不等）")
+        claims.check(a["latency"]["output"] == 0,
+                     f"刚创建、还没出声的 AudioContext 输出延迟为 0，与真 Chrome 相同"
+                     f"（{a['latency']['output']}，{a['latency']['state']}）")
+        claims.check(abs(a["latency"]["playing"] - LATENCY) < 1e-12,
+                     f"outputLatency is the persona's once it plays "
+                     f"(got {a['latency']['playing']})")
+        claims.check(0 < a["latency"]["playing"] < 1,
                      f"and it is a plausible duration — a negative or absurd "
-                     f"latency is its own tell ({a['latency']['output']} s)")
-        claims.check(0 < a["latency"]["base"] <= a["latency"]["output"],
+                     f"latency is its own tell ({a['latency']['playing']} s)")
+        claims.check(0 < a["latency"]["base"] <= a["latency"]["playing"],
                      f"baseLatency is positive and no larger than the output "
                      f"latency it is part of "
-                     f"({a['latency']['base']} <= {a['latency']['output']})")
+                     f"({a['latency']['base']} <= {a['latency']['playing']})")
 
-    with launch(CORE, {"noise": {"audioSeed": SEED_B}}) as s:
+    with launch(CORE, {"noise": {"audioSeed": SEED_B}},
+                extra_args=("--autoplay-policy=no-user-gesture-required",)) as s:
         b = json.loads(s.js(PROBE))
         print(f"  seed B sum: {b['one']['sum']!r}")
         claims.check(b["one"]["sum"] != a["one"]["sum"],
@@ -202,7 +228,8 @@ def main():
                      f"profile shares one audio hash "
                      f"({b['one']['sum']} vs {a['one']['sum']})")
 
-    with launch(CORE, None) as s:
+    with launch(CORE, None,
+                extra_args=("--autoplay-policy=no-user-gesture-required",)) as s:
         bare = json.loads(s.js(PROBE))
         print(f"  unconfigured sum: {bare['one']['sum']!r}")
 

@@ -2,6 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import type { Me, Profile } from "../api";
+import type { PersonaIndex } from "../consistency";
 import { useI18n } from "../i18n";
 import { listEmptyState, type PendingOp, type ProfileKey } from "../profileActions";
 import type { RowError } from "../hooks/useActivity";
@@ -70,7 +71,7 @@ export function SharedProfiles({
   thisMachine: string;
   busy: boolean;
   pending: ReadonlyMap<ProfileKey, PendingOp>;
-  personas: Set<string> | null;
+  personas: PersonaIndex | null;
   onOpen: (p: Profile) => void;
   onTakeOver: (p: Profile) => void;
   onStop: (p: Profile) => void;

@@ -101,6 +101,13 @@ pub fn dock_dir() -> PathBuf {
     data_dir().join("dock.noindex")
 }
 
+/// 能不能当 profile id 用。id 会直接拼进目录（[`profile_dir`]），所以只收字母、
+/// 数字、`-` 和 `_`：本机与服务器发的都是 UUID。分隔符、`..`、空串一律不行——
+/// 空串拼出来就是所有 profile 的上级目录。
+pub fn is_profile_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// Where a profile's browser data lives between runs.
 pub fn profile_dir(profile_id: &str) -> PathBuf {
     data_dir().join("profiles").join(profile_id)
@@ -230,6 +237,16 @@ mod tests {
         // "Wipe XiumBrowser" has to remove the browser as well, or 134 MB survives an
         // uninstall in a directory nobody would think to look in.
         assert!(core_dir().starts_with(data_dir()));
+    }
+
+    #[test]
+    fn a_profile_id_never_leaves_its_directory() {
+        assert!(is_profile_id("0192f0c1-7a2b-7c3d-8e4f-5a6b7c8d9e0f"));
+        assert!(is_profile_id("p_1"));
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b", "C:", "a.b", "a b", "a\0b", "профиль"] {
+            assert!(!is_profile_id(bad), "{bad:?}");
+        }
+        assert!(!is_profile_id(&"a".repeat(129)));
     }
 
     #[test]

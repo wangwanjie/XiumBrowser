@@ -54,6 +54,9 @@
 # Sec-CH-UA-* headers AND navigator.userAgentData, so the override lives there
 # and nowhere else.
 0011-navigator-ua-data.patch!          # user_agent_utils.cc changes most releases
+# navigator.cpuPerformance follows the claimed core count（2026-12-24）: Chrome derives
+# the tier from cores and CPU model, so 2 cores beside tier 4 is a contradiction
+# two getters expose. The host's own count keeps the host's own tier.
 0012-navigator-hardware.patch          # first real consumer of 0001
 # NOT NEEDED. Measured 31.07.2026: our build's navigator.plugins and
 # navigator.mimeTypes are byte-identical to real Chrome 150's — 5 entries, same
@@ -88,6 +91,9 @@
 # with no persona screen — true, and not the question. Measured 27.09.2026 on
 # 0.2.2: fv.pro "screen is not real", iphey eagle + pineapple; both gone once
 # media_values.cc read the same config. verify-0020 checks the agreement.
+#
+# Full screen（2026-12-24）: the window is the viewport, so the persona's chrome is not
+# added; outerHeight used to read taller than the screen.
 0020-screen-window.patch
 # Width and overlay mode must move together: an overlay scrollbar reserves no
 # layout space, so a configured width that layout never reserves is not a width
@@ -122,6 +128,10 @@
 # been through a compiler, let alone a browser. It is the first thing to run
 # verify-0021.py against on a Windows machine, and it is not "done" until that
 # has happened.
+#
+# A width of 0 forces overlay scrollbars and nothing more（2026-12-24）. A textarea's
+# default width includes the native thickness even then, and returning 0 for
+# the thickness made every textarea 16 px narrower than Chrome's.
 0021-scrollbar-width.patch
 
 # --- graphics ---------------------------------------------------------------
@@ -175,6 +185,11 @@
 # requestDevice() then fails exactly as it would on hardware that lacks it.
 # Adding one would advertise a capability the driver cannot provide and fail in
 # a way no real machine fails — worse than the leak it was meant to close.
+#
+# Limits apply to the ADAPTER only（2026-12-24）. They used to reach device.limits too,
+# which in Chrome holds the spec defaults (maxTextureDimension2D 8192) unless a
+# page asks for more. They only ever narrow what the hardware offers, and
+# core-features-and-limits, which every adapter has, is never hidden.
 0032-webgpu-adapter.patch!             # WebGPU is still moving fast upstream
 0033-client-rects.patch
 
@@ -182,6 +197,11 @@
 # Silence and flat runs are left exact: an unconnected oscillator renders zeros
 # on every machine, and fv.pro checks exactly that (100 samples of a 0 Hz
 # oscillator, 27.09.2026). Every sample of a moving signal is still perturbed.
+#
+# The noise is a function of the seed and the sample's own value（2026-12-24）, so equal
+# inputs give equal outputs: left equals right, and rendering twice agrees.
+# outputLatency reads the config only once the hardware reports one, since a
+# context that is not running answers 0.
 0040-audio-noise.patch
 0041-speech-voices.patch
 # The nineteen "Google ..." voices: Chrome's network TTS is a component
@@ -210,6 +230,9 @@
 # local-fonts grant handed out every installed family, hidden ones included,
 # while 0050/0051 made them measure absent (issue 33). The rule moves behind
 # xiumbrowser_font_filter.h so both read one copy.
+# Also here（2026-12-24）: the face a lookup RESOLVED to is checked by its own family
+# name. The OS takes PostScript and full names as well, so "HelveticaNeue-Bold"
+# used to resolve while "Helvetica Neue" was hidden. Blocklist only.
 0052-font-access-filter.patch
 
 # --- devices ----------------------------------------------------------------
@@ -319,6 +342,11 @@
 # nothing connects. Patches third_party/webrtc, a nested gclient checkout --
 # apply.sh skips it when already applied, refresh.sh diffs it in its own repo.
 # Verified in core/verify/verify-0071.py.
+#
+# Since 2026-12-24 the mDNS name is per document, as Chrome's is: one name per
+# launch let two unrelated sites read the same uuid. A STUN host that cannot
+# exist (RFC 2606/6761 names, single labels) answers error 701 and no srflx, and
+# srflx arrives after the exit's round trip (webrtc.stunDelayMs).
 0071-webrtc-synthetic-candidates.patch!   # basic_port_allocator.cc is webrtc's
 
 # --- time & locale ----------------------------------------------------------
@@ -472,6 +500,7 @@
 0110-os-crypt-key.patch
 
 # --- misc js ----------------------------------------------------------------
+# A phone persona's three heap values are bucketed as Chrome buckets them（2026-12-24）.
 0120-performance-memory.patch
 # Was one entry for two APIs. They are two vectors and the house rule says one
 # patch per vector — and the two verdicts came out opposite, which settles it.
@@ -555,6 +584,14 @@
 # refused, so create() never pulls gigabytes through the profile's proxy.
 # Verified in core/verify/verify-0123.py.
 0123-built-in-ai.patch
+
+# The Client Hints a page never sees in JavaScript say what JavaScript says
+# (2026-12-24). 0010, 0020 and 0122 changed navigator.deviceMemory,
+# devicePixelRatio and navigator.connection; the Device-Memory, DPR,
+# Viewport-Width, RTT, Downlink and ECT headers are built elsewhere, in the
+# browser process and in FrameFetchContext, and still carried the host's.
+# Verified in core/verify/verify-0124.py.
+0124-client-hint-headers.patch
 
 # MOBILE SCREEN (docs/18, step 3). A Chrome window on macOS is never narrower
 # than 500, so a 384-wide phone persona's page saw a 500-wide viewport on a

@@ -243,6 +243,7 @@
       "kind": "videoinput"
     }
   ],
+  "js_heap_size_limit": 3140000000,
   "memory_gb": 8,
   "mobile": {
     "connection": "wifi",

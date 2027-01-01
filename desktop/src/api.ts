@@ -841,6 +841,24 @@ export interface LaunchResult {
   expires_at?: string;
   restrictions?: Record<string, boolean>;
   renewed?: boolean;
+  /** 出口提醒（agent/src/ipc/exit_notice.rs）；旧 agent 不发。 */
+  warnings?: LaunchWarning[] | null;
+}
+
+/** 一个出口的位置，两项都可能缺。 */
+export interface ExitPlace {
+  country?: string | null;
+  timezone?: string | null;
+}
+
+export interface LaunchWarning extends ExitPlace {
+  code: string;
+  /** exit_changed：上一次启动与这一次。 */
+  previous?: ExitPlace;
+  current?: ExitPlace;
+  /** timezone_mismatch：环境固定的与出口所在的。 */
+  pinned?: string;
+  exit?: string;
 }
 
 const TOKEN_KEY = "xiumbrowser.token";
@@ -1323,9 +1341,10 @@ export const api = {
       ? cmd<{ moved: number }>("move_profiles", { ids, projectId, origin: origin ?? null })
       : Promise.reject(new ApiError(0, "Moving profiles is desktop-only for now.")),
 
-  launch: (profileId: string, force = false, origin?: Origin): Promise<LaunchResult> =>
+  /** `allowUnresolvedExit`：出口位置未知也打开，仅在用户确认后传入。 */
+  launch: (profileId: string, force = false, origin?: Origin, allowUnresolvedExit = false): Promise<LaunchResult> =>
     isDesktop
-      ? cmd<LaunchResult>("launch", { profileId, force, origin: origin ?? null })
+      ? cmd<LaunchResult>("launch", { profileId, force, origin: origin ?? null, allowUnresolvedExit })
       : http<LaunchResult>(`/v1/profiles/${profileId}/lock`, {
           method: "POST",
           body: JSON.stringify({

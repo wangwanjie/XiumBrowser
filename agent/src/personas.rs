@@ -36,6 +36,25 @@ pub fn host_chip() -> Option<&'static str> {
     .as_deref()
 }
 
+/// 本机的 macOS 版本（"27.2.1"），取自 `kern.osproductversion`，进程内只读一次。
+/// Chrome 的 Sec-CH-UA-Platform-Version 报的就是它。非 macOS 返回 None。
+fn host_macos() -> Option<&'static str> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            if !cfg!(target_os = "macos") {
+                return None;
+            }
+            let out = std::process::Command::new("/usr/sbin/sysctl")
+                .args(["-n", "kern.osproductversion"])
+                .output()
+                .ok()?;
+            let version = String::from_utf8(out.stdout).ok()?.trim().to_string();
+            (!version.is_empty()).then_some(version)
+        })
+        .as_deref()
+}
+
 /// A macOS persona on this Mac names this Mac's chip and reports this Mac's
 /// core count, unless the profile pinned a count of its own. See
 /// `Persona::name_the_host_chip` for the chip (issue #56).
@@ -47,6 +66,8 @@ pub fn host_chip() -> Option<&'static str> {
 /// one. An odd count (an 11-core M3 Pro) fails `validate` and is left as the
 /// persona has it.
 ///
+/// 系统版本也用本机的：只换芯片名会得到 "Apple M5 + macOS 15.2" 这种不存在的机器。
+///
 /// Every place that turns a persona into a core config goes through here, so
 /// the preview shows what the launch will claim.
 pub fn fit_to_host(p: &mut Persona, cores_pinned: bool) {
@@ -55,6 +76,11 @@ pub fn fit_to_host(p: &mut Persona, cores_pinned: bool) {
         return;
     }
     p.name_the_host_chip(chip);
+    if let Some(version) = host_macos() {
+        p.report_host_macos(version);
+    }
+    // 版本读不到时，至少不低于本机芯片所需的最低版本。
+    p.lift_macos_to_chip();
     if !cores_pinned {
         if let Some(n) = std::thread::available_parallelism().ok().map(|n| n.get() as u32) {
             if n % 2 == 0 && n <= 128 {
@@ -133,7 +159,11 @@ fn load_dir(dir: &std::path::Path, out: &mut Vec<Persona>) {
                 .ok()
                 .and_then(|raw| serde_json::from_str::<Persona>(&raw).ok())
             {
-                Some(p) if !out.iter().any(|b| b.id == p.id) => out.push(p),
+                Some(mut p) if !out.iter().any(|b| b.id == p.id) => {
+                    // 旧文件可能写着芯片装不了的系统版本，抬到最低版本后照常可用。
+                    p.lift_macos_to_chip();
+                    out.push(p);
+                }
                 Some(_) => tracing::warn!(?path, "persona id already present — ignored"),
                 None => tracing::warn!(?path, "persona does not parse — ignored"),
             }
@@ -221,6 +251,11 @@ mod tests {
                 if cores % 2 == 0 {
                     assert_eq!(p.cpu.cores, cores, "{}", p.id);
                 }
+                // 系统版本是本机的，三段；UA 里的版本仍是 Chrome 冻结的那个。
+                let host = host_macos().expect("a Mac has a version");
+                assert!(p.os.ch_platform_version.starts_with(host), "{} {host}", p.os.ch_platform_version);
+                assert_eq!(p.os.ch_platform_version.split('.').count(), 3);
+                assert!(p.os.user_agent_template.contains("Mac OS X 10_15_7)"), "{}", p.os.user_agent_template);
                 let mut pinned = was.clone();
                 fit_to_host(&mut pinned, true);
                 assert_eq!(pinned.cpu.cores, was.cpu.cores, "a pinned count stays");

@@ -29,6 +29,9 @@ use crate::launcher;
 use crate::paths;
 use crate::store::{Profile, Proxy, Store};
 
+mod exit_notice;
+mod owner;
+
 #[derive(Debug, Deserialize)]
 struct Request {
     #[serde(default)]
@@ -104,6 +107,87 @@ pub struct Coded {
 /// refusal: two notices, one of them in the wrong language.
 fn refusal(id: &str, e: &anyhow::Error) -> serde_json::Value {
     serde_json::json!({ "id": id, "reason": e.to_string(), "code": e.downcast_ref::<Coded>().map(|c| c.code) })
+}
+
+/// 目录归一个这个 agent 不认识的浏览器：agent 崩溃或重启前打开的那个窗口。
+fn open_elsewhere() -> anyhow::Error {
+    Coded {
+        code: "err.profileOrphaned",
+        message: "this profile's browser is still open from before XiumBrowser's background service restarted. \
+                  Close that browser window, then try again"
+            .into(),
+    }
+    .into()
+}
+
+fn is_open_error(why: &str) -> anyhow::Error {
+    Coded { code: "err.profileOpen", message: why.into() }.into()
+}
+
+/// 会拼进目录、或作为环境标识传下去的 id，在分发之前统一校验。
+///
+/// 放在这里而不是每个分支里：分支很多，漏掉一个就能用 `../` 指到 profiles 目录之外，
+/// 空串则正好指到 profiles 目录本身。
+fn check_profile_ids(method: &str, params: &serde_json::Value) -> anyhow::Result<()> {
+    let check = |v: &serde_json::Value| match v.as_str() {
+        Some(id) if !paths::is_profile_id(id) => Err(anyhow::anyhow!("{id:?} is not a profile id")),
+        _ => Ok(()),
+    };
+    // 其他方法的 `id` 是代理、项目、线路的；`profiles.upsert` 的空 id 表示新建；
+    // `profile.preview` 预览的环境还不存在。
+    let own_id = ["profile.", "profiles.", "page.", "warm."].iter().any(|p| method.starts_with(p));
+    let may_be_new = matches!(method, "profiles.upsert" | "profile.preview");
+    if own_id {
+        if let Some(id) = params.get("id").filter(|v| !(may_be_new && v.as_str() == Some(""))) {
+            check(id)?;
+        }
+    }
+    for key in ["profile_id", "remote_id", "from_profile_id"] {
+        if let Some(id) = params.get(key) {
+            check(id)?;
+        }
+    }
+    for id in params.get("profile_ids").and_then(|v| v.as_array()).into_iter().flatten() {
+        check(id)?;
+    }
+    // 随启动下发的团队环境记录：目录取自记录里的 id，运行表按参数里的 id 登记，两者必须是同一个。
+    if method == "profile.launch" {
+        if let Some(inner) = params.get("profile").and_then(|p| p.get("id")) {
+            check(inner)?;
+            anyhow::ensure!(Some(inner) == params.get("id"), "the profile record is for a different profile id");
+        }
+    }
+    Ok(())
+}
+
+/// 启动方式。都默认关闭。
+#[derive(Debug, Clone, Copy, Default)]
+struct LaunchOptions {
+    cdp: bool,
+    background: bool,
+    headless: bool,
+    /// 出口地点未知也照样打开（UTC / en-US），见 `exit_notice::must_confirm`。
+    allow_unresolved_exit: bool,
+}
+
+impl LaunchOptions {
+    /// agent 自己要驱动页面的启动：带调试端口的普通窗口。
+    fn driven(params: &serde_json::Value) -> Self {
+        Self { cdp: true, allow_unresolved_exit: flag_param(params, "allow_unresolved_exit"), ..Self::default() }
+    }
+}
+
+/// 这个浏览器是不是为这次预热打开的：「做完后关闭」只关这样的。原本就开着的，
+/// 可能有人正在里面工作。
+///
+/// 团队环境由窗口先打开再交过来，到这里时总是「已在运行」；窗口只给自己刚打开的
+/// 那些带上名字（commands.rs `warm_start` 的 `names`），据此区分。
+fn opened_for_warming(params: &serde_json::Value, id: &str, was_running: bool) -> bool {
+    !was_running || params.get("names").and_then(|n| n.get(id)).is_some()
+}
+
+fn flag_param(params: &serde_json::Value, name: &str) -> bool {
+    params.get(name).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// 一条绑定的问题：代理已删除为 `missing`，已停用为 `disabled`，正常为 `None`。
@@ -385,6 +469,8 @@ pub struct ExitFacts {
     /// "lat,lng" as reported. Kept as the checker wrote it so that whatever
     /// stores it and whatever reads it cannot disagree about rounding.
     pub location: Option<String>,
+    /// 检测服务自己的时区，与数据库走时不同时才有（见 `geoip::Exit`）。
+    pub checker_timezone: Option<String>,
 }
 
 /// Split "lat,lng" into a pair, or nothing.
@@ -531,6 +617,57 @@ impl Agent {
             .await
     }
 
+    /// 占住一个已关闭的环境，用于改动或复制它的目录、记录；返回值放手之前，
+    /// 它的启动会被拒绝。
+    ///
+    /// 只看 `running` 不够：启动有几秒的准备时间（出口查询、下载团队数据），期间环境
+    /// 只在 `opening` 里；agent 重启之后，旧浏览器两边都不在（owner.rs）。
+    /// 正在关闭的先等它收尾：界面上「关闭」是立即返回的，紧接着的删除、清理是同一个
+    /// 人的下一步，不该被告知「还开着」。
+    ///
+    /// 普通 fn 返回已装箱的 future，理由同 `take_from_team`：不占 `dispatch` 的栈帧。
+    fn hold_closed<'a>(
+        &'a self,
+        id: &'a str,
+        why: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Opening>> + Send + 'a>> {
+        Box::pin(async move {
+            self.wait_closed(id).await;
+            let hold = {
+                let running = self.running.lock().await;
+                if running.contains_key(id) {
+                    return Err(is_open_error(why));
+                }
+                Opening::take(&self.opening, id).ok_or_else(|| is_open_error(why))?
+            };
+            if owner::is_open(&paths::profile_dir(id)) {
+                return Err(open_elsewhere());
+            }
+            Ok(hold)
+        })
+    }
+
+    /// 这些环境里有没有正在打开、已打开或被遗留浏览器占用的；有就拒绝（导出用）。
+    fn refuse_open<'a>(
+        &'a self,
+        ids: Vec<String>,
+        why: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            {
+                let running = self.running.lock().await;
+                let opening = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+                if ids.iter().any(|id| running.contains_key(id) || opening.contains(id)) {
+                    return Err(is_open_error(why));
+                }
+            }
+            if ids.iter().any(|id| owner::is_open(&paths::profile_dir(id))) {
+                return Err(open_elsewhere());
+            }
+            Ok(())
+        })
+    }
+
     /// Profiles with a browser open on this machine right now.
     async fn open_ids(&self) -> std::collections::HashSet<String> {
         self.running.lock().await.keys().cloned().collect()
@@ -564,7 +701,7 @@ impl Agent {
 
     /// Open a local profile with its debugging port and warm it.
     async fn farm_local(&self, s: &crate::farm::Start) -> anyhow::Result<()> {
-        self.launch(&s.profile_id, None, None, None, None, true, false, false).await?;
+        self.launch(&s.profile_id, None, None, None, None, LaunchOptions { cdp: true, ..Default::default() }).await?;
         let ws = self
             .running
             .lock()
@@ -897,12 +1034,13 @@ impl Agent {
         Box::pin(async move {
             use serde_json::json;
             let remote_id = str_param(&params, "remote_id")?;
-            if self.running.lock().await.contains_key(&remote_id) {
-                anyhow::bail!(
+            let _hold = self
+                .hold_closed(
+                    &remote_id,
                     "close the profile first: a browser writes its cookie jar on its own \
-                     schedule, and a copy taken mid-run arrives logged out"
-                );
-            }
+                     schedule, and a copy taken mid-run arrives logged out",
+                )
+                .await?;
             let profile: Profile = serde_json::from_value(
                 params.get("profile").cloned().ok_or_else(|| anyhow::anyhow!("profile is required"))?,
             )?;
@@ -1284,6 +1422,7 @@ impl Agent {
     ) -> anyhow::Result<serde_json::Value> {
         use serde_json::json;
 
+        check_profile_ids(method, &params)?;
         if matches!(method, "status" | "profile.launch") {
             self.exit_when_idle.store(false, std::sync::atomic::Ordering::SeqCst);
         }
@@ -1467,9 +1606,7 @@ impl Agent {
             // and the operator would have no way to tell it happened.
             "profiles.trim" => {
                 let id = str_param(&params, "id")?;
-                if self.running.lock().await.contains_key(&id) {
-                    anyhow::bail!("close the profile first — Chromium holds its cache open");
-                }
+                let _hold = self.hold_closed(&id, "close the profile first — Chromium holds its cache open").await?;
                 let t = crate::usage::trim(&paths::profile_dir(&id))?;
                 Ok(serde_json::to_value(t)?)
             }
@@ -1502,9 +1639,7 @@ impl Agent {
                 let id = str_param(&params, "profile_id")?;
                 let source = str_param(&params, "path")?;
 
-                if self.running.lock().await.contains_key(&id) {
-                    anyhow::bail!("close the profile before importing into it");
-                }
+                let _hold = self.hold_closed(&id, "close the profile before importing into it").await?;
                 if self.store.profile(&id).await?.is_none() {
                     anyhow::bail!("no profile {id}");
                 }
@@ -2452,7 +2587,7 @@ impl Agent {
                     }
                     let is_running = self.running.lock().await.contains_key(&id);
                     if !is_running {
-                        if let Err(e) = self.launch(&id, None, None, None, None, true, false, false).await {
+                        if let Err(e) = self.launch(&id, None, None, None, None, LaunchOptions::driven(&params)).await {
                             refused.push(refusal(&id, &e));
                             continue;
                         }
@@ -2498,7 +2633,7 @@ impl Agent {
                     }
                     let is_running = self.running.lock().await.contains_key(&id);
                     if !is_running {
-                        if let Err(e) = self.launch(&id, None, None, None, None, true, false, false).await {
+                        if let Err(e) = self.launch(&id, None, None, None, None, LaunchOptions::driven(&params)).await {
                             refused.push(refusal(&id, &e));
                             continue;
                         }
@@ -2514,7 +2649,9 @@ impl Agent {
                         refused.push(json!({ "id": id, "reason": "no debugging port after launch" }));
                         continue;
                     };
-                    match self.start_warm(&id, &name, &ws, plan.clone()).await {
+                    let mut plan = plan.clone();
+                    plan.close_after = plan.close_after && opened_for_warming(&params, &id, is_running);
+                    match self.start_warm(&id, &name, &ws, plan).await {
                         Ok(()) => started.push(id),
                         Err(e) => refused.push(refusal(&id, &e)),
                     }
@@ -2630,9 +2767,9 @@ impl Agent {
 
             "profiles.reseed" => {
                 let id = str_param(&params, "id")?;
-                if self.running.lock().await.contains_key(&id) {
-                    anyhow::bail!("close the profile first — a fingerprint must not change mid-session");
-                }
+                let _hold = self
+                    .hold_closed(&id, "close the profile first — a fingerprint must not change mid-session")
+                    .await?;
                 let seed = self.store.reseed_profile(&id).await?;
                 Ok(json!({ "id": id, "fp_seed": seed }))
             }
@@ -2692,7 +2829,11 @@ impl Agent {
                 Ok(json!({ "moved": self.store.move_profiles(&ids, project).await? }))
             }
             "profiles.delete" => {
-                self.store.delete_profile(&str_param(&params, "id")?).await?;
+                let id = str_param(&params, "id")?;
+                // 界面上打开着的环境没有删除按钮，但本地 API 与 MCP 直接到这里：
+                // 移走一个还开着的环境，窗口会留在桌面上而列表里已经没有它。
+                let _hold = self.hold_closed(&id, "the profile is open; close it first").await?;
+                self.store.delete_profile(&id).await?;
                 Ok(json!({}))
             }
 
@@ -2906,17 +3047,14 @@ impl Agent {
                 // Nothing may be open: a browser writes its cookie jar on its
                 // own schedule, so exporting a running profile copies a
                 // half-written database that restores as a logged-out account.
-                {
-                    let running = self.running.lock().await;
-                    let live = self.store.profiles(Some(&id)).await?;
-                    if live.iter().any(|p| running.contains_key(&p.id)) {
-                        anyhow::bail!(
-                            "close the profiles in this project first — a browser writes its \
-                             cookies on its own schedule, and copying them while it runs \
-                             produces a profile that restores logged out"
-                        );
-                    }
-                }
+                let ids = self.store.profiles(Some(&id)).await?.into_iter().map(|p| p.id).collect();
+                self.refuse_open(
+                    ids,
+                    "close the profiles in this project first — a browser writes its \
+                     cookies on its own schedule, and copying them while it runs \
+                     produces a profile that restores logged out",
+                )
+                .await?;
 
                 let core_for = |p: &Profile| self.export_core(p);
                 let bytes = Box::pin(crate::transfer::export_project(
@@ -2936,13 +3074,14 @@ impl Agent {
                     .get("with_data")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
+                let why = "close every open profile first — a browser writes its cookies on its \
+                           own schedule, and copying them while it runs produces a profile that \
+                           restores logged out";
                 if !self.running.lock().await.is_empty() {
-                    anyhow::bail!(
-                        "close every open profile first — a browser writes its cookies on its \
-                         own schedule, and copying them while it runs produces a profile that \
-                         restores logged out"
-                    );
+                    return Err(is_open_error(why));
                 }
+                let ids = self.store.profiles(None).await?.into_iter().map(|p| p.id).collect();
+                self.refuse_open(ids, why).await?;
                 let core_for = |p: &Profile| self.export_core(p);
                 let files = Box::pin(crate::transfer::export_all(
                     &self.store, &dir, &passphrase, with_data, paths::profile_dir, &core_for,
@@ -3030,7 +3169,13 @@ impl Agent {
                                  CDP enabled"
                             );
                         }
-                        let out = self.launch(&id, None, None, None, None, true, false, false).await?;
+                        // 从没打开过的环境允许出口未知：导入时代理常常还没通，写完 Cookie
+                        // 就关闭；打开过的会恢复上次的标签页，那些网站会看到 UTC。
+                        let mut how = LaunchOptions::driven(&params);
+                        if self.store.profile(&id).await?.is_some_and(|p| p.last_opened_at.is_none()) {
+                            how.allow_unresolved_exit = true;
+                        }
+                        let out = self.launch(&id, None, None, None, None, how).await?;
                         let ws = out
                             .get("ws_endpoint")
                             .and_then(|v| v.as_str())
@@ -3075,15 +3220,13 @@ impl Agent {
 
             "profile.pack" => {
                 let id = str_param(&params, "id")?;
-                {
-                    let running = self.running.lock().await;
-                    if running.contains_key(&id) {
-                        anyhow::bail!(
-                            "close the profile first — a browser writes its cookie jar on its \
-                             own schedule, and a bundle taken mid-run restores logged out"
-                        );
-                    }
-                }
+                let _hold = self
+                    .hold_closed(
+                        &id,
+                        "close the profile first — a browser writes its cookie jar on its \
+                         own schedule, and a bundle taken mid-run restores logged out",
+                    )
+                    .await?;
                 let sealed = crate::bundle::pack(
                     &paths::profile_dir(&id),
                     &crate::bundle::Sealer::Machine(self.store.vault()),
@@ -3124,15 +3267,13 @@ impl Agent {
                     token: str_param(&params, "token")?,
                 };
 
-                {
-                    let running = self.running.lock().await;
-                    if running.contains_key(&id) {
-                        anyhow::bail!(
-                            "close the profile first — a browser writes its cookie jar on its \
-                             own schedule, and a bundle taken mid-run restores logged out"
-                        );
-                    }
-                }
+                let _hold = self
+                    .hold_closed(
+                        &id,
+                        "close the profile first — a browser writes its cookie jar on its \
+                         own schedule, and a bundle taken mid-run restores logged out",
+                    )
+                    .await?;
 
                 let mut key = [0u8; 32];
                 let raw = (0..key_hex.len())
@@ -3231,6 +3372,7 @@ impl Agent {
                 let id = str_param(&params, "id")?;
                 let path = std::path::PathBuf::from(str_param(&params, "path")?);
                 let wrapped_key = str_param(&params, "wrapped_key")?;
+                let _hold = self.hold_closed(&id, "the profile is open; close it first").await?;
                 let files = crate::bundle::unpack(
                     &std::fs::read(&path)?,
                     &wrapped_key,
@@ -3267,9 +3409,7 @@ impl Agent {
             "profiles.purge" => {
                 let id = str_param(&params, "id")?;
                 // Chromium holds the directory while it runs; see profiles.trim.
-                if self.running.lock().await.contains_key(&id) {
-                    anyhow::bail!("the profile is open; close it first");
-                }
+                let _hold = self.hold_closed(&id, "the profile is open; close it first").await?;
                 self.store.purge_profile(&id, &paths::profile_dir(&id)).await?;
                 Ok(json!({}))
             }
@@ -3310,22 +3450,21 @@ impl Agent {
                     .transpose()?;
                 // Off unless asked for. A debugging port nobody requested is a
                 // way into the browser nobody is watching.
-                let cdp = params.get("cdp").and_then(|v| v.as_bool()).unwrap_or(false);
-                let background = params.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+                let cdp = flag_param(&params, "cdp");
+                let background = flag_param(&params, "background");
                 // No window at all, for scripts running many profiles at once
                 // (tester, 07.12.2026: 5-10 windows load the GPU, and a
                 // minimized one is throttled). Measured against the checkers
                 // before it was offered: see launcher.rs `headless`.
-                let headless = params.get("headless").and_then(|v| v.as_bool()).unwrap_or(false);
+                let headless = flag_param(&params, "headless");
+                let allow_unresolved_exit = flag_param(&params, "allow_unresolved_exit");
                 self.launch(
                     &str_param(&params, "id")?,
                     server,
                     lock_token,
                     inline,
                     team,
-                    cdp,
-                    background,
-                    headless,
+                    LaunchOptions { cdp, background, headless, allow_unresolved_exit },
                 )
                 .await
             }
@@ -3680,6 +3819,7 @@ impl Agent {
             country: exit.country,
             timezone: exit.timezone,
             location: exit.location,
+            checker_timezone: exit.checker_timezone,
         })
     }
 
@@ -3690,10 +3830,9 @@ impl Agent {
         lock_token: Option<String>,
         inline: Option<Profile>,
         team: Option<TeamKeys>,
-        cdp: bool,
-        background: bool,
-        headless: bool,
+        options: LaunchOptions,
     ) -> anyhow::Result<serde_json::Value> {
+        let LaunchOptions { cdp, background, headless, allow_unresolved_exit } = options;
         // 各阶段耗时，debug 级别，见 timing.rs。
         let mut stages = crate::timing::Stages::new("launch", profile_id);
         // 刚点过「关闭」、旧浏览器还在退出：等它退出、收尾完再启动。两个 Chromium
@@ -3751,6 +3890,10 @@ impl Agent {
             if let Err(e) = self.stop(profile_id).await {
                 tracing::warn!(profile = %profile_id, error = format!("{e:#}"), "could not tidy up after it");
             }
+        }
+        // agent 重启前打开的浏览器可能还开着这个目录：运行表里没有它，只能问系统。
+        if owner::is_open(&paths::profile_dir(profile_id)) {
+            return Err(open_elsewhere());
         }
         stages.mark("claim");
 
@@ -3954,6 +4097,14 @@ impl Agent {
         // contradiction any page can check -- worse than no candidate, which is
         // what the profile falls back to when the lookup fails.
         let mut exit_ip: Option<String> = None;
+        let mut exit_answered = false;
+        let mut exit_lookup_ms: Option<u64> = None;
+        let mut checker_timezone: Option<String> = None;
+        // 上一次启动时的出口：比较「变了没有」，以及在查不到、代理上又没有缓存时顶替。
+        let previous = Box::pin(self.store.last_launch_exit(&profile.id)).await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "could not read the profile's previous exit");
+            None
+        });
 
         // The position joins the same lookup: one round trip answers where the
         // exit is, what time it is there and what language it speaks, and asking
@@ -4026,6 +4177,9 @@ impl Agent {
                     // Only overwrite with an answer. A checker that returns a
                     // timezone and no country must not blank a country we
                     // already had.
+                    exit_answered = true;
+                    exit_lookup_ms = Some(exit_ms);
+                    checker_timezone = facts.checker_timezone;
                     exit_ip = facts.ip.clone();
                     exit_country = facts.country.or(exit_country);
                     exit_timezone = facts.timezone.or(exit_timezone);
@@ -4033,8 +4187,39 @@ impl Agent {
                 }
                 Err(e) => {
                     tracing::warn!(error = format!("{e:#}"), exit_ms, "could not resolve the proxy exit");
+                    // 团队环境的代理不带缓存，直连没有代理行可记：用这个环境上次启动时
+                    // 的地点，前提是走的还是同一个出口。
+                    let same_way = previous.as_ref().filter(|p| p.proxy_id.as_deref() == proxy.map(|x| x.id.as_str()));
+                    if let Some(p) = same_way.filter(|_| exit_country.is_none() && exit_timezone.is_none()) {
+                        exit_country = p.country.clone();
+                        exit_timezone = p.timezone.clone();
+                    }
                 }
             }
+        }
+        let facts = exit_notice::Facts {
+            has_proxy: proxy.is_some(),
+            answered: exit_answered,
+            country: exit_country.as_deref(),
+            timezone: exit_timezone.as_deref(),
+            checker_timezone: checker_timezone.as_deref(),
+            pinned_timezone: profile.timezone.as_deref(),
+            follows_languages: want_languages,
+            previous: previous.as_ref().map(|p| (p.country.as_deref(), p.timezone.as_deref())),
+        };
+        if exit_notice::must_confirm(&facts) && !allow_unresolved_exit {
+            return Err(Coded {
+                code: "err.exitUnresolved",
+                message: "the proxy's exit could not be checked and nothing is known about it, so the browser \
+                          would claim UTC and en-US whatever country it leaves from. Check the proxy, or launch \
+                          with allow_unresolved_exit to open anyway"
+                    .into(),
+            }
+            .into());
+        }
+        let warnings = exit_notice::warnings(&facts);
+        for w in &warnings {
+            tracing::warn!(profile = %profile.name, code = %w["code"], "launch warning");
         }
         stages.mark("exit_lookup_and_fetch");
 
@@ -4099,7 +4284,7 @@ impl Agent {
         let ui_locale = ctx.ui_locale.clone();
         let mut config = persona.derive_core_config(profile.fp_seed as u64, &ctx);
         profile.overrides.apply_config(&mut config);
-        add_webrtc_exit(&mut config, exit_ip.as_deref());
+        add_webrtc_exit(&mut config, exit_ip.as_deref(), exit_lookup_ms);
         // The window's name on the Windows taskbar (patch 0904). Not part of
         // the persona: it is what the operator calls the profile, and nothing
         // a page can read -- the window title is the browser's own.
@@ -4341,8 +4526,26 @@ impl Agent {
         // Only for a profile this machine owns. A team profile's last-opened
         // time belongs to the server, which already records the launch in its
         // audit log when the lock is taken.
+        //
+        // 失败只写日志：浏览器已经起来了，从这里返回错误会让它留在运行表之外，
+        // 没人关得掉它，中继也被守卫收走。下面的出口记录同理。
         if !from_server {
-            self.store.touch_opened(&profile.id).await?;
+            if let Err(e) = self.store.touch_opened(&profile.id).await {
+                tracing::warn!(profile = %profile.name, error = %e, "could not record when the profile was opened");
+            }
+        }
+        if exit_answered && (exit_country.is_some() || exit_timezone.is_some()) {
+            let recorded = Box::pin(self.store.record_launch_exit(
+                &profile.id,
+                proxy.map(|p| p.id.as_str()),
+                exit_ip.as_deref(),
+                exit_country.as_deref(),
+                exit_timezone.as_deref(),
+            ))
+            .await;
+            if let Err(e) = recorded {
+                tracing::warn!(profile = %profile.name, error = %e, "could not record the profile's exit");
+            }
         }
 
         // Already beating since the launch began; the running entry owns it now.
@@ -4386,10 +4589,12 @@ impl Agent {
         stages.mark("register");
         stages.finish();
         tracing::info!(profile = %profile.name, pid, relay_port, "launched");
-        // The probe address travels with the launch result and is kept on the
-        // running entry, so "what does a site see in this profile" can be
-        // opened later without a second launch. See docs/16, 5.16.
-        let mut out = serde_json::json!({ "pid": pid, "relay_port": relay_port, "probe_url": probe_url });
+        // The probe address travels with the launch result, so "what does a
+        // site see in this profile" can be opened without a second launch. See
+        // docs/16, 5.16.
+        let mut out = serde_json::json!({
+            "pid": pid, "relay_port": relay_port, "probe_url": probe_url, "warnings": warnings,
+        });
         if let Some((port, ws)) = cdp_endpoint {
             out["debug_port"] = serde_json::json!(port);
             out["ws_endpoint"] = serde_json::json!(ws);
@@ -4880,8 +5085,13 @@ fn load_local_lists() -> crate::blocklist::Blocklist {
 /// IPv4 only, because a srflx candidate is what an IPv4 NAT answers; an IPv6
 /// exit, or none, leaves the profile gathering no candidates, as before 0071.
 /// The name is new on every launch and the same for every frame of one, which
-/// is how a stock Chrome's mDNS responder behaves.
-pub(crate) fn add_webrtc_exit(config: &mut serde_json::Value, exit_ip: Option<&str>) {
+/// is how a stock Chrome's mDNS responder behaves.（新内核给每个文档各取一个
+/// 名字，不再读 `hostName`；仍然下发是给旧内核用的。）
+///
+/// `lookup_ms` 是这次出口查询的总耗时，用来估计经代理的一次往返：查询包含到目标的
+/// 建连、TLS 与一问一答，约四次往返。srflx 候选按它延迟出现，否则经远端代理的
+/// STUN 应答会比页面自己量到的网络往返还快。
+pub(crate) fn add_webrtc_exit(config: &mut serde_json::Value, exit_ip: Option<&str>, lookup_ms: Option<u64>) {
     let Some(ip) = exit_ip.filter(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok()) else {
         return;
     };
@@ -4891,6 +5101,9 @@ pub(crate) fn add_webrtc_exit(config: &mut serde_json::Value, exit_ip: Option<&s
     let name = uuid::Builder::from_random_bytes(rand::random()).into_uuid();
     webrtc.insert("publicIp".into(), serde_json::json!(ip));
     webrtc.insert("hostName".into(), serde_json::json!(format!("{name}.local")));
+    if let Some(ms) = lookup_ms {
+        webrtc.insert("stunDelayMs".into(), serde_json::json!((ms / 4).clamp(20, 600)));
+    }
 }
 
 /// What `extensions.install` and `extensions.install_many` were handed: a .crx
@@ -5114,7 +5327,8 @@ mod tests {
         let base = serde_json::json!({ "webrtc": { "ipHandlingPolicy": "disable_non_proxied_udp" } });
 
         let mut a = base.clone();
-        add_webrtc_exit(&mut a, Some("203.0.113.7"));
+        add_webrtc_exit(&mut a, Some("203.0.113.7"), Some(1200));
+        assert_eq!(a["webrtc"]["stunDelayMs"], 300);
         assert_eq!(a["webrtc"]["publicIp"], "203.0.113.7");
         let name = a["webrtc"]["hostName"].as_str().unwrap().to_string();
         let uuid = name.strip_suffix(".local").expect("an mDNS name ends in .local");
@@ -5123,14 +5337,15 @@ mod tests {
         assert_eq!(a["webrtc"]["ipHandlingPolicy"], "disable_non_proxied_udp", "the policy stays");
 
         let mut b = base.clone();
-        add_webrtc_exit(&mut b, Some("203.0.113.7"));
+        add_webrtc_exit(&mut b, Some("203.0.113.7"), None);
+        assert!(b["webrtc"].get("stunDelayMs").is_none(), "没有量过就不编一个");
         assert_ne!(b["webrtc"]["hostName"], a["webrtc"]["hostName"], "a new name per launch");
 
         // No answer, or an IPv6 exit: nothing is added, and the profile gathers
         // no candidates as before.
         for exit in [None, Some("2001:db8::1"), Some("not an address")] {
             let mut c = base.clone();
-            add_webrtc_exit(&mut c, exit);
+            add_webrtc_exit(&mut c, exit, Some(1200));
             assert_eq!(c, base, "{exit:?}");
         }
     }
@@ -5650,7 +5865,7 @@ mod double_launch_tests {
             "timezone": null, "languages": null, "start_urls": [], "last_opened_at": null
         }))
         .unwrap();
-        let launch = || agent.launch("p-double", None, None, Some(profile.clone()), None, false, false, false);
+        let launch = || agent.launch("p-double", None, None, Some(profile.clone()), None, Default::default());
 
         // Boxed, so that dropping it below drops the launch and not a pin.
         let mut first = Box::pin(launch());
@@ -5678,6 +5893,226 @@ mod double_launch_tests {
         hold.abort();
         // SAFETY: as above.
         unsafe { std::env::remove_var("XIUMBROWSER_CORE") };
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+#[cfg(test)]
+mod launch_guard_tests {
+    use super::{Agent, Coded, LaunchOptions, Opening, Running};
+    use serde_json::json;
+
+    fn code(e: &anyhow::Error) -> Option<&'static str> {
+        e.downcast_ref::<Coded>().map(|c| c.code)
+    }
+
+    /// `sleep` 代替浏览器，只为让运行表里有一个活着的条目。
+    fn running() -> Running {
+        Running {
+            child: std::process::Command::new("sleep").arg("30").spawn().unwrap(),
+            server: None,
+            profile_key: None,
+            key_generation: None,
+            lock_token: None,
+            heartbeat: None,
+            relay_port: 0,
+            ws_endpoint: None,
+            background: false,
+            closing: None,
+            network: None,
+            relay: tokio::spawn(async {}),
+        }
+    }
+
+    async fn new_profile(agent: &Agent, over: serde_json::Value) -> String {
+        let mut p = json!({
+            "id": "", "project_id": null, "name": "guard", "notes": "", "tags": [],
+            "persona_id": crate::personas::all().into_iter().next().expect("a persona").id, "fp_seed": 0,
+            "proxy": null, "proxy_id": null, "timezone": null, "languages": null, "start_urls": [],
+            "last_opened_at": null, "allow_no_proxy": true,
+        });
+        for (k, v) in over.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        agent.dispatch("profiles.upsert", p).await.unwrap()["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn only_a_browser_opened_for_the_warm_up_is_closed_by_it() {
+        assert!(super::opened_for_warming(&json!({}), "p", false), "opened by the agent for it");
+        assert!(!super::opened_for_warming(&json!({}), "p", true), "somebody had it open");
+        let named = json!({ "names": { "t": "Shop" } });
+        assert!(super::opened_for_warming(&named, "t", true), "a team one the window opened for it");
+        assert!(!super::opened_for_warming(&named, "p", true));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_profile_in_use_is_not_trashed_cleaned_or_exported() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-in-use-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = Agent::new().await.expect("an agent in a scratch home");
+        let project = agent.store.default_project().await.unwrap();
+        let id = new_profile(&agent, json!({ "project_id": project })).await;
+        let dir = crate::paths::profile_dir(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = home.join("x.xiumbrowser").display().to_string();
+        let each = [
+            ("profiles.delete", json!({ "id": id })),
+            ("profiles.purge", json!({ "id": id })),
+            ("profiles.trim", json!({ "id": id })),
+            ("profiles.reseed", json!({ "id": id })),
+            ("profile.pack", json!({ "id": id })),
+            ("projects.export", json!({ "id": project, "path": out, "passphrase": "long enough pass" })),
+            ("projects.export_all", json!({ "path": out, "passphrase": "long enough pass" })),
+        ];
+
+        // 已打开。
+        agent.running.lock().await.insert(id.clone(), running());
+        for (method, params) in &each {
+            let e = Box::pin(agent.dispatch(method, params.clone())).await.unwrap_err();
+            assert_eq!(code(&e), Some("err.profileOpen"), "{method}: {e:#}");
+        }
+        agent.stop(&id).await.unwrap();
+
+        // 正在打开。
+        let opening = Opening::take(&agent.opening, &id).unwrap();
+        for (method, params) in &each {
+            let e = Box::pin(agent.dispatch(method, params.clone())).await.unwrap_err();
+            assert_eq!(code(&e), Some("err.profileOpen"), "{method}: {e:#}");
+        }
+        drop(opening);
+
+        // agent 重启前留下的浏览器：两张表里都没有它，启动与改动都要拒绝。
+        #[cfg(unix)]
+        {
+            let mut left = std::process::Command::new("/bin/sh")
+                .args(["-c", "sleep 30; true", "browser"])
+                .arg(format!("--user-data-dir={}", dir.display()))
+                .spawn()
+                .unwrap();
+            std::os::unix::fs::symlink(format!("host-{}", left.id()), dir.join("SingletonLock")).unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            for (method, params) in each.iter().chain([&("profile.launch", json!({ "id": id }))]) {
+                let e = Box::pin(agent.dispatch(method, params.clone())).await.unwrap_err();
+                assert_eq!(code(&e), Some("err.profileOrphaned"), "{method}: {e:#}");
+            }
+            left.kill().unwrap();
+            left.wait().unwrap();
+        }
+
+        // 锁文件还在、浏览器已经没了：照常放行，拒绝过的调用也没有留下占用。
+        Box::pin(agent.dispatch("profiles.trim", json!({ "id": id }))).await.unwrap();
+        // 刚点过「关闭」、还在退出的，等它退出再删。
+        agent.running.lock().await.insert(id.clone(), running());
+        Box::pin(agent.dispatch("profile.stop", json!({ "id": id, "detach": true }))).await.unwrap();
+        Box::pin(agent.dispatch("profiles.delete", json!({ "id": id }))).await.unwrap();
+        assert!(!agent.is_running(&id).await);
+        assert!(agent.has_trashed_profile(&id).await.unwrap());
+
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("XIUMBROWSER_HOME") };
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// 一个检测服务，回答 `answer` 里此刻的内容；空串表示直接断开。
+    async fn checker(answer: std::sync::Arc<std::sync::Mutex<String>>) -> (u16, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let body = answer.lock().unwrap().clone();
+                if body.is_empty() {
+                    continue;
+                }
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf).await;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(format!("{head}{body}").as_bytes()).await;
+            }
+        });
+        (port, task)
+    }
+
+    /// 出口提醒走完整条启动路径。`true` 代替浏览器：启动成功后立即退出。
+    #[cfg(unix)]
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_launch_says_what_it_could_not_learn_about_the_exit() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-exit-notice-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let (port, task) = checker(answer.clone()).await;
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe {
+            std::env::set_var("XIUMBROWSER_HOME", &home);
+            std::env::set_var("XIUMBROWSER_CORE", "/usr/bin/true");
+            std::env::set_var("XIUMBROWSER_IP_CHECK", format!("http://127.0.0.1:{port}/json"));
+        }
+        let agent = Agent::new().await.expect("an agent in a scratch home");
+        let says = |r: &serde_json::Value| -> Vec<String> {
+            r["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap().to_string()).collect()
+        };
+
+        // 直连：查询服务停了也打得开，只提醒。
+        let direct = new_profile(&agent, json!({})).await;
+        let open = |id: String| {
+            let agent = &agent;
+            async move {
+                // 上一次的 `true` 可能还没退出。
+                agent.stop(&id).await.unwrap();
+                Box::pin(agent.dispatch("profile.launch", json!({ "id": id }))).await
+            }
+        };
+        assert_eq!(says(&open(direct.clone()).await.unwrap()), ["exit_unresolved"]);
+        // 第一次有答案：没有可比较的，也没有提醒。
+        *answer.lock().unwrap() = r#"{"ip":"198.51.100.7","country":"US","timezone":"America/New_York"}"#.into();
+        assert!(says(&open(direct.clone()).await.unwrap()).is_empty());
+        *answer.lock().unwrap() = r#"{"ip":"198.51.100.8","country":"DE","timezone":"Europe/Berlin"}"#.into();
+        let moved = open(direct.clone()).await.unwrap();
+        assert_eq!(says(&moved), ["exit_changed"]);
+        assert_eq!(moved["warnings"][0]["previous"]["country"], "US");
+        assert!(!moved["warnings"].to_string().contains("198.51"), "no address in a warning");
+        // 又查不到了：用上次的地点，并且说明。
+        answer.lock().unwrap().clear();
+        let stale = open(direct.clone()).await.unwrap();
+        assert_eq!(says(&stale), ["exit_stale"]);
+        assert_eq!(stale["warnings"][0]["timezone"], "Europe/Berlin");
+
+        // 代理不通、从没查到过：先拒绝，确认后照常打开并提醒。
+        let proxied = json!({ "id": "", "name": "px", "kind": "socks5", "host": "127.0.0.1", "port": 9,
+            "username": null, "password": null, "last_country": null, "last_ip": null,
+            "rotate_url": null, "checker_url": null });
+        let px = agent.dispatch("proxies.upsert", proxied).await.unwrap()["id"].clone();
+        let dead = new_profile(&agent, json!({ "proxy_id": px, "allow_no_proxy": false })).await;
+        let e = open(dead.clone()).await.unwrap_err();
+        assert_eq!(code(&e), Some("err.exitUnresolved"), "{e:#}");
+        assert!(!agent.is_running(&dead).await);
+        let r = Box::pin(agent.dispatch("profile.launch", json!({ "id": dead, "allow_unresolved_exit": true })))
+            .await
+            .unwrap();
+        assert_eq!(says(&r), ["exit_unresolved"]);
+        // 时区与语言都固定的不需要确认。
+        let pinned = new_profile(
+            &agent,
+            json!({ "proxy_id": px, "timezone": "Europe/Berlin", "languages": ["de-DE"], "allow_no_proxy": false }),
+        )
+        .await;
+        assert_eq!(says(&open(pinned).await.unwrap()), ["exit_unresolved"]);
+        assert!(!LaunchOptions::driven(&json!({})).allow_unresolved_exit, "warming never assumes a yes");
+
+        task.abort();
+        // SAFETY: as above.
+        unsafe {
+            for k in ["XIUMBROWSER_HOME", "XIUMBROWSER_CORE", "XIUMBROWSER_IP_CHECK"] {
+                std::env::remove_var(k);
+            }
+        }
         std::fs::remove_dir_all(&home).ok();
     }
 }

@@ -24,10 +24,26 @@ summary() {
   printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 
-# 某次运行里还没过期的内核 artifact 名
+# 某次运行里还没过期的内核 artifact 名。重跑失败的任务会连打包一起重做，同一次运行里
+# 于是有两份同名的包，这里去重，免得把两个平台各两份当成三个平台齐全
 artifacts_of() {
   gh api "repos/${repo}/actions/runs/$1/artifacts?per_page=100" \
-    --jq '.artifacts[] | select(.expired == false) | select(.name | startswith("core-macos") or startswith("core-windows")) | .name'
+    --jq '.artifacts[] | select(.expired == false) | select(.name | startswith("core-macos") or startswith("core-windows")) | .name' \
+    | sort -u
+}
+
+# 下载某次运行里最新的一份 core-<平台> 并解到目录。同名时 `gh run download` 取哪份没有保证，
+# 而 macOS 每次打包都重新签名，agent/src/main.rs 里的引擎哈希只对得上其中一份
+download_latest() {
+  local run="$1" asset="$2" dir="$3"
+  local id
+  id="$(gh api "repos/${repo}/actions/runs/${run}/artifacts?per_page=100&name=core-${asset}" \
+    --jq '[.artifacts[] | select(.expired == false)] | max_by(.id) | .id')"
+  mkdir -p "${dir}"
+  gh api "repos/${repo}/actions/artifacts/${id}/zip" > "${dir}/artifact.zip"
+  unzip -q "${dir}/artifact.zip" -d "${dir}"
+  rm -f "${dir}/artifact.zip"
+  echo "   artifact ${id}"
 }
 
 if [ -z "${run_id}" ]; then
@@ -74,7 +90,7 @@ for asset in "${assets[@]}"; do
     continue
   fi
   echo "==> ${asset} 取自运行 ${src}"
-  gh run download "${src}" -R "${repo}" -n "core-${asset}" -D "${tmp}/${asset}"
+  download_latest "${src}" "${asset}" "${tmp}/${asset}"
   pkg="$(ls "${tmp}/${asset}"/xiumbrowser-core-*-"${asset}".tar.xz | head -1)"
   name="xiumbrowser-core-${version}-${asset}.tar.xz"
   mv "${pkg}" "${out}/${name}"

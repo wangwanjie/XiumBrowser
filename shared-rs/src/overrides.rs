@@ -80,6 +80,18 @@ pub fn default_netinfo() -> serde_json::Value {
     serde_json::json!({"effectiveType": "4g", "downlink": 5.5, "rtt": 150, "saveData": false})
 }
 
+/// 每个环境自己的 NetworkInformation 默认值，由环境种子推导。
+///
+/// 所有环境共用一组常量时，同一站点上的多个账号会报出完全相同的
+/// `downlink`/`rtt`，本身就是一条关联线索。取值落在 4g 档内，步长与 Chrome 的
+/// 量化一致（rtt 25 ms，downlink 25 kbps）；同一环境每次启动不变。
+pub fn netinfo_for(seed: u64) -> serde_json::Value {
+    let mut values = default_netinfo();
+    values["rtt"] = serde_json::json!(100 + 50 * (seed % 3));
+    values["downlink"] = serde_json::json!((145 + 5 * ((seed / 3) % 7)) as f64 / 100.0);
+    values
+}
+
 /// What a page gets when it reads a canvas back.
 ///
 /// Noise is the default and stays it. It is what keeps two profiles on one
@@ -129,22 +141,111 @@ pub const REAL_SCREEN_MARKER: &str = "size";
 
 /// The window chrome (outer minus inner size) a persona carries, which patch
 /// 0020 adds to the page's viewport in place of the real window's.
-pub const WINDOW_CHROME_KEYS: &[&str] = &["chromeWidthDelta", "chromeHeightDelta"];
+///
+/// 滚动条宽度也在内：macOS 上它取决于系统设置与是否接了鼠标，且 overlay 滚动条在
+/// textarea 等元素里仍按原生厚度参与排版。下发常量 0 会让 textarea 比真实 Chrome
+/// 窄 16 px（2026-12-24 实测），同系统时原生主题的答案才自洽。
+pub const WINDOW_CHROME_KEYS: &[&str] = &["chromeWidthDelta", "chromeHeightDelta", "scrollbarWidth"];
 
 /// Marks a config whose window is the real one on purpose; see `WINDOW_CHROME_KEYS`.
 pub const REAL_WINDOW_MARKER: &str = "window";
 
-/// Whether the real window frame is the one to report: a Windows persona on
-/// Windows. Read from the config's navigator.platform, which is what the page
-/// compares the frame with.
+/// Whether the real window frame is the one to report: a persona on a host of
+/// its own OS. Read from the config's navigator.platform, which is what the
+/// page compares the frame with.
 ///
-/// Windows only, because only there was it measured (build box, 05.12.2026:
-/// XiumBrowser's own frame 16x95 beside Google Chrome's 16x95). On macOS patch
-/// 0020's history has our build's frame at 143 px against Chrome's 87, and a
-/// Mac persona's 0x87 is what Chrome reports for any Mac window short of full
-/// screen, so the persona's stays there until a Mac is measured.
-pub fn host_draws_persona_window(config: &serde_json::Value) -> bool {
-    cfg!(target_os = "windows") && config["navigator"]["platform"].as_str() == Some("Win32")
+/// Windows 于 2026-12-05 在构建机上量过（与 Chrome 同为 16x95）。macOS 于
+/// 2026-12-24 量过，内核与 Chrome 159 一致：普通窗口 0x87，弹窗 0x67。旧说明里
+/// 内核的 143 px 比 Chrome 多出的 56 px 是 "API keys are missing" 信息栏，补丁
+/// 0902 已去掉它。persona 的常量只对普通窗口成立，弹窗会报错成 87，全屏则会报出
+/// 比屏幕还高的窗口。
+///
+/// `host` is the OS this runs on, as `catalogue::host_os` names it: an argument
+/// so that a test can ask about a machine it is not running on.
+pub fn host_draws_persona_window(config: &serde_json::Value, host: Option<&str>) -> bool {
+    host.is_some() && config_desktop_os(config) == host
+}
+
+/// 配置声称的桌面系统，写法与 `PersonaOs::name` 一致；手机与未知平台返回 None。
+/// 从 navigator.platform 读，与页面拿来对照的是同一个值。
+fn config_desktop_os(config: &serde_json::Value) -> Option<&'static str> {
+    if config.get("mobile").is_some_and(|m| !m.is_null()) {
+        return None;
+    }
+    match config["navigator"]["platform"].as_str() {
+        Some("MacIntel") => Some("macOS"),
+        Some("Win32") => Some("Windows"),
+        _ => None,
+    }
+}
+
+/// WebGPU 适配器的能力清单：宿主与 persona 同系统时不下发，由真实适配器回答。
+///
+/// persona 的清单是某一版 Chrome 的抓包，内核把 features 当白名单（补丁 0032），
+/// 内核升级后新出现的特性就被滤掉，剩下的组合没有任何真实 Chrome 会报；limits 又会
+/// 覆盖到 `device.limits`，而真实 Chrome 的 device 在没有请求更高限制时报规范默认值
+/// （maxTextureDimension2D 是 8192）。同系统的真实值本身就是一台真机的值。厂商、
+/// 架构等名称仍由 persona 给出，与 WebGL 渲染器一致。跨系统时清单照发：Mac 的
+/// Metal 特性（astc、etc2）出现在 Windows persona 上更糟。
+pub const WEBGPU_CAPABILITY_KEYS: &[&str] = &["features", "limits"];
+
+/// 标记 `gpu.webgpu` 缺少能力清单是有意为之；见 `WEBGPU_CAPABILITY_KEYS`。内核不读它。
+pub const REAL_WEBGPU_MARKER: &str = "capabilities";
+
+/// WebGL 的能力数据：扩展表与着色器精度。宿主 GPU 与 persona 同族时不下发。
+///
+/// 理由与 `WEBGPU_CAPABILITY_KEYS` 相同：清单是某一版 Chrome 的抓包，内核升级后
+/// 就成了没有任何真实 Chrome 会报的组合。只对 Apple 芯片成立，它们共用同一套
+/// Metal 能力；Windows 上不同显卡的上限确实不同，清单照发。
+pub const WEBGL_CAPABILITY_KEYS: &[&str] =
+    &["webglExtensions", "webgl1Extensions", "webgl2Extensions", "shaderPrecision"];
+
+/// 标记 `gpu` 缺少 WebGL 能力数据是有意为之；见 `WEBGL_CAPABILITY_KEYS`。内核不读它。
+pub const REAL_WEBGL_MARKER: &str = "webglCapabilities";
+
+/// 能力交给宿主回答时，`webglParams` 里仍由 persona 给出的名称。
+const WEBGL_NAME_PARAMS: &[&str] =
+    &["VENDOR", "RENDERER", "UNMASKED_VENDOR_WEBGL", "UNMASKED_RENDERER_WEBGL"];
+
+/// 宿主的 GPU 是否与 persona 同族：两边都是 Apple 芯片的 Mac。
+fn host_shares_webgl_capabilities(
+    config: &serde_json::Value,
+    host: Option<&str>,
+    apple_silicon: bool,
+) -> bool {
+    apple_silicon
+        && host == Some("macOS")
+        && config_desktop_os(config) == host
+        && config["gpu"]["webglParams"]["UNMASKED_RENDERER_WEBGL"]
+            .as_str()
+            .is_some_and(|r| r.contains("Apple M"))
+}
+
+/// 撤掉 WebGL 能力数据，只留下名称。
+fn leave_webgl_to_the_host(config: &mut serde_json::Value) {
+    if let Some(params) = config["gpu"]["webglParams"].as_object_mut() {
+        params.retain(|key, _| WEBGL_NAME_PARAMS.contains(&key.as_str()));
+    }
+    leave_to_the_host(config.get_mut("gpu"), WEBGL_CAPABILITY_KEYS, REAL_WEBGL_MARKER);
+}
+
+/// AudioContext 的两个延迟：同系统时不下发。真实的 outputLatency 在上下文未运行时
+/// 为 0、播放时大于 0，任何常量都会错一半；baseLatency 同系统的默认缓冲本来就一样。
+pub const AUDIO_LATENCY_KEYS: &[&str] = &["baseLatency", "outputLatency"];
+
+/// 标记 `audio` 缺少延迟是有意为之；见 `AUDIO_LATENCY_KEYS`。内核不读它。
+pub const REAL_AUDIO_LATENCY_MARKER: &str = "latency";
+
+/// 从配置的一个分支里撤掉若干键，并写上标记，让启动检查分得清有意省略与遗漏。
+/// 分支不存在时什么都不做（例如 persona 没有 WebGPU 适配器）。
+fn leave_to_the_host(branch: Option<&mut serde_json::Value>, keys: &[&str], marker: &str) {
+    let Some(map) = branch.and_then(|b| b.as_object_mut()) else {
+        return;
+    };
+    for key in keys {
+        map.remove(*key);
+    }
+    map.insert(marker.into(), serde_json::json!("real"));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -272,7 +373,15 @@ impl MachineOverrides {
     /// The screen: a desktop profile that pins none reports the monitor it runs
     /// on (see `MONITOR_KEYS`). A pinned one is already in the config, since
     /// `apply` put it into the persona the config was derived from.
+    ///
+    /// 与 persona 同系统的宿主还会亲自回答 WebGPU 能力清单与音频延迟（见
+    /// `WEBGPU_CAPABILITY_KEYS`、`AUDIO_LATENCY_KEYS`）。
     pub fn apply_config(&self, config: &mut serde_json::Value) {
+        self.apply_config_on(config, crate::catalogue::host_os());
+    }
+
+    /// `apply_config`，但宿主系统由调用方指定，便于测试另一种系统上的结果。
+    pub fn apply_config_on(&self, config: &mut serde_json::Value, host: Option<&str>) {
         if let Some(netinfo) = &self.netinfo {
             let mut values = default_netinfo();
             if let Some(existing) = config["netinfo"].as_object() {
@@ -309,23 +418,23 @@ impl MachineOverrides {
         // scored that in its "browser" bot category. The real frame is right
         // in every state (maximized, restored, full screen, bookmarks bar),
         // which no constant is. Across OSes the persona's deltas stay: a Mac
-        // cannot draw a Windows frame. See host_draws_persona_window for why
-        // a Mac keeps its persona's too.
-        if !handset && host_draws_persona_window(config) {
-            if let Some(screen) = config.get_mut("screen").and_then(|s| s.as_object_mut()) {
-                for key in WINDOW_CHROME_KEYS {
-                    screen.remove(*key);
-                }
-                screen.insert(REAL_WINDOW_MARKER.into(), serde_json::json!("real"));
-            }
+        // cannot draw a Windows frame.
+        if host_draws_persona_window(config, host) {
+            leave_to_the_host(config.get_mut("screen"), WINDOW_CHROME_KEYS, REAL_WINDOW_MARKER);
         }
         if self.screen.is_none() && !handset {
-            if let Some(screen) = config.get_mut("screen").and_then(|s| s.as_object_mut()) {
-                for key in MONITOR_KEYS {
-                    screen.remove(*key);
-                }
-                screen.insert(REAL_SCREEN_MARKER.into(), serde_json::json!("real"));
-            }
+            leave_to_the_host(config.get_mut("screen"), MONITOR_KEYS, REAL_SCREEN_MARKER);
+        }
+        if host.is_some() && config_desktop_os(config) == host {
+            leave_to_the_host(
+                config.get_mut("gpu").and_then(|g| g.get_mut("webgpu")),
+                WEBGPU_CAPABILITY_KEYS,
+                REAL_WEBGPU_MARKER,
+            );
+            leave_to_the_host(config.get_mut("audio"), AUDIO_LATENCY_KEYS, REAL_AUDIO_LATENCY_MARKER);
+        }
+        if host_shares_webgl_capabilities(config, host, cfg!(target_arch = "aarch64")) {
+            leave_webgl_to_the_host(config);
         }
     }
 
@@ -360,7 +469,12 @@ impl MachineOverrides {
                     "the GPU of {donor_id} is a {} GPU and this machine runs {}",
                     donor.os.name, base.os.name
                 )),
-                Some(donor) => p.gpu = donor.gpu.clone(),
+                Some(donor) => {
+                    p.gpu = donor.gpu.clone();
+                    // 换上更新的芯片时系统版本跟着抬到它能运行的最低版本，
+                    // 否则已保存的 GPU 覆盖会被最低版本校验拦下，启动不了。
+                    p.lift_macos_to_chip();
+                }
                 None => errs.push(format!("no machine {donor_id:?} to take a GPU from")),
             }
         }
@@ -398,6 +512,10 @@ impl MachineOverrides {
             p.cpu.cores = cores;
         }
         if let Some(memory) = self.memory_gb {
+            // 抓包的堆上限属于原来的内存大小，改了内存就改按档位取值。
+            if memory != p.memory_gb {
+                p.js_heap_size_limit = None;
+            }
             p.memory_gb = memory;
         }
 
@@ -680,6 +798,158 @@ mod tests {
         let mut phone = serde_json::json!({ "mobile": { "enabled": true }, "screen": { "width": 412, "height": 915 } });
         MachineOverrides::default().apply_config(&mut phone);
         assert_eq!(phone["screen"]["width"], 412);
+    }
+
+    fn context() -> crate::persona::ProfileContext {
+        crate::persona::ProfileContext {
+            timezone: "Europe/Berlin".into(),
+            languages: vec!["en-US".into()],
+            ui_locale: "en-US".into(),
+            geolocation: None,
+            chrome_major: 159,
+            chrome_full_version: "159.0.8154.59".into(),
+        }
+    }
+
+    #[test]
+    fn a_host_of_the_personas_os_answers_webgpu_limits_and_latency_itself() {
+        for (id, own, other) in [
+            ("macos-m5-1470x956", "macOS", "Windows"),
+            ("win11-rtx4060-1920x1080", "Windows", "macOS"),
+        ] {
+            let p = persona(id);
+            let on = |host: Option<&str>| {
+                let mut c = p.derive_core_config(1, &context());
+                MachineOverrides::default().apply_config_on(&mut c, host);
+                crate::fingerprint::check_core_config(&c).unwrap_or_else(|m| panic!("{id} {host:?}: {}", m.join("\n")));
+                c
+            };
+
+            let same = on(Some(own));
+            assert!(same["gpu"]["webgpu"].get("limits").is_none(), "{id}");
+            assert!(same["gpu"]["webgpu"].get("features").is_none(), "{id}");
+            assert_eq!(same["gpu"]["webgpu"]["vendor"], p.gpu.webgpu.as_ref().unwrap().vendor.as_str());
+            for named in ["architecture", "device", "description"] {
+                assert!(same["gpu"]["webgpu"].get(named).is_some(), "{id}: {named}");
+            }
+            assert!(same["audio"].get("baseLatency").is_none(), "{id}");
+            assert!(same["audio"].get("outputLatency").is_none(), "{id}");
+            // 窗口边框同样由宿主回答：弹窗、全屏的边框与普通窗口不同。
+            assert_eq!(same["screen"][REAL_WINDOW_MARKER], "real", "{id}");
+            assert!(same["screen"].get("chromeHeightDelta").is_none(), "{id}");
+            assert!(same["screen"].get("scrollbarWidth").is_none(), "{id}");
+
+            // 别的系统，以及没有桌面 persona 的系统（Linux）：persona 的值照发。
+            for host in [Some(other), None] {
+                let c = on(host);
+                assert!(!c["gpu"]["webgpu"]["limits"].as_object().unwrap().is_empty(), "{id}");
+                assert!(!c["gpu"]["webgpu"]["features"].as_array().unwrap().is_empty(), "{id}");
+                assert_eq!(c["audio"]["outputLatency"], 0.0, "{id}");
+                assert_eq!(c["audio"]["baseLatency"], p.audio.base_latency, "{id}");
+                assert!(c["screen"].get("window").is_none(), "{id}");
+            }
+
+            // 没有标记的省略仍然是遗漏。
+            for (branch, marker, named) in [
+                ("/gpu/webgpu", REAL_WEBGPU_MARKER, "gpu.webgpu.limits."),
+                ("/audio", REAL_AUDIO_LATENCY_MARKER, "audio.outputLatency"),
+            ] {
+                let mut forgot = same.clone();
+                forgot.pointer_mut(branch).unwrap().as_object_mut().unwrap().remove(marker);
+                let missing = crate::fingerprint::check_core_config(&forgot).unwrap_err();
+                assert!(missing.iter().any(|m| m.contains(named)), "{id}: {missing:?}");
+            }
+            // 标记只放行能力清单，厂商名丢了照样拦。
+            let mut forgot = same.clone();
+            forgot["gpu"]["webgpu"].as_object_mut().unwrap().remove("vendor");
+            assert!(crate::fingerprint::check_core_config(&forgot).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn an_apple_silicon_host_answers_webgl_capabilities_itself() {
+        let mac = persona("macos-m5-1470x956").derive_core_config(1, &context());
+        let win = persona("win11-rtx4060-1920x1080").derive_core_config(1, &context());
+        assert!(host_shares_webgl_capabilities(&mac, Some("macOS"), true));
+        // Intel Mac、别的系统、Windows persona：能力不同，清单照发。
+        assert!(!host_shares_webgl_capabilities(&mac, Some("macOS"), false));
+        assert!(!host_shares_webgl_capabilities(&mac, Some("Windows"), true));
+        assert!(!host_shares_webgl_capabilities(&win, Some("macOS"), true));
+        assert!(!host_shares_webgl_capabilities(&win, Some("Windows"), true));
+
+        let mut c = mac.clone();
+        leave_webgl_to_the_host(&mut c);
+        for key in WEBGL_CAPABILITY_KEYS {
+            assert!(c["gpu"].get(*key).is_none(), "{key}");
+        }
+        let params = c["gpu"]["webglParams"].as_object().unwrap();
+        assert_eq!(params.len(), WEBGL_NAME_PARAMS.len());
+        for key in WEBGL_NAME_PARAMS {
+            assert_eq!(params[*key], mac["gpu"]["webglParams"][*key], "{key}");
+        }
+        crate::fingerprint::check_core_config(&c).unwrap_or_else(|m| panic!("{}", m.join("\n")));
+
+        // 没有标记的省略仍然是遗漏。
+        c["gpu"].as_object_mut().unwrap().remove(REAL_WEBGL_MARKER);
+        let missing = crate::fingerprint::check_core_config(&c).unwrap_err();
+        assert!(missing.iter().any(|m| m.contains("gpu.webglExtensions")), "{missing:?}");
+    }
+
+    #[test]
+    fn network_defaults_differ_between_profiles_and_stay_in_range() {
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..200u64 {
+            let n = netinfo_for(seed);
+            assert_eq!(n, netinfo_for(seed));
+            let rtt = n["rtt"].as_u64().unwrap();
+            let downlink = n["downlink"].as_f64().unwrap();
+            assert!(rtt % 25 == 0 && (100..=200).contains(&rtt));
+            assert!((1.45..=1.75).contains(&downlink));
+            seen.insert(n.to_string());
+        }
+        assert_eq!(seen.len(), 21);
+    }
+
+    #[test]
+    fn a_phone_keeps_its_webgpu_and_latency_on_every_host() {
+        for p in catalogue::all().into_iter().filter(|p| p.is_android()) {
+            for host in [Some("macOS"), Some("Windows"), None] {
+                let mut c = p.derive_core_config(1, &context());
+                MachineOverrides::default().apply_config_on(&mut c, host);
+                crate::fingerprint::check_core_config(&c).unwrap_or_else(|m| panic!("{}", m.join("\n")));
+                assert!(c["audio"].get("outputLatency").is_some(), "{}", p.id);
+                // 没有适配器的手机（Huawei P30）不会凭空多出一个 webgpu 分支。
+                assert_eq!(c["gpu"].get("webgpu").is_some(), p.gpu.webgpu.is_some(), "{}", p.id);
+                if p.gpu.webgpu.is_some() {
+                    assert!(c["gpu"]["webgpu"].get("limits").is_some(), "{}", p.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_newer_gpu_brings_the_macos_it_needs() {
+        let all = catalogue::all();
+        let m1 = persona("macos-m1-1440x900");
+        let ov = MachineOverrides { gpu: Some("macos-m5-1470x956".into()), ..Default::default() };
+        assert_eq!(ov.apply(&m1, &all).unwrap().os.ch_platform_version, "26.0.0");
+        // 已经够新的不动。
+        let m5 = persona("macos-m5-1470x956");
+        let ov = MachineOverrides { gpu: Some("macos-m1-1440x900".into()), ..Default::default() };
+        assert_eq!(ov.apply(&m5, &all).unwrap().os.ch_platform_version, m5.os.ch_platform_version);
+    }
+
+    #[test]
+    fn another_memory_size_drops_the_captured_heap_limit() {
+        let all = catalogue::all();
+        let phone = persona("android-16-adreno-722-360x788");
+        assert_eq!(phone.js_heap_size_limit, Some(3_140_000_000));
+        let heap = |memory: u32| {
+            let ov = MachineOverrides { memory_gb: Some(memory), ..Default::default() };
+            ov.apply(&phone, &all).unwrap().derive_core_config(1, &context())["engine"]["jsHeapSizeLimit"].as_u64()
+        };
+        assert_eq!(heap(8), Some(3_140_000_000));
+        assert_eq!(heap(4), Some(1_530_000_000));
     }
 
     #[test]

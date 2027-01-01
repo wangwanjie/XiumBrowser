@@ -2123,20 +2123,28 @@ pub async fn launch(
     profile_id: String,
     force: bool,
     origin: Option<String>,
+    // 出口地点未知时仍然打开：界面收到 err.exitUnresolved 并由用户确认后才带上。
+    allow_unresolved_exit: Option<bool>,
 ) -> R<serde_json::Value> {
+    let allow_unresolved_exit = allow_unresolved_exit.unwrap_or(false);
     if local_for(&state, origin.as_deref()) {
-        let out: serde_json::Value =
-            crate::agent::call("profile.launch", serde_json::json!({ "id": profile_id })).await?;
-        return Ok(serde_json::json!({ "launched": true, "pid": out.get("pid") }));
+        let out: serde_json::Value = crate::agent::call(
+            "profile.launch",
+            serde_json::json!({ "id": profile_id, "allow_unresolved_exit": allow_unresolved_exit }),
+        )
+        .await?;
+        return Ok(serde_json::json!({ "launched": true, "pid": out.get("pid"), "warnings": out.get("warnings") }));
     }
 
-    let (grant, out) = take_and_launch(&state, &profile_id, force, false, Show::default()).await?;
+    let show = Show { allow_unresolved_exit, ..Show::default() };
+    let (grant, out) = take_and_launch(&state, &profile_id, force, false, show).await?;
 
     Ok(serde_json::json!({
         "launched": true,
         "pid": out.get("pid"),
         "expires_at": grant.expires_at,
         "restrictions": grant.restrictions,
+        "warnings": out.get("warnings"),
     }))
 }
 
@@ -2152,6 +2160,8 @@ pub async fn launch(
 pub(crate) struct Show {
     pub background: bool,
     pub headless: bool,
+    /// 出口地点未知也打开，见 agent 的 `exit_notice`。随启动方式一起传，省得每层多一个参数。
+    pub allow_unresolved_exit: bool,
 }
 
 pub(crate) async fn launch_for_assistant(
@@ -2166,6 +2176,7 @@ pub(crate) async fn launch_for_assistant(
         // The local relay's port, as a local launch through the agent's HTTP
         // API returns it; automations log it (interactive-warmup).
         "relay_port": out.get("relay_port"),
+        "warnings": out.get("warnings"),
         "expires_at": grant.expires_at,
     }))
 }
@@ -2357,6 +2368,7 @@ async fn launch_from_spec(state: &AppState, grant: &LockGrant, cdp: bool, show: 
             "cdp": cdp,
             "background": show.background,
             "headless": show.headless,
+            "allow_unresolved_exit": show.allow_unresolved_exit,
         }),
     )
     .await?)

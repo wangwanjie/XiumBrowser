@@ -6,12 +6,15 @@ Profiles derive these NetworkInformation defaults:
 {
   "netinfo": {
     "effectiveType": "4g",
-    "downlink": 5.5,
+    "downlink": 1.6,
     "rtt": 150,
     "saveData": false
   }
 }
 ```
+
+`downlink` (1.45–1.75) and `rtt` (100, 150 or 200) are drawn from the profile's
+seed: fixed for one profile, different between profiles.
 
 Advanced settings allow each field to be overridden. These are profile defaults,
 not a measurement of a particular proxy. Use the exit's measured values when
@@ -35,8 +38,8 @@ inventory of the OS. Generic and last-resort fonts remain available for renderin
 Patch 0051 moves the existing resolution filter ahead of the platform font cache,
 covering lookups and availability checks that bypass `GetFontData`, including
 `local()` requests whose names match the hidden list. Downloaded web fonts do
-not use this installed-font lookup. Full/PostScript face aliases with different
-names need their own blocklist entries.
+not use this installed-font lookup. The resolved face's own family name is
+checked as well, so hiding a family also hides its full and PostScript names.
 
 ## Browser verification
 

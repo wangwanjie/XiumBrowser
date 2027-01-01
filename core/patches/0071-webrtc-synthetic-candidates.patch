@@ -1,5 +1,53 @@
+diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+index ba3d20ad79..4d916f3924 100644
+--- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
++++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+@@ -36,6 +36,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/pass_key.h"
+ #include "base/unguessable_token.h"
++#include "base/uuid.h"
+ #include "build/build_config.h"
+ #include "components/webrtc/thread_wrapper.h"
+ #include "media/base/media_permission.h"
+@@ -1134,6 +1135,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+         std::make_unique<blink::EmptyNetworkManager>(network_manager_.get());
+   }
+ 
++  // XiumBrowser（0071）：本文档的 mDNS 名，首次用到时生成。
++  if (xiumbrowser_mdns_name_.empty()) {
++    xiumbrowser_mdns_name_ =
++        base::Uuid::GenerateRandomV4().AsLowercaseString() + ".local";
++  }
++  port_config.xiumbrowser_mdns_name = xiumbrowser_mdns_name_;
++
+   auto port_allocator = std::make_unique<P2PPortAllocator>(
+       std::move(network_manager), socket_factory_.get(), port_config,
+       std::make_unique<LocalNetworkAccessPermissionFactory>(this));
+diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h
+index 3454302eb7..e9745d1c4c 100644
+--- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h
++++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.h
+@@ -7,6 +7,7 @@
+ 
+ #include <memory>
+ #include <optional>
++#include <string>
+ 
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/raw_ptr.h"
+@@ -253,6 +254,9 @@ class MODULES_EXPORT PeerConnectionDependencyFactory
+ 
+   bool encode_decode_capabilities_reported_ = false;
+ 
++  // XiumBrowser（0071）：见 P2PPortAllocator::Config::xiumbrowser_mdns_name。
++  std::string xiumbrowser_mdns_name_;
++
+   THREAD_CHECKER(thread_checker_);
+ };
+ 
 diff --git a/third_party/blink/renderer/platform/p2p/port_allocator.cc b/third_party/blink/renderer/platform/p2p/port_allocator.cc
-index 1da016bb58..c2adba88ab 100644
+index 1da016bb58..be0a1d23f3 100644
 --- a/third_party/blink/renderer/platform/p2p/port_allocator.cc
 +++ b/third_party/blink/renderer/platform/p2p/port_allocator.cc
 @@ -7,11 +7,16 @@
@@ -19,7 +67,7 @@ index 1da016bb58..c2adba88ab 100644
  #include "third_party/webrtc_overrides/environment.h"
  
  namespace blink {
-@@ -46,6 +51,32 @@ P2PPortAllocator::P2PPortAllocator(
+@@ -46,6 +51,37 @@ P2PPortAllocator::P2PPortAllocator(
    }
    set_flags(flags);
    set_allow_tcp_listen(false);
@@ -28,35 +76,68 @@ index 1da016bb58..c2adba88ab 100644
 +  // candidates at all; given the proxy's exit address, the allocator announces
 +  // a stock Chrome's host and srflx candidates instead, with nothing behind
 +  // them (XiumBrowserSyntheticPort in webrtc's basic_port_allocator.cc). The agent
-+  // writes both keys at launch: the address from that launch's exit check,
-+  // and the mDNS name fresh per launch, as Chrome's responder makes a new one
-+  // each run and every frame of a run shares it. An address that is not IPv4
-+  // leaves things as they were: a srflx candidate is an IPv4 NAT's answer.
++  // writes the address from that launch's exit check. An address that is not
++  // IPv4 leaves things as they were: a srflx candidate is an IPv4 NAT's
++  // answer.
++  //
++  // mDNS 名来自 Config（每个文档一个）。agent 的 webrtc.hostName 整个启动期内
++  // 只有一个值，两个无关站点会读到同一个 uuid，所以不再使用。
++  // webrtc.stunDelayMs 是本次出口检测量到的往返时间：经代理的 STUN 应答不可能
++  // 比页面自己量到的网络往返还快。
 +  if (!config_.enable_nonproxied_udp) {
 +    if (const xiumbrowser::XiumBrowserConfig* xiumbrowser = xiumbrowser::XiumBrowserConfig::Get()) {
 +      std::optional<std::string> ip = xiumbrowser->GetString("webrtc.publicIp");
-+      std::optional<std::string> name = xiumbrowser->GetString("webrtc.hostName");
 +      webrtc::IPAddress public_ip;
 +      if (ip && webrtc::IPFromString(*ip, &public_ip) &&
 +          public_ip.family() == AF_INET) {
 +        set_xiumbrowser_synthetic_candidates(
-+            {.hostname = name && !name->empty()
-+                             ? *name
-+                             : base::Uuid::GenerateRandomV4()
++            {.hostname = config_.xiumbrowser_mdns_name.empty()
++                             ? base::Uuid::GenerateRandomV4()
 +                                       .AsLowercaseString() +
-+                                   ".local",
-+             .public_ip = public_ip});
++                                   ".local"
++                             : config_.xiumbrowser_mdns_name,
++             .public_ip = public_ip,
++             .stun_delay_ms =
++                 xiumbrowser->GetInt("webrtc.stunDelayMs").value_or(0)});
 +      }
 +    }
 +  }
  }
  
  P2PPortAllocator::~P2PPortAllocator() {}
+diff --git a/third_party/blink/renderer/platform/p2p/port_allocator.h b/third_party/blink/renderer/platform/p2p/port_allocator.h
+index b071e643d1..cc4715f3e7 100644
+--- a/third_party/blink/renderer/platform/p2p/port_allocator.h
++++ b/third_party/blink/renderer/platform/p2p/port_allocator.h
+@@ -6,6 +6,7 @@
+ #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_PORT_ALLOCATOR_H_
+ 
+ #include <memory>
++#include <string>
+ 
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/webrtc/p2p/client/basic_port_allocator.h"
+@@ -35,6 +36,11 @@ class PLATFORM_EXPORT P2PPortAllocator : public webrtc::BasicPortAllocator {
+     // only in effect when the |enable_multiple_routes| is false or the
+     // permission check of mic/camera is denied.
+     bool enable_default_local_candidate = true;
++
++    // XiumBrowser（0071）：host 候选的 mDNS 名。Chrome 的 mDNS responder 按
++    // frame 绑定：同一文档里的连接共用一个名字，别的 frame、别的站点、刷新
++    // 之后各不相同。由每个文档一份的 PeerConnectionDependencyFactory 给出。
++    std::string xiumbrowser_mdns_name;
+   };
+ 
+   P2PPortAllocator(
 diff --git a/third_party/webrtc/p2p/BUILD.gn b/third_party/webrtc/p2p/BUILD.gn
-index 670bb3c..b157d48 100644
+index 670bb3c190..a4b27d0136 100644
 --- a/third_party/webrtc/p2p/BUILD.gn
 +++ b/third_party/webrtc/p2p/BUILD.gn
-@@ -145,6 +145,7 @@ rtc_library("basic_port_allocator") {
+@@ -142,9 +142,11 @@ rtc_library("basic_port_allocator") {
+     "../api/task_queue",
+     "../api/task_queue:pending_task_safety_flag",
+     "../api/transport:enums",
++    "../api/transport:stun_types",
      "../api/units:time_delta",
      "../rtc_base:async_packet_socket",
      "../rtc_base:checks",
@@ -64,11 +145,35 @@ index 670bb3c..b157d48 100644
      "../rtc_base:event_tracer",
      "../rtc_base:ip_address",
      "../rtc_base:logging",
+@@ -161,6 +163,7 @@ rtc_library("basic_port_allocator") {
+     "//third_party/abseil-cpp/absl/algorithm:container",
+     "//third_party/abseil-cpp/absl/base:nullability",
+     "//third_party/abseil-cpp/absl/memory",
++    "//third_party/abseil-cpp/absl/strings",
+     "//third_party/abseil-cpp/absl/strings:string_view",
+   ]
+ }
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index d0a9db5..2227674 100644
+index d0a9db5b0b..629a8a9cfb 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-@@ -44,6 +44,7 @@
+@@ -24,6 +24,7 @@
+ #include "absl/algorithm/container.h"
+ #include "absl/base/nullability.h"
+ #include "absl/memory/memory.h"
++#include "absl/strings/ascii.h"
+ #include "absl/strings/string_view.h"
+ #include "api/candidate.h"
+ #include "api/environment/environment.h"
+@@ -34,6 +35,7 @@
+ #include "api/task_queue/pending_task_safety_flag.h"
+ #include "api/task_queue/task_queue_base.h"
+ #include "api/transport/enums.h"
++#include "api/transport/stun.h"
+ #include "api/units/time_delta.h"
+ #include "p2p/base/port.h"
+ #include "p2p/base/port_allocator.h"
+@@ -44,6 +46,7 @@
  #include "p2p/client/relay_port_factory_interface.h"
  #include "rtc_base/async_packet_socket.h"
  #include "rtc_base/checks.h"
@@ -76,7 +181,7 @@ index d0a9db5..2227674 100644
  #include "rtc_base/ip_address.h"
  #include "rtc_base/logging.h"
  #include "rtc_base/net_helper.h"
-@@ -53,6 +54,7 @@
+@@ -53,6 +56,7 @@
  #include "rtc_base/network_constants.h"
  #include "rtc_base/socket_address.h"
  #include "rtc_base/strings/string_builder.h"
@@ -84,7 +189,7 @@ index d0a9db5..2227674 100644
  #include "rtc_base/trace_event.h"
  
  namespace webrtc {
-@@ -1441,8 +1443,212 @@ Port::Callbacks BasicPortAllocatorSession::GetPortCallbacks() {
+@@ -1441,8 +1445,282 @@ Port::Callbacks BasicPortAllocatorSession::GetPortCallbacks() {
    return callbacks;
  }
  
@@ -130,17 +235,22 @@ index d0a9db5..2227674 100644
 +  XiumBrowserSyntheticPort(PortParametersRef args,
 +                    std::string hostname,
 +                    const IPAddress& public_ip,
-+                    std::optional<SocketAddress> stun_server)
++                    int stun_delay_ms,
++                    std::optional<SocketAddress> stun_server,
++                    std::vector<SocketAddress> unresolvable_servers)
 +      : Port(std::move(args), IceCandidateType::kHost),
 +        hostname_(std::move(hostname)),
 +        public_ip_(public_ip),
-+        stun_server_(std::move(stun_server)) {}
++        stun_delay_ms_(stun_delay_ms),
++        stun_server_(std::move(stun_server)),
++        unresolvable_servers_(std::move(unresolvable_servers)) {}
 +
 +  void PrepareAddress() override {
 +    // An ephemeral port as macOS and Windows hand them out, and a mapped
 +    // port anywhere a NAT might put it.
 +    const uint16_t host_port = 49152 + CreateRandomId() % 16384;
 +    const uint16_t mapped_port = 1024 + CreateRandomId() % 64512;
++    host_port_ = host_port;
 +    // Feeds the foundation and the address precedence of the priority, then
 +    // is replaced by the name. Never signalled.
 +    const SocketAddress base(
@@ -151,7 +261,27 @@ index d0a9db5..2227674 100644
 +    Candidate host = Make(base, base, IceCandidateType::kHost,
 +                          ICE_TYPE_PREFERENCE_HOST, "");
 +    host.set_address(SocketAddress(hostname_, host_port));
-+    Emit(host, /*is_final=*/!stun_server_.has_value());
++    const bool has_unresolvable = !unresolvable_servers_.empty();
++    Emit(host, /*is_final=*/!stun_server_.has_value() && !has_unresolvable);
++    if (has_unresolvable) {
++      // 域名解析不了时 Chrome 不给 srflx，而是逐个服务器派发
++      // icecandidateerror 701，文案与 UDPPort 一致。
++      thread()->PostDelayedTask(
++          SafeTask(safety_.flag(),
++                   [this] {
++                     for (const SocketAddress& server : unresolvable_servers_) {
++                       SendCandidateError(IceCandidateErrorEvent(
++                           "0.0.0.x", host_port_,
++                           "stun:" + server.ToString(),
++                           STUN_ERROR_SERVER_NOT_REACHABLE,
++                           "STUN host lookup received error."));
++                     }
++                     if (!stun_server_) {
++                       NotifyPortComplete(this);
++                     }
++                   }),
++          TimeDelta::Millis(8 + CreateRandomId() % 20));
++    }
 +    if (!stun_server_) {
 +      return;
 +    }
@@ -167,11 +297,16 @@ index d0a9db5..2227674 100644
 +    // (verify-0071, 13.11.2026).
 +    srflx.set_related_address(EmptySocketAddressWithFamily(AF_INET));
 +    // A STUN round trip takes time; an answer in zero milliseconds is a
-+    // measurement of its own.
++    // measurement of its own. 知道出口往返时间时以它为底：经代理的应答不会比
++    // 页面自己量到的网络往返更快。上限防止异常的检测结果拖住收集过程。
++    const int delay_ms =
++        stun_delay_ms_ > 0
++            ? std::clamp(stun_delay_ms_, 10, 2000) + CreateRandomId() % 30
++            : 25 + CreateRandomId() % 70;
 +    thread()->PostDelayedTask(
 +        SafeTask(safety_.flag(),
 +                 [this, srflx] { Emit(srflx, /*is_final=*/true); }),
-+        TimeDelta::Millis(25 + CreateRandomId() % 70));
++        TimeDelta::Millis(delay_ms));
 +  }
 +
 +  Connection* CreateConnection(const Candidate& /* remote */,
@@ -238,13 +373,45 @@ index d0a9db5..2227674 100644
 +
 +  const std::string hostname_;
 +  const IPAddress public_ip_;
++  const int stun_delay_ms_;
 +  const std::optional<SocketAddress> stun_server_;
++  const std::vector<SocketAddress> unresolvable_servers_;
++  uint16_t host_port_ = 0;
 +  ScopedTaskSafety safety_;
 +};
++
++// 公共 DNS 里不可能存在的名字：RFC 2606 / 6761 / 7686 保留的顶级域，以及没有点
++// 的单标签主机名。Chrome 对它们解析失败，不会给出 srflx。其余域名无法在不越过
++// 代理的情况下核实，仍按可达处理。
++bool XiumBrowserUnresolvable(const SocketAddress& server) {
++  if (!server.IsUnresolvedIP()) {
++    return false;
++  }
++  std::string name = absl::AsciiStrToLower(server.hostname());
++  if (!name.empty() && name.back() == '.') {
++    name.pop_back();
++  }
++  const size_t dot = name.rfind('.');
++  if (dot == std::string::npos) {
++    return true;
++  }
++  const absl::string_view tld = absl::string_view(name).substr(dot + 1);
++  for (absl::string_view reserved :
++       {"invalid", "test", "example", "local", "localhost", "onion",
++        "internal"}) {
++    if (tld == reserved) {
++      return true;
++    }
++  }
++  return false;
++}
 +
 +// The STUN server a srflx candidate may claim to have come from, or none.
 +std::optional<SocketAddress> XiumBrowserStunServer(const ServerAddresses& servers) {
 +  for (const SocketAddress& server : servers) {
++    if (XiumBrowserUnresolvable(server)) {
++      continue;
++    }
 +    if (!server.IsUnresolvedIP()) {
 +      const IPAddress& ip = server.ipaddr();
 +      if (IPIsAny(ip) || IPIsPrivate(ip) || IPIsUnspec(ip)) {
@@ -268,8 +435,15 @@ index d0a9db5..2227674 100644
 +      // PORTALLOCATOR_DISABLE_STUN comes with DISABLE_UDP from the same
 +      // policy and is not consulted: nothing here contacts the server.
 +      std::optional<SocketAddress> stun_server;
++      std::vector<SocketAddress> unresolvable;
 +      if (config_) {
-+        stun_server = XiumBrowserStunServer(config_->StunServers());
++        const ServerAddresses servers = config_->StunServers();
++        stun_server = XiumBrowserStunServer(servers);
++        for (const SocketAddress& server : servers) {
++          if (XiumBrowserUnresolvable(server)) {
++            unresolvable.push_back(server);
++          }
++        }
 +      }
 +      session_->AddAllocatedPort(
 +          new XiumBrowserSyntheticPort(
@@ -290,7 +464,8 @@ index d0a9db5..2227674 100644
 +               // Since 158 a port reports through callbacks it is built with.
 +               // Without them it gathers and nobody hears.
 +               .callbacks = session_->GetPortCallbacks()},
-+              synthetic->hostname, synthetic->public_ip, stun_server),
++              synthetic->hostname, synthetic->public_ip,
++              synthetic->stun_delay_ms, stun_server, std::move(unresolvable)),
 +          this);
 +      return;
 +    }
@@ -298,7 +473,7 @@ index d0a9db5..2227674 100644
      return;
    }
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.h b/third_party/webrtc/p2p/client/basic_port_allocator.h
-index 7c309c2..633e74c 100644
+index 7c309c2849..818b379328 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.h
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.h
 @@ -16,6 +16,7 @@
@@ -309,7 +484,7 @@ index 7c309c2..633e74c 100644
  #include <vector>
  
  #include "absl/base/nullability.h"
-@@ -105,7 +106,29 @@ class RTC_EXPORT BasicPortAllocator : public PortAllocator {
+@@ -105,7 +106,31 @@ class RTC_EXPORT BasicPortAllocator : public PortAllocator {
  
    const Environment& env() const { return env_; }
  
@@ -324,6 +499,8 @@ index 7c309c2..633e74c 100644
 +    std::string hostname;
 +    // IPv4 only. Anything else leaves this unset.
 +    IPAddress public_ip;
++    // 本次出口检测量到的往返毫秒数；0 表示未知。
++    int stun_delay_ms = 0;
 +  };
 +  void set_xiumbrowser_synthetic_candidates(XiumBrowserSyntheticCandidates candidates) {
 +    xiumbrowser_synthetic_candidates_ = std::move(candidates);

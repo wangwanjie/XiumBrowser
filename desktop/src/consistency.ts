@@ -2,6 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import type { LocalProxy, Profile } from "./api";
+import { sameClock } from "./clock";
 
 /** What a row says about itself before it is opened (docs/12 B, docs/16 5.9).
  *
@@ -21,7 +22,7 @@ export type Level = "ok" | "warn" | "block";
 export interface Verdict {
   level: Level;
   /** i18n keys with their variables, for the row's hover and the disabled Open. */
-  notes: { key: "cons.personaUnknown" | "cons.tzMismatch" | "cons.langCountry"; vars?: Record<string, string | number> }[];
+  notes: { key: "cons.personaUnknown" | "cons.tzMismatch" | "cons.langCountry" | "cons.osForeign" | "cons.twin"; vars?: Record<string, string | number> }[];
 }
 
 /** Languages a person in this country plausibly has FIRST in their list.
@@ -43,6 +44,45 @@ const FIRST_LANGUAGES: Record<string, string[]> = {
   ID: ["id"], VN: ["vi"], TH: ["th"], IN: ["hi"], PH: ["fil", "tl"],
 };
 
+/** 设备目录：persona id → 它的系统（"macOS 15"）。只有 id 时（Set）不判断系统。 */
+export type PersonaIndex = ReadonlySet<string> | ReadonlyMap<string, string>;
+
+/** 只看一行看不出来的事实，由列表的持有者算好传入。 */
+export interface RowFacts {
+  /** 本机系统，"macOS" / "Windows"；其他系统为 null，不判断。 */
+  hostOs?: string | null;
+  /** 与这一行指纹完全相同的另一个环境的名称。 */
+  twin?: string;
+}
+
+/** 指纹完全相同的环境：每个环境 id → 另一个的名称。
+ *
+ *  人设加种子决定全部噪声，两者都相同就是同一台机器出现了两次，网站可以据此把
+ *  两个账号关联起来。团队环境的种子服务器不下发（fp_seed 为 0），无从比较，跳过。 */
+export function fingerprintTwins(all: readonly Profile[]): ReadonlyMap<string, string> {
+  const groups = new Map<string, Profile[]>();
+  for (const p of all) {
+    if (!p.fp_seed) {
+      continue;
+    }
+    const key = `${p.persona_id}|${p.fp_seed}`;
+    const group = groups.get(key);
+    if (group) {
+      group.push(p);
+    } else {
+      groups.set(key, [p]);
+    }
+  }
+  const out = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) {
+      continue;
+    }
+    group.forEach((p, i) => out.set(p.id, group[i === 0 ? 1 : 0].name));
+  }
+  return out;
+}
+
 /** Judge one row. `personas` is the catalogue's ids, or null while unknown.
  *
  *  How many profiles share an exit is not judged here any more. It was a
@@ -51,7 +91,7 @@ const FIRST_LANGUAGES: Record<string, string[]> = {
  *  behind it, and affiliates run 50 profiles on one US mobile exit (tester,
  *  18.11.2026). The triangle then lit every row and hid the warnings that are
  *  real. The count stays in the proxy cell as a plain fact (`exitSharing`). */
-export function assess(p: Profile, personas: Set<string> | null): Verdict {
+export function assess(p: Profile, personas: PersonaIndex | null, facts: RowFacts = {}): Verdict {
   const notes: Verdict["notes"] = [];
   let level: Level = "ok";
   const raise = (to: Level) => {
@@ -69,7 +109,7 @@ export function assess(p: Profile, personas: Set<string> | null): Verdict {
   // Only when the profile pins a zone AND the proxy has been checked; a
   // profile that follows the exit cannot disagree with it.
   const exitTz = p.proxy?.last_timezone ?? null;
-  if (p.timezone && exitTz && p.timezone !== exitTz) {
+  if (p.timezone && exitTz && !sameClock(p.timezone, exitTz)) {
     notes.push({ key: "cons.tzMismatch", vars: { profile: p.timezone, exit: exitTz } });
     raise("block");
   }
@@ -79,6 +119,19 @@ export function assess(p: Profile, personas: Set<string> | null): Verdict {
   const first = p.languages?.[0]?.split("-")[0]?.toLowerCase() ?? null;
   if (country && first && first !== "en" && country in FIRST_LANGUAGES && !FIRST_LANGUAGES[country].includes(first)) {
     notes.push({ key: "cons.langCountry", vars: { lang: p.languages![0], country } });
+    raise("warn");
+  }
+
+  // 设备与本机系统不同：检测站会发现（见 editor/device.ts hostOs 的实测）。只提醒，
+  // 已经养熟的账号换设备代价更大，由人决定。
+  const os = personas && "get" in personas ? personas.get(p.persona_id)?.split(" ")[0] : undefined;
+  if (facts.hostOs && os && os !== facts.hostOs) {
+    notes.push({ key: "cons.osForeign", vars: { os, host: facts.hostOs } });
+    raise("warn");
+  }
+
+  if (facts.twin !== undefined) {
+    notes.push({ key: "cons.twin", vars: { other: facts.twin } });
     raise("warn");
   }
 

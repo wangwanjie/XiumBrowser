@@ -3,7 +3,7 @@
 
 import type { Profile } from "./api";
 import type { Key } from "./i18n";
-import { assess, type Verdict } from "./consistency";
+import { assess, type PersonaIndex, type Verdict } from "./consistency";
 
 /** 环境行的状态与可执行动作（docs/27 R1）。
  *
@@ -32,8 +32,12 @@ export interface ActionContext {
   machine: string;
   /** 在途操作，按 profileKey。 */
   pending?: ReadonlyMap<ProfileKey, PendingOp>;
-  /** 角色目录中的 persona id；未知时为 null。 */
-  personas: Set<string> | null;
+  /** 设备目录（persona id，附系统）；未知时为 null。 */
+  personas: PersonaIndex | null;
+  /** 本机系统，用于提醒设备与本机不同；见 editor/device.ts hostOs。 */
+  hostOs?: string | null;
+  /** 指纹完全相同的环境：id → 另一个的名称（consistency.ts fingerprintTwins）。 */
+  twins?: ReadonlyMap<string, string>;
   /** 显示的是旧快照（最近一次刷新失败，docs/27 R4）：锁的归属可能已变，
    *  依赖新锁的写操作（接管）暂停，等刷新成功再给。 */
   stale?: boolean;
@@ -115,7 +119,7 @@ export function profileState(p: Profile, ctx: ActionContext): ProfileState {
   const perms = new Set(p.permissions);
   const canLaunch = perms.has("launch");
   const canEdit = perms.has("edit_profile");
-  const verdict = assess(p, ctx.personas);
+  const verdict = assess(p, ctx.personas, { hostOs: ctx.hostOs, twin: ctx.twins?.get(p.id) });
   const open = isOpenHere(p, ctx);
   const pending = ctx.pending?.get(key);
   // 锁只对服务器上的环境有意义；本机来源一律按进程判断。

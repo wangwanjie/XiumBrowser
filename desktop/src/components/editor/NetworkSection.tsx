@@ -2,6 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { useRef, useState } from "react";
+import { sameClock } from "../../clock";
 import { api } from "../../api";
 import { countryPrefix } from "../../flag";
 import { useI18n } from "../../i18n";
@@ -248,7 +249,7 @@ export function NetworkSection({ ed, compact, savedProxy }: { ed: ProfileFormSta
               )}
               {/* 出口的时区就是环境要对齐的值：检测处直接给出，不必在两个分区之间抄写。 */}
               <ZoneChoice ed={ed} />
-              {pxCheck?.ok && pxCheck.timezone && form.timezone && pxCheck.timezone !== form.timezone && !pxCheck.checker_timezone && (
+              {pxCheck?.ok && pxCheck.timezone && form.timezone && !sameClock(pxCheck.timezone, form.timezone) && !pxCheck.checker_timezone && (
                 <p className="hint">
                   {t("px.setTimezone", { tz: pxCheck.timezone })}{" "}
                   <button className="linky" style={{ fontSize: 12 }} onClick={() => set({ timezone: pxCheck.timezone! })}>

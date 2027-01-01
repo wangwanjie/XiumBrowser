@@ -259,6 +259,37 @@ with your profiles, for example "open every profile tagged warm and check the
 login held". **Connect** adds XiumBrowser to the assistant's settings. The assistant
 and its account are yours; XiumBrowser sends nothing anywhere.
 
+### The local API
+
+**Settings** can switch on an HTTP API for scripts on this computer
+([examples](../examples/README.md)). `POST /v1/profiles/start` takes `id`, `cdp`,
+`background`, `headless` and `allow_unresolved_exit`; anything else in the body is
+ignored. A refusal carries a `message` and, for the common ones, a `code`.
+
+### When the exit is not what a profile expects
+
+A profile without a timezone or languages of its own takes them from its exit,
+which is looked up at every launch. A launch says so when that went wrong: the
+window shows a line at the top, the local API and assistants get a `warnings`
+list, each entry with a `code`:
+
+| Code | What happened | What to do |
+|---|---|---|
+| `exit_unresolved` | The exit's location is unknown; UTC or en-US was used | Check the proxy, then close and open the profile again |
+| `exit_stale` | The lookup failed; the last known location was used | Check the proxy if it rotates or was changed |
+| `exit_changed` | Another country or time zone than at this profile's previous launch | Make sure the proxy is the one the account is used to |
+| `timezone_mismatch` | The time zone set in the profile is not the exit's | Set it to follow the exit |
+
+When a proxy's exit cannot be looked up and nothing is known about it from before,
+the profile **does not open**: with UTC on a German address it would stand out at
+once. The window asks whether to **open anyway**; the API answers
+`err.exitUnresolved`, and a script or an assistant repeats the start with
+`"allow_unresolved_exit": true`. A profile that opens without a proxy is never
+refused for this, it only warns.
+
+The exit of each profile's last launch is kept in this computer's database for the
+comparison and is erased with the profile.
+
 ## 7. Common questions
 
 **A new profile will not save.** It is probably being made "In the team", which
@@ -286,6 +317,11 @@ deleted when the profile closes, so only open profiles have one. Since 0.6.5:
 before that a copy stayed for every profile ever opened, and Finder's "Open With"
 listed each of them as a separate XiumBrowser; the agent clears those out when it starts.
 What really takes space is the `profiles` folder: cookies, cache, history.
+
+**"This profile's browser is still open from before…"** XiumBrowser's background
+service was restarted while that profile's window stayed open. Close that browser
+window yourself, then open the profile again: two browsers on one profile would
+damage its cookies.
 
 **Forgot the team account password.** It cannot be recovered. The owner or an
 admin removes the account and invites it again.

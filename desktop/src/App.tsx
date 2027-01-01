@@ -20,7 +20,7 @@ import { Signup } from "./components/Signup";
 import { Sidebar, type View } from "./components/Sidebar";
 import { useTheme } from "./theme";
 import { withViewTransition } from "./motion";
-import { exitSharing } from "./consistency";
+import { exitSharing, fingerprintTwins } from "./consistency";
 import { proxyActionKey } from "./proxyAction";
 import { TitleRow } from "./components/workspace/TitleRow";
 import { BulkBar } from "./components/workspace/BulkBar";
@@ -42,7 +42,8 @@ import { useNativeMenu } from "./hooks/useNativeMenu";
 import { profileDiagnosis } from "./proxyDiagnostics";
 import { useActivity } from "./hooks/useActivity";
 import { useProjectTransfer } from "./hooks/useProjectTransfer";
-import { restrictionsText } from "./launchNotice";
+import { addLaunchNotice, dropClosed, launchText, type Notice } from "./launchNotice";
+import { HOST_OS } from "./editor/device";
 import { ActivityPanel } from "./components/workspace/ActivityPanel";
 import { useSystemActivity } from "./components/workspace/SystemActivity";
 import { batchPhase, countItems } from "./workspace/batches";
@@ -126,7 +127,7 @@ export function App() {
   /** A line of information at the top of the window, and — when it is about a
    *  launch — which profile it is about. One piece of state rather than two,
    *  so the sentence and the thing it describes cannot get out of step. */
-  const [notice, setNotice] = useState<{ text: string; forProfile: string | null } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   // Applied at the root before anything renders, so the first paint is already
   // the right theme rather than a flash of the wrong one.
   useTheme();
@@ -140,15 +141,12 @@ export function App() {
     // A launch notice outlives its launch by exactly one poll: a profile that
     // has left the list, or is no longer open here, clears it.
     onRefreshed: (rows, current, who) =>
-      setNotice((n) => {
-        if (n?.forProfile == null) {
-          return n;
-        }
-        const row = rows.find((p) => p.id === n.forProfile);
-        const stillOpen =
-          row !== undefined && isOpenHere(row, { local: current.mode === "local", userId: who?.user_id, machine: current.machine_name });
-        return stillOpen ? n : null;
-      }),
+      setNotice((n) =>
+        dropClosed(n, (id) => {
+          const row = rows.find((p) => p.id === id);
+          return row !== undefined && isOpenHere(row, { local: current.mode === "local", userId: who?.user_id, machine: current.machine_name });
+        }),
+      ),
   });
   const { shell, setShell, fatal, me, projects, active, setActive, profiles, shared, sharedError, personaIds, proxyList, updatedAt, latestRef, local, load, refreshProfiles, refreshCatalog, signOut } = data;
   const updates = useUpdates(t);
@@ -323,9 +321,11 @@ export function App() {
   // 轮询内容不变时（结构共享）整条链都不重算。
   // 绑定线路的环境（R9）：启动闸读本机线路目录，修复入口在线路详情。
   const routeGate = useRouteGate(profiles);
+  // 对全部环境比较，不只是筛选后的：另一个可能在别的项目里。
+  const twins = useMemo(() => fingerprintTwins(profiles), [profiles]);
   const actionCtx: ActionContext = useMemo(
-    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds, stale: data.stale, routeGate }),
-    [local, me?.user_id, shell?.machine_name, personaIds, data.stale, routeGate],
+    () => ({ local, userId: me?.user_id, machine: shell?.machine_name ?? "", personas: personaIds, hostOs: HOST_OS, twins, stale: data.stale, routeGate }),
+    [local, me?.user_id, shell?.machine_name, personaIds, twins, data.stale, routeGate],
   );
   // 筛选后的完整有序结果集：选择、表头和批量都以它为「可见」。
   const shown = useMemo(() => filterProfiles(profiles, { query, tag, stage, openOnly }, actionCtx), [profiles, query, tag, stage, openOnly, actionCtx]);
@@ -367,10 +367,7 @@ export function App() {
     say,
     activity: center,
     onLaunched: (profile, res) => {
-      const text = restrictionsText(res, t);
-      if (text) {
-        setNotice({ text, forProfile: profile.id });
-      }
+      setNotice((prev) => addLaunchNotice(prev, profile.id, launchText(profile.name, res, t)));
     },
   });
   // 原生菜单栏、状态栏图标与 Dock 菜单（hooks/useNativeMenu.ts）。importProject 在下方定义，事件触发时才调用。
@@ -842,6 +839,7 @@ export function App() {
               onNetwork={setNetFor}
               onClone={(p) => setBulk(p)}
               personas={personaIds}
+              twins={twins}
               sharing={exitCounts}
               /* Offered always, and gated per row rather than per mode.
                  It used to be handed over only in local mode, so connecting to

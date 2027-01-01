@@ -84,13 +84,12 @@ fn ua_template(ua: &str) -> String {
 /// The WebGL parameters a persona carries: the numbers and ranges patch 0031
 /// answers from it, which a WebGL1 and a WebGL2 context report alike. The
 /// windows-11 and macOS personas, written by hand, carry exactly these.
+///
+/// 随上下文属性变化的参数（SAMPLES、各 *_BITS）不在其中：探针读到的只是默认
+/// 上下文的值，见 persona::CONTEXT_DEPENDENT_WEBGL_PARAMS。
 const WEBGL_PARAMS: &[&str] = &[
     "ALIASED_LINE_WIDTH_RANGE",
     "ALIASED_POINT_SIZE_RANGE",
-    "ALPHA_BITS",
-    "BLUE_BITS",
-    "DEPTH_BITS",
-    "GREEN_BITS",
     "MAX_COMBINED_TEXTURE_IMAGE_UNITS",
     "MAX_CUBE_MAP_TEXTURE_SIZE",
     "MAX_FRAGMENT_UNIFORM_VECTORS",
@@ -102,10 +101,6 @@ const WEBGL_PARAMS: &[&str] = &[
     "MAX_VERTEX_TEXTURE_IMAGE_UNITS",
     "MAX_VERTEX_UNIFORM_VECTORS",
     "MAX_VIEWPORT_DIMS",
-    "RED_BITS",
-    "SAMPLES",
-    "SAMPLE_BUFFERS",
-    "STENCIL_BITS",
     "SUBPIXEL_BITS",
 ];
 
@@ -354,6 +349,10 @@ pub fn from_capture(dump: &Value, id: &str, weight: f64) -> Result<Value, String
                 || v.as_object().is_some_and(|o| !o.is_empty())
         });
     }
+    // 手机的堆上限推算不出来，保留真机读数；桌面由内存档位决定。
+    if let Some(limit) = n(dump, "engine.jsHeapSizeLimit").filter(|v| android && *v > 0.0) {
+        persona["js_heap_size_limit"] = json!(limit as u64);
+    }
     if let Some(g) = webgpu {
         persona["gpu"]["webgpu"] = g;
     }
@@ -431,7 +430,11 @@ mod tests {
             assert!(!params.contains_key(absent), "{absent} would be answered in both contexts");
         }
         assert!(params.keys().all(|k| WEBGL_PARAMS.contains(&k.as_str())));
+        for varies in crate::persona::CONTEXT_DEPENDENT_WEBGL_PARAMS {
+            assert!(!params.contains_key(*varies), "{varies} depends on the context");
+        }
         assert_eq!(params["MAX_TEXTURE_SIZE"], 8192);
+        assert_eq!(p["js_heap_size_limit"], 3_140_000_000u64);
         assert_eq!(params.len(), WEBGL_PARAMS.len(), "the phone reported every one of them");
 
         let gpu = &p["gpu"]["webgpu"];

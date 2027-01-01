@@ -14,5 +14,11 @@ fn main() {
         chrome_full_version: "155.0.8059.39".into(),
     };
     let seed: u64 = std::env::args().nth(2).unwrap().parse().unwrap();
-    println!("{}", serde_json::to_string_pretty(&p.derive_core_config(seed, &ctx)).unwrap());
+    let mut config = p.derive_core_config(seed, &ctx);
+    // 加 --host 时与正式启动一致：同系统的宿主亲自回答的键（屏幕、WebGPU 能力清单、
+    // 音频延迟）从配置里撤掉。不加则输出 persona 的全部数值，供核对脚本使用。
+    if std::env::args().any(|a| a == "--host") {
+        xiumbrowser_shared::overrides::MachineOverrides::default().apply_config(&mut config);
+    }
+    println!("{}", serde_json::to_string_pretty(&config).unwrap());
 }

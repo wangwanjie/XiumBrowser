@@ -193,7 +193,7 @@ fn merge(body: &serde_json::Value, geo: Option<anyhow::Result<Geo>>, bundled: bo
 /// Two zone names that read the same on a clock all year: Detroit and New
 /// York are one answer for a site, Denver and New York are not. A name
 /// chrono-tz does not know is compared as text.
-fn same_clock(a: &str, b: &str) -> bool {
+pub(crate) fn same_clock(a: &str, b: &str) -> bool {
     use chrono::{Offset, TimeZone, Utc};
     if a == b {
         return true;

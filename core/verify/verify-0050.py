@@ -186,6 +186,34 @@ def main():
         claims.check(json.loads(s.js(PROBE)) == bare,
                      "an empty blocklist wins over fonts and leaves installed families visible")
 
+    # 系统除了家族名，还按 PostScript 名和全名解析字体。隐藏一个家族，这些别名
+    # 也必须一起失效，否则逐个探测 "HelveticaNeue-Bold" 就能看穿。
+    if sys.platform == "darwin":
+        family, aliases = "Helvetica Neue", ["HelveticaNeue-Bold", "Helvetica Neue Bold"]
+        probe = """(async () => {
+          const c = document.createElement('canvas').getContext('2d');
+          const width = (f) => { c.font = '72px ' + f; return c.measureText('mmmlli WWW').width; };
+          const out = {};
+          for (const f of %s) {
+            out[f] = ['monospace', 'serif'].some((g) => width('"' + f + '", ' + g) !== width(g));
+            const face = new FontFace('XiumBrowserAlias', 'local("' + f + '")');
+            out['local ' + f] = await face.load().then(() => true, () => false);
+          }
+          return JSON.stringify(out);
+        })()""" % json.dumps([family, *aliases, "Georgia-Bold"])
+        with launch(CORE, None) as s:
+            native = json.loads(s.js(probe))
+        with launch(CORE, {"fontsHidden": [family]}) as s:
+            hidden = json.loads(s.js(probe))
+        print(f"  aliases unconfigured: {native}")
+        print(f"  aliases hidden:       {hidden}")
+        claims.control(any(native[a] or native["local " + a] for a in aliases),
+                       "an unconfigured build resolves the family by its face names")
+        claims.check(not any(v for k, v in hidden.items() if "Georgia" not in k),
+                     f"hiding {family} also hides its PostScript and full names")
+        claims.check(all(hidden[k] == native[k] for k in native if "Georgia" in k),
+                     "face names of a family that is not hidden still resolve")
+
     return claims.done()
 
 

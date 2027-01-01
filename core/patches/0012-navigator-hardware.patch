@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
-index f5c0db2d1b..447c898d97 100644
+index f5c0db2d1b..8471da08bb 100644
 --- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
 +++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
 @@ -5,10 +5,30 @@
@@ -33,3 +33,64 @@ index f5c0db2d1b..447c898d97 100644
    return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
  }
  
+diff --git a/third_party/blink/renderer/core/frame/navigator_cpu_performance.cc b/third_party/blink/renderer/core/frame/navigator_cpu_performance.cc
+index 1b2753e576..b700a396e8 100644
+--- a/third_party/blink/renderer/core/frame/navigator_cpu_performance.cc
++++ b/third_party/blink/renderer/core/frame/navigator_cpu_performance.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_cpu_performance.h"
+ 
++#include <optional>
++
++#include "base/system/sys_info.h"
++#include "components/xiumbrowser/xiumbrowser_config.h"
+ #include "third_party/blink/public/mojom/cpu_performance.mojom-blink.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
+@@ -11,10 +15,45 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++// 配置改写核数时，性能档位必须跟着变：Chrome 的档位由核数与 CPU 型号算出，
++// 页面同时读 hardwareConcurrency 与 cpuPerformance 就能发现 2 核却是第 4 档。
++// 分档与 content/browser/cpu_performance 的 GetTierFromCores() 相同。核数与
++// 宿主一致时不改，由按 CPU 型号得出的真实档位回答。
++std::optional<mojom::blink::PerformanceTier> XiumBrowserTier() {
++  const xiumbrowser::XiumBrowserConfig* config =
++      xiumbrowser::XiumBrowserConfig::Get();
++  const std::optional<int> cores =
++      config ? config->GetInt("navigator.hardwareConcurrency") : std::nullopt;
++  if (!cores || *cores <= 0 ||
++      *cores == base::SysInfo::NumberOfProcessors()) {
++    return std::nullopt;
++  }
++  if (*cores <= 2) {
++    return mojom::blink::PerformanceTier::kLow;
++  }
++  if (*cores <= 4) {
++    return mojom::blink::PerformanceTier::kMid;
++  }
++  if (*cores <= 12) {
++    return mojom::blink::PerformanceTier::kHigh;
++  }
++  return mojom::blink::PerformanceTier::kUltra;
++}
++
++}  // namespace
++
+ // static
+ uint16_t NavigatorCPUPerformance::cpuPerformance(Navigator& navigator) {
+   mojom::blink::PerformanceTier tier =
+       Platform::Current()->GetCpuPerformanceTier();
++  // kUnknown 表示该功能没有启用，此时保持原样。
++  if (tier != mojom::blink::PerformanceTier::kUnknown) {
++    static const std::optional<mojom::blink::PerformanceTier> persona_tier =
++        XiumBrowserTier();
++    tier = persona_tier.value_or(tier);
++  }
+   probe::ApplyCPUPerformanceOverride(
+       probe::ToCoreProbeSink(navigator.GetExecutionContext()), tier);
+   switch (tier) {

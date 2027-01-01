@@ -17,6 +17,9 @@
  *  R4（A09–A11）场景参数，可组合：
  *  - `slowProject=p-team&slowMs=3000`：该项目的列表请求变慢（`slowFail=1` 时慢请求最后以失败返回）；
  *  - `fail=id-5,id-7&failTimes=1`：这些环境的启动前 N 次失败；`launchMs=800` 启动耗时；
+ *  - `exitWarn=id-2,id-4`：这些环境启动成功但带出口提醒（出口变了、固定时区不符）；
+ *    `exitAsk=id-6`：出口未知，第一次启动被拒绝，确认「仍然打开」后成功；
+ *    `twins=1`：前几行指纹相同；`otherOs=1`：设备是 Windows 系统（在 Mac 上看黄色提醒）；
  *  - `core=missing|stale`：内核缺失 / 版本偏旧，点下载后 10 秒内逐步完成；
  *  - `update=1|current|unpublished|unsigned|nonotes|fail`：应用更新检查结果（启动 15 秒后自动弹窗；安装 4 秒，
  *    第一次下载中断、第二次成功；`updscn=feed|nosigned|profiles` 让安装以对应错误码失败）；
@@ -78,7 +81,8 @@ function makeRows(n: number): Profile[] {
       tags: ["本周", team ? "验收" : "开发"],
       status: team ? "testing" : "warming",
       persona_id: "mac-chrome",
-      fp_seed: 1,
+      // 每行不同；`twins=1` 时前四行相同，用于查看「指纹相同」的提醒。团队行没有种子。
+      fp_seed: team ? 0 : new URLSearchParams(location.search).has("twins") && i <= 4 ? 1 : 1000 + i,
       // 前两行（团队、本机各一）用同 ID 的「同名节点」，验证诊断按来源取值（docs/27b N02）。
       proxy: i <= 2
         ? { id: "px-same", name: "同名节点", kind: "socks5", display: "exit-a.example.test:1080", has_rotation: !team, country: null, last_ip: null, last_timezone: null }
@@ -808,7 +812,7 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       return me.user_id === OTHER.user_id ? [] : shared;
     case "personas":
       // 字段补齐到 Persona 的形状，环境编辑对话框才能打开（按 os 过滤机器）。
-      return [{ id: "mac-chrome", name: "Mac Chrome", os: "macOS 15", gpu: "Apple M2", screen: "1512x982", weight: 1, source: null }];
+      return [{ id: "mac-chrome", name: "Mac Chrome", os: query.has("otherOs") ? "Windows 11" : "macOS 15", gpu: "Apple M2", screen: "1512x982", weight: 1, source: null }];
     case "preview":
       // 只记录预览请求里的时区，用于核对「跟随出口」取的是哪次检测（docs/27b N04）。
       previews.push((args.spec as { timezone: string | null }).timezone);
@@ -987,6 +991,18 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
         failing.set(p.id, left - 1);
         throw { status: 0, message: `${p.name} 的浏览器启动失败（模拟）`, body: null };
       }
+      const listed = (name: string) => (query.get(name) ?? "").split(",").includes(p.id);
+      if (listed("exitAsk") && !args.allowUnresolvedExit) {
+        throw bad("err.exitUnresolved");
+      }
+      const warnings = listed("exitAsk")
+        ? [{ code: "exit_unresolved" }]
+        : listed("exitWarn")
+          ? [
+              { code: "exit_changed", previous: { country: "US", timezone: "America/New_York" }, current: { country: "DE", timezone: "Europe/Berlin" } },
+              { code: "timezone_mismatch", pinned: "America/New_York", exit: "Europe/Berlin" },
+            ]
+          : [];
       if (p.origin === "local") {
         p.running = true;
       } else {
@@ -995,7 +1011,7 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
         }
         p.lock = { user_id: ME.user_id, user_email: ME.email, machine_name: MACHINE, acquired_at: new Date().toISOString(), expires_at: "2026-12-16T09:00:00Z" };
       }
-      return { restrictions: {} };
+      return { restrictions: {}, warnings };
     }
     case "stop": {
       await sleep(400);
