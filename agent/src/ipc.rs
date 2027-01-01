@@ -406,7 +406,13 @@ pub struct Agent {
     /// yet. Checked and taken under the `running` lock, with it, so that two
     /// launches of one profile cannot both get past "already open" in the
     /// seconds a launch takes (exit check, bundle pull). See [`Opening`].
+    ///
+    /// An extension being written into a profile holds a place here too, so
+    /// no browser starts on files that are half there.
     opening: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// Cloned for as long as an extension install or copy runs, so that a
+    /// shell that quits does not end one half way. See [`Self::idle`].
+    installs: Arc<()>,
     /// Deliberately NOT a field holding the path. See [`Self::core`].
     /// Progress of a core download, if one was asked for. Shared rather than
     /// owned because the download outlives the IPC call that started it: 134 MB
@@ -419,6 +425,17 @@ pub struct Agent {
     warmer: Arc<crate::warm::Warmer>,
     /// Farming plans: warm-ups on a schedule, over days. See farm.rs.
     farms: Arc<Mutex<crate::farm::Farms>>,
+    /// How far the export or import that is running has got. See progress.rs.
+    transfer: crate::progress::Progress,
+    /// Automatic backups: settings and what was last copied. See backup.rs.
+    backup: Arc<Mutex<crate::backup::Backup>>,
+    /// A copy is being written right now.
+    backing_up: std::sync::atomic::AtomicBool,
+    /// "Back up now", so that it does not wait for the next minute.
+    backup_wake: tokio::sync::Notify,
+    /// The loop, to end it before the process does: a copy may have a browser
+    /// running to convert cookies, and dropping the work is what closes it.
+    backup_loop: std::sync::OnceLock<tokio::task::AbortHandle>,
     /// A handle back to the Arc this agent lives in, for background work
     /// that outlives the IPC call that started it — a warm-up closing its
     /// browser through `stop`, so a team profile still pushes its bundle.
@@ -551,10 +568,11 @@ impl Agent {
         // about 19 MB, it is idempotent, and doing it while a user waits for a
         // profile to open would be felt.
         //
-        // Not on macOS: there each profile gets it in its own directory at
-        // launch (launcher::spawn), because writing into the signed core is
-        // what made Gatekeeper call it damaged (widevine.rs).
-        if let Some(core) = crate::core_binary().filter(|_| !cfg!(target_os = "macos")) {
+        // Windows only: elsewhere each profile gets it at launch
+        // (launcher::spawn). Writing into the signed core is what made
+        // Gatekeeper call it damaged, and a Linux core reads none beside
+        // itself (widevine.rs).
+        if let Some(core) = crate::core_binary().filter(|_| cfg!(windows)) {
             match crate::widevine::destination_for(&core) {
                 Some(dest) => match crate::widevine::stage(&dest) {
                     Ok(s) => tracing::info!(
@@ -576,10 +594,16 @@ impl Agent {
             store,
             running: Mutex::new(HashMap::new()),
             opening: Default::default(),
+            installs: Default::default(),
             core_download: Default::default(),
             mirror: crate::mirror::Hub::new(),
             warmer: crate::warm::Warmer::new(),
             farms: Arc::new(Mutex::new(crate::farm::Farms::load(paths::farms_file()))),
+            transfer: Default::default(),
+            backup: Arc::new(Mutex::new(crate::backup::Backup::load(paths::backup_file()))),
+            backing_up: Default::default(),
+            backup_wake: Default::default(),
+            backup_loop: Default::default(),
             exit_when_idle: std::sync::atomic::AtomicBool::new(false),
             shutdown: tokio::sync::Notify::new(),
             me: std::sync::OnceLock::new(),
@@ -699,6 +723,128 @@ impl Agent {
         });
     }
 
+    /// The backup loop: once a minute, copy the profiles that are due and
+    /// closed, one after another. See backup.rs.
+    pub fn start_backups(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            loop {
+                let Some(agent) = me.upgrade() else { return };
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    _ = agent.backup_wake.notified() => {}
+                }
+                if let Err(e) = agent.back_up().await {
+                    tracing::warn!(error = format!("{e:#}"), "automatic backup");
+                }
+                crate::transfer::forget_key();
+                agent.backing_up.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let _ = self.backup_loop.set(task.abort_handle());
+    }
+
+    fn end_backups(&self) {
+        if let Some(task) = self.backup_loop.get() {
+            task.abort();
+        }
+    }
+
+    async fn back_up(&self) -> anyhow::Result<()> {
+        use crate::backup::{self, Done};
+        let taken = {
+            let mut b = self.backup.lock().await;
+            let forced = std::mem::take(&mut b.now_wanted);
+            if !b.enabled && !forced {
+                return Ok(());
+            }
+            let mut taken = b.clone();
+            taken.now_wanted = forced;
+            self.backing_up.store(forced, std::sync::atomic::Ordering::SeqCst);
+            taken
+        };
+        let live = self.store.profiles(None).await?;
+        let now = backup::now();
+        let due: Vec<&Profile> = live.iter().filter(|p| taken.due(&p.id, now)).collect();
+        if due.is_empty() {
+            return Ok(());
+        }
+        let (root, phrase) = match backup::ready(&taken, self.store.vault()) {
+            Ok(r) => r,
+            Err(problem) => {
+                let mut b = self.backup.lock().await;
+                if b.problem.as_ref() != Some(&problem) {
+                    tracing::warn!(?problem, "automatic backups are not being made");
+                    b.problem = Some(problem);
+                    b.save()?;
+                }
+                return Ok(());
+            }
+        };
+        let core_for = |p: &Profile| self.export_core(p);
+        for p in due {
+            // An import may be putting this very profile back.
+            if self.transfer.active() {
+                break;
+            }
+            // Asked without waiting. When the list is in somebody's hands the
+            // files answer: `one` also throws a copy away if they changed.
+            let quiet = || {
+                self.running.try_lock().map_or(true, |r| !r.contains_key(&p.id))
+                    && !self.opening.lock().unwrap_or_else(|e| e.into_inner()).contains(&p.id)
+            };
+            // 遗留浏览器（agent 重启前打开的）不在运行表里，单独问一次系统。
+            let closed = !self.running.lock().await.contains_key(&p.id) && !owner::is_open(&paths::profile_dir(&p.id));
+            if !closed || !quiet() {
+                continue;
+            }
+            // As it is now: with hundreds of profiles this one's turn comes
+            // minutes after the list was read.
+            let Some(p) = &self.store.profile(&p.id).await? else { continue };
+            self.backing_up.store(true, std::sync::atomic::Ordering::SeqCst);
+            let done = backup::one(
+                &self.store,
+                p,
+                taken.profiles.get(&p.id),
+                &root,
+                taken.keep,
+                &phrase,
+                &paths::profile_dir,
+                &core_for,
+                &quiet,
+            )
+            .await;
+            match &done {
+                Err(e) => tracing::warn!(profile = %p.id, error = format!("{e:#}"), "a profile was not backed up"),
+                Ok(Done::Copied { bytes, .. }) => tracing::info!(profile = %p.id, bytes, "backed up"),
+                Ok(_) => {}
+            }
+            let mut b = self.backup.lock().await;
+            // The folder or the passphrase was changed meanwhile: what was
+            // just written belongs to the old settings.
+            if b.dir != taken.dir || b.passphrase != taken.passphrase || (taken.enabled && !b.enabled) {
+                return Ok(());
+            }
+            b.problem = None;
+            b.note(p, &done, backup::now());
+            b.save()?;
+            drop(b);
+            tokio::task::yield_now().await;
+        }
+        let mut b = self.backup.lock().await;
+        b.profiles.retain(|id, _| live.iter().any(|p| p.id == *id));
+        b.save()
+    }
+
+    async fn backup_status(&self) -> anyhow::Result<serde_json::Value> {
+        let live = self.store.profiles(None).await?;
+        let open = self.open_ids().await;
+        let open = live.iter().filter(|p| open.contains(&p.id)).count();
+        let b = self.backup.lock().await;
+        let running = b.now_wanted || self.backing_up.load(std::sync::atomic::Ordering::SeqCst);
+        Ok(b.status(&live, open, running))
+    }
+
     /// Open a local profile with its debugging port and warm it.
     async fn farm_local(&self, s: &crate::farm::Start) -> anyhow::Result<()> {
         self.launch(&s.profile_id, None, None, None, None, LaunchOptions { cdp: true, ..Default::default() }).await?;
@@ -766,7 +912,7 @@ impl Agent {
     }
 
     /// Nothing open and nothing in flight that this process has to finish:
-    /// no browser alive, no core download half done.
+    /// no browser alive, no core download half done, no export half written.
     async fn idle(&self) -> bool {
         let none_open = {
             let mut running = self.running.lock().await;
@@ -777,7 +923,38 @@ impl Agent {
                 .all(|(_, e)| e.closing.is_none() && matches!(e.child.try_wait(), Ok(Some(_))))
         };
         let opening = !self.opening.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-        none_open && !opening && !self.core_download.lock().await.running
+        none_open
+            && !opening
+            && !self.core_download.lock().await.running
+            && !self.transfer.active()
+            && Arc::strong_count(&self.installs) == 1
+    }
+
+    /// `hold_closed` 的另一种问法：占不住（已打开、正在打开、被遗留浏览器占用）时
+    /// 返回 None，由调用方跳过这个环境并点名。
+    async fn hold_if_closed(&self, id: &str) -> Option<Opening> {
+        self.hold_closed(id, "open").await.ok()
+    }
+
+    /// Writes an extension into one closed profile; the error is "open" when
+    /// it is not closed.
+    ///
+    /// Only this profile is held, and the files are written off the runtime.
+    /// The whole batch used to run under the `running` lock, downloads
+    /// included, and `profiles.list` waits for that lock: a tester's window
+    /// lost every profile for the length of an install, 22.12.2026.
+    async fn write_extension(
+        &self,
+        id: &str,
+        work: impl FnOnce() -> anyhow::Result<crate::ext::Installed> + Send + 'static,
+    ) -> anyhow::Result<crate::ext::Installed> {
+        let held = self.hold_if_closed(id).await.ok_or_else(|| anyhow::anyhow!("open"))?;
+        tokio::task::spawn_blocking(move || {
+            // Here rather than in the caller, which may go away while this runs.
+            let _held = held;
+            work()
+        })
+        .await?
     }
 
     /// Notice browsers the operator closed from their own window.
@@ -822,6 +999,7 @@ impl Agent {
                 // pushed before the process that pushes it goes.
                 if agent.exit_when_idle.load(std::sync::atomic::Ordering::SeqCst) && agent.idle().await {
                     tracing::info!("the last profile closed after the shell quit; exiting");
+                    agent.end_backups();
                     agent.shutdown.notify_one();
                     return;
                 }
@@ -1219,6 +1397,7 @@ impl Agent {
             (None, false) => None,
         };
         if let Some(proxy) = &stored {
+            self.password_opens(&proxy.id).await?;
             url = proxy.url();
         }
         let upstream = crate::parse_upstream(&url)?;
@@ -1449,6 +1628,7 @@ impl Agent {
                     return Ok(json!({ "stopping": false, "when_idle": true }));
                 }
                 tracing::info!("the shell quit and nothing is open; exiting");
+                self.end_backups();
                 Ok(json!({ "stopping": true }))
             }
 
@@ -1461,11 +1641,14 @@ impl Agent {
                     anyhow::bail!("{open} profile(s) are open; close them first");
                 }
                 tracing::info!("shutting down on request");
+                self.end_backups();
                 Ok(json!({ "stopping": true }))
             }
 
             "status" => {
-                let running = self.running.lock().await;
+                // Copied out: what follows looks at the core's files, and may
+                // hash it, and the profile list waits for this lock.
+                let running: Vec<String> = self.running.lock().await.keys().cloned().collect();
                 Ok(json!({
                     "version": env!("CARGO_PKG_VERSION"),
                     // The OS new profiles' machines come from unless a caller
@@ -1499,7 +1682,7 @@ impl Agent {
                     // rather than a question about where the application keeps
                     // its data on this operating system.
                     "log_file": paths::log_file().display().to_string(),
-                    "running": running.keys().collect::<Vec<_>>(),
+                    "running": running,
                     "data_dir": paths::data_dir().display().to_string(),
                 }))
             }
@@ -1772,15 +1955,18 @@ impl Agent {
 
             "extensions.install" => {
                 let id = str_param(&params, "profile_id")?;
-                let source = extension_source(&params)?;
-                // Named by id, so installing the same extension twice replaces
-                // it instead of accumulating directories that all claim the
-                // same identity.
-                let dir = paths::extensions_dir(&id).join(source.id());
-                let installed = source.install(&dir)?;
-                let mut out = serde_json::to_value(installed)?;
-                out["key_source"] = json!(source.key_source());
-                Ok(out)
+                tokio::task::spawn_blocking(move || {
+                    let source = extension_source(&params)?;
+                    // Named by id, so installing the same extension twice replaces
+                    // it instead of accumulating directories that all claim the
+                    // same identity.
+                    let dir = paths::extensions_dir(&id).join(source.id());
+                    let installed = source.install(&dir)?;
+                    let mut out = serde_json::to_value(installed)?;
+                    out["key_source"] = json!(source.key_source());
+                    Ok(out)
+                })
+                .await?
             }
 
             // Keep an extension for a template: the package or folder the
@@ -1788,13 +1974,16 @@ impl Agent {
             // batch made from the template installs the same id. Returns what
             // the template stores: `{ stash: <id>, name, version }`.
             "extensions.stash" => {
-                let source = extension_source(&params)?;
-                let dir = paths::extension_stash_dir().join(source.id());
-                let x = source.install(&dir)?;
-                Ok(json!({
-                    "stash": x.id, "name": x.name, "version": x.version,
-                    "key_source": source.key_source(),
-                }))
+                tokio::task::spawn_blocking(move || {
+                    let source = extension_source(&params)?;
+                    let dir = paths::extension_stash_dir().join(source.id());
+                    let x = source.install(&dir)?;
+                    Ok(json!({
+                        "stash": x.id, "name": x.name, "version": x.version,
+                        "key_source": source.key_source(),
+                    }))
+                })
+                .await?
             }
 
             "extensions.list" => {
@@ -1859,18 +2048,17 @@ impl Agent {
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
-                let source = extension_source(&params)?;
-                let running = self.running.lock().await;
+                let _install = Arc::clone(&self.installs);
+                // Off the runtime, as the installs below: unpacking 1200 files
+                // here left every other call unanswered for 5.5 s on Windows.
+                let source = Arc::new(tokio::task::spawn_blocking(move || extension_source(&params)).await??);
                 let mut installed = Vec::new();
                 let mut skipped = Vec::new();
                 let mut about: Option<crate::ext::Installed> = None;
                 for id in ids {
-                    if running.contains_key(&id) {
-                        skipped.push(json!({ "id": id, "reason": "open" }));
-                        continue;
-                    }
                     let dir = paths::extensions_dir(&id).join(source.id());
-                    match source.install(&dir) {
+                    let from = Arc::clone(&source);
+                    match self.write_extension(&id, move || from.install(&dir)).await {
                         Ok(x) => {
                             about.get_or_insert(x);
                             installed.push(id);
@@ -1878,11 +2066,14 @@ impl Agent {
                         Err(e) => skipped.push(json!({ "id": id, "reason": e.to_string() })),
                     }
                 }
+                let key_source = source.key_source();
+                // Dropping it deletes the unpacked copy, file by file.
+                tokio::task::spawn_blocking(move || drop(source));
                 Ok(json!({
                     "extension": about.map(|x| json!({ "id": x.id, "name": x.name, "version": x.version })),
                     "installed": installed,
                     "skipped": skipped,
-                    "key_source": source.key_source(),
+                    "key_source": key_source,
                 }))
             }
 
@@ -1918,14 +2109,15 @@ impl Agent {
                     .transpose()
                     .map_err(|e| anyhow::anyhow!("proxies: {e}"))?
                     .unwrap_or_default();
-                let running = self.running.lock().await;
+                let _install = Arc::clone(&self.installs);
                 // Route → the package fetched along it, or why it could not be.
-                let mut fetched: std::collections::HashMap<Option<String>, Result<Vec<u8>, String>> = Default::default();
+                let mut fetched: std::collections::HashMap<Option<String>, Result<Arc<Vec<u8>>, String>> = Default::default();
                 let mut installed = Vec::new();
                 let mut skipped = Vec::new();
                 let mut about: Option<crate::ext::Installed> = None;
                 for id in ids {
-                    if running.contains_key(&id) {
+                    // Before the download, to spare it; asked again when writing.
+                    if self.is_running(&id).await {
                         skipped.push(json!({ "id": id, "reason": "open" }));
                         continue;
                     }
@@ -1950,7 +2142,7 @@ impl Agent {
                     if !fetched.contains_key(&route) {
                         let got = match crate::webstore::fetch(&ext_id, route.as_deref()).await {
                             Ok(bytes) => match crate::ext::parse(&bytes) {
-                                Ok(parsed) if parsed.id == ext_id => Ok(bytes),
+                                Ok(parsed) if parsed.id == ext_id => Ok(Arc::new(bytes)),
                                 Ok(parsed) => Err(format!("id_mismatch:{}", parsed.id)),
                                 Err(e) => Err(e.to_string()),
                             },
@@ -1962,7 +2154,8 @@ impl Agent {
                         Err(reason) => skipped.push(json!({ "id": id, "reason": reason })),
                         Ok(bytes) => {
                             let dir = paths::extensions_dir(&id).join(&ext_id);
-                            match crate::ext::install(bytes, &dir) {
+                            let bytes = Arc::clone(bytes);
+                            match self.write_extension(&id, move || crate::ext::install(&bytes, &dir)).await {
                                 Ok(x) => {
                                     about.get_or_insert(x);
                                     installed.push(id);
@@ -2032,11 +2225,14 @@ impl Agent {
                 // the profile editor's "from another profile", for a persona
                 // that must not share the source's login.
                 let with_state = params.get("with_state").and_then(|v| v.as_bool()).unwrap_or(true);
-                let running = self.running.lock().await;
-                // The source's files do not change while it runs; its storage does.
-                if with_state && running.contains_key(&from) {
-                    anyhow::bail!("source_open");
-                }
+                let _install = Arc::clone(&self.installs);
+                // The source's files do not change while it runs; its storage
+                // does, so it is held closed until the last copy is made.
+                let _source = if with_state {
+                    Some(self.hold_if_closed(&from).await.ok_or_else(|| anyhow::anyhow!("source_open"))?)
+                } else {
+                    None
+                };
                 let source = paths::profile_dir(&from);
                 let mut installed = Vec::new();
                 let mut skipped = Vec::new();
@@ -2049,7 +2245,7 @@ impl Agent {
                         skipped.push(json!({ "id": id, "reason": "not a profile id" }));
                         continue;
                     }
-                    if running.contains_key(&id) {
+                    if self.is_running(&id).await {
                         skipped.push(json!({ "id": id, "reason": "open" }));
                         continue;
                     }
@@ -2064,16 +2260,23 @@ impl Agent {
                             }
                         }
                     };
-                    match crate::ext::copy(&source, &paths::profile_dir(&id), &ext_id, with_state) {
-                        Ok(x) => {
+                    let (src, target, ext) = (source.clone(), id.clone(), ext_id.clone());
+                    let copied = self
+                        .write_extension(&id, move || {
+                            let x = crate::ext::copy(&src, &paths::profile_dir(&target), &ext, with_state)?;
                             // An existing marker already names the version this
                             // copy grew from; replacing it would forget a session
                             // that never reached the server.
                             if let Some(v) = team_held.filter(|_| with_state) {
-                                if crate::unsynced::base(&id).is_none() {
-                                    crate::unsynced::mark(&id, v);
+                                if crate::unsynced::base(&target).is_none() {
+                                    crate::unsynced::mark(&target, v);
                                 }
                             }
+                            Ok(x)
+                        })
+                        .await;
+                    match copied {
+                        Ok(x) => {
                             about.get_or_insert(x);
                             installed.push(id);
                         }
@@ -2104,6 +2307,38 @@ impl Agent {
                 Ok(json!({ "available": available, "unreadable": self.store.unreadable_proxies().await? }))
             }
 
+            // Profiles whose cookies are under a key this computer lost: put
+            // those cookies aside and let the profiles open signed out. `ids`
+            // narrows it; without it, every such profile here. Only ever asked
+            // for by the person or their script, never done by a launch: a
+            // .xiumbrowser file of the profile, imported again, still has the cookies.
+            "profiles.lostCookies" => {
+                Ok(json!({ "profiles": self.store.lost_cookie_keys().await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>() }))
+            }
+            "profiles.forgetCookies" => {
+                let only: Option<Vec<String>> = params.get("ids").filter(|v| !v.is_null()).cloned().map(serde_json::from_value).transpose()?;
+                let (mut done, mut failed) = (Vec::new(), Vec::new());
+                for (id, sealed) in self.store.lost_cookie_keys().await? {
+                    if only.as_ref().is_some_and(|o| !o.contains(&id)) {
+                        continue;
+                    }
+                    let dir = paths::profile_dir(&id);
+                    let moved = if dir.is_dir() { crate::rekey::set_aside_locked(&dir, &sealed).map(Some) } else { Ok(None) };
+                    match moved {
+                        Ok(aside) => {
+                            self.store.clear_local_cookie_key(&id).await?;
+                            tracing::warn!(profile = %id, kept = ?aside, "cookies under a lost key put aside; the profile opens signed out");
+                            done.push(id);
+                        }
+                        Err(e) => {
+                            tracing::warn!(profile = %id, error = %e, "could not put the locked cookies aside");
+                            failed.push(json!({ "id": id, "reason": e.to_string() }));
+                        }
+                    }
+                }
+                Ok(json!({ "forgotten": done, "failed": failed }))
+            }
+
             "proxies.upsert" => {
                 let proxy: Proxy = serde_json::from_value(params)?;
                 Ok(json!({ "id": self.store.upsert_proxy(&proxy).await? }))
@@ -2131,6 +2366,7 @@ impl Agent {
 
                 let mut saved = Vec::new();
                 let mut rejected = Vec::new();
+                let mut repaired = std::collections::HashMap::new();
                 for (line_no, parsed) in xiumbrowser_shared::proxy_list::parse_block(&text) {
                     match parsed {
                         Ok(p) => {
@@ -2158,7 +2394,22 @@ impl Agent {
                                 checker_url: None,
                                 group: None,
                             };
-                            match self.store.upsert_proxy(&proxy).await {
+                            // A saved one that lost its password first, then a new one.
+                            // A list with the same line twice repaired both rows on
+                            // the first one; the second must not add a third.
+                            let line = (proxy.kind.clone(), proxy.name.clone(), proxy.username.clone(), proxy.password.clone());
+                            let kept = match repaired.get(&line) {
+                                Some(id) => Ok(String::clone(id)),
+                                None => match self.store.refill_locked_proxy(&proxy).await {
+                                    Ok(Some(id)) => {
+                                        repaired.insert(line, id.clone());
+                                        Ok(id)
+                                    }
+                                    Ok(None) => self.store.upsert_proxy(&proxy).await,
+                                    Err(e) => Err(e),
+                                },
+                            };
+                            match kept {
                                 Ok(id) => saved.push(json!({
                                     "id": id,
                                     "line": line_no,
@@ -2482,7 +2733,8 @@ impl Agent {
                     Some(o) if o.to_lowercase().contains("win") => Some("Windows"),
                     Some(o) if o.to_lowercase().contains("mac") => Some("macOS"),
                     Some(o) if o.to_lowercase().contains("android") => Some("Android"),
-                    Some(o) => anyhow::bail!("os {o:?}: say windows, macos or android"),
+                    Some(o) if o.to_lowercase().contains("linux") => Some("Linux"),
+                    Some(o) => anyhow::bail!("os {o:?}: say windows, macos, linux or android"),
                 };
 
                 // 模板带线路：批量新建等于批量绑定，先按绑定规则核对一次。
@@ -2770,6 +3022,16 @@ impl Agent {
                 let _hold = self
                     .hold_closed(&id, "close the profile first — a fingerprint must not change mid-session")
                     .await?;
+                // The cookies first: if they cannot be removed, the profile is
+                // left as it was rather than with a new fingerprint and the
+                // old sign-ins, which is the pair this was asked to avoid.
+                if params.get("clear_site_data").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    if self.store.profile(&id).await?.is_none() {
+                        anyhow::bail!("no such profile");
+                    }
+                    crate::usage::clear_site_data(&paths::profile_dir(&id))
+                        .map_err(|e| anyhow::anyhow!("the cookies could not be cleared, and the fingerprint was not changed: {e}"))?;
+                }
                 let seed = self.store.reseed_profile(&id).await?;
                 Ok(json!({ "id": id, "fp_seed": seed }))
             }
@@ -2850,7 +3112,7 @@ impl Agent {
             "profile.preview" => {
                 let mut base = crate::personas::load(&str_param(&params, "persona_id")?)?;
                 // "As the machine has it" names what this Mac will report.
-                crate::personas::fit_to_host(&mut base, false);
+                crate::personas::fit_to_host(&mut base, Default::default());
                 let catalogue = crate::personas::all();
                 let mut overrides: xiumbrowser_shared::overrides::MachineOverrides = params
                     .get("overrides")
@@ -2874,7 +3136,7 @@ impl Agent {
                     Ok(p) => (p, Vec::new()),
                     Err(errs) => (base.clone(), errs),
                 };
-                crate::personas::fit_to_host(&mut persona, overrides.cores.is_some());
+                crate::personas::fit_to_host(&mut persona, (&overrides).into());
                 let seed = params.get("fp_seed").and_then(|v| v.as_i64()).unwrap_or(1);
                 let languages: Vec<String> = params
                     .get("languages")
@@ -3056,13 +3318,71 @@ impl Agent {
                 )
                 .await?;
 
+                let _bar = self.transfer.begin()?;
                 let core_for = |p: &Profile| self.export_core(p);
                 let bytes = Box::pin(crate::transfer::export_project(
-                    &self.store, &id, &dest, &passphrase, with_data, paths::profile_dir, &core_for,
+                    &self.store, &id, &dest, &passphrase, with_data, paths::profile_dir, &core_for, &self.transfer,
                 ))
                 .await?;
                 Ok(json!({ "path": dest.display().to_string(), "bytes": bytes }))
             }
+
+            // The profiles ticked in the list, into one file.
+            "profiles.export" => {
+                let ids: Vec<String> = serde_json::from_value(params.get("ids").cloned().unwrap_or_default())
+                    .map_err(|_| anyhow::anyhow!("ids is a list of profile ids"))?;
+                let dest = crate::transfer::user_file_path(&str_param(&params, "path")?)?;
+                let passphrase = str_param(&params, "passphrase")?;
+                let with_data = params.get("with_data").and_then(|v| v.as_bool()).unwrap_or(true);
+                self.refuse_open(
+                    ids.clone(),
+                    "close the chosen profiles first — a browser writes its cookies on \
+                     its own schedule, and copying them while it runs produces a profile \
+                     that restores logged out",
+                )
+                .await?;
+                let _bar = self.transfer.begin()?;
+                let core_for = |p: &Profile| self.export_core(p);
+                let bytes = Box::pin(crate::transfer::export_selected(
+                    &self.store, &ids, &dest, &passphrase, with_data, paths::profile_dir, &core_for, &self.transfer,
+                ))
+                .await?;
+                Ok(json!({ "path": dest.display().to_string(), "bytes": bytes }))
+            }
+
+            // Automatic backups (backup.rs): what is set, and how it goes.
+            "backup.status" => self.backup_status().await,
+
+            "backup.set" => {
+                let num = |k: &str, or: u32| params.get(k).and_then(|v| v.as_u64()).map_or(or, |n| n.min(100_000) as u32);
+                {
+                    let mut b = self.backup.lock().await;
+                    let dir = params.get("dir").and_then(|v| v.as_str()).filter(|d| !d.trim().is_empty());
+                    let dir = dir.map_or_else(|| b.dir.clone(), str::to_string);
+                    let (hours, keep) = (num("hours", b.hours), num("keep", b.keep));
+                    let enabled = params.get("enabled").and_then(|v| v.as_bool()).unwrap_or(b.enabled);
+                    let phrase = params.get("passphrase").and_then(|v| v.as_str());
+                    b.set(self.store.vault(), enabled, hours, keep, &dir, phrase)?;
+                }
+                self.backup_wake.notify_one();
+                self.backup_status().await
+            }
+
+            // Every closed profile now, whatever the clock says.
+            "backup.run" => {
+                {
+                    let mut b = self.backup.lock().await;
+                    if b.passphrase.is_none() {
+                        anyhow::bail!("choose a passphrase for the backups first");
+                    }
+                    b.now_wanted = true;
+                }
+                self.backup_wake.notify_one();
+                self.backup_status().await
+            }
+
+            // How far the export or import has got; null when none runs.
+            "projects.progress" => Ok(json!({ "percent": self.transfer.percent() })),
 
             // Every project at once, one file each, into a folder: the backup
             // before an update or a move (transfer::export_all says why a
@@ -3082,9 +3402,10 @@ impl Agent {
                 }
                 let ids = self.store.profiles(None).await?.into_iter().map(|p| p.id).collect();
                 self.refuse_open(ids, why).await?;
+                let _bar = self.transfer.begin()?;
                 let core_for = |p: &Profile| self.export_core(p);
                 let files = Box::pin(crate::transfer::export_all(
-                    &self.store, &dir, &passphrase, with_data, paths::profile_dir, &core_for,
+                    &self.store, &dir, &passphrase, with_data, paths::profile_dir, &core_for, &self.transfer,
                 ))
                 .await?;
                 Ok(json!({
@@ -3101,9 +3422,21 @@ impl Agent {
             "projects.import" => {
                 let src = crate::transfer::user_file_path(&str_param(&params, "path")?)?;
                 let passphrase = str_param(&params, "passphrase")?;
+                let _bar = self.transfer.begin()?;
+                // Over the profiles already here instead of beside them.
+                if params.get("replace").and_then(|v| v.as_bool()) == Some(true) {
+                    let hold = |id: String| -> std::pin::Pin<
+                        Box<dyn std::future::Future<Output = Option<Box<dyn Send>>> + Send + '_>,
+                    > { Box::pin(async move { self.hold_if_closed(&id).await.map(|h| Box::new(h) as Box<dyn Send>) }) };
+                    let got = Box::pin(crate::transfer::import_over(
+                        &self.store, &src, &passphrase, paths::profile_dir, &hold, &self.transfer,
+                    ))
+                    .await?;
+                    return Ok(serde_json::to_value(got)?);
+                }
                 if src.is_dir() {
                     let got = crate::transfer::import_dir(
-                        &self.store, &src, &passphrase, paths::profile_dir,
+                        &self.store, &src, &passphrase, paths::profile_dir, &self.transfer,
                     )
                     .await?;
                     return Ok(json!({
@@ -3113,7 +3446,7 @@ impl Agent {
                     }));
                 }
                 let (project_id, count) = crate::transfer::import_project(
-                    &self.store, &src, &passphrase, paths::profile_dir,
+                    &self.store, &src, &passphrase, paths::profile_dir, &self.transfer,
                 )
                 .await?;
                 Ok(json!({ "project_id": project_id, "projects": 1, "profiles": count }))
@@ -3823,6 +4156,22 @@ impl Agent {
         })
     }
 
+    /// Refuse to use a saved proxy whose password does not open. Without it the
+    /// browser came up, the proxy answered 407 and every page failed: "the
+    /// internet does not work in the profiles" (23.12.2026).
+    async fn password_opens(&self, proxy_id: &str) -> anyhow::Result<()> {
+        if self.store.proxy_password_locked(proxy_id).await? {
+            return Err(Coded {
+                code: "err.proxyLocked",
+                message: "the saved password of this proxy cannot be read on this computer, so it was not used. \
+                          The Proxies section says why; pasting the proxy again with its password repairs it"
+                    .into(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     async fn launch(
         &self,
         profile_id: &str,
@@ -3878,8 +4227,16 @@ impl Agent {
                 None => false,
             };
             // The same sentence: to whoever clicked twice, it is open.
-            let opening = Opening::take(&self.opening, profile_id)
-                .ok_or_else(|| anyhow::anyhow!("this profile is already open"))?;
+            let opening = Opening::take(&self.opening, profile_id).ok_or_else(|| {
+                if Arc::strong_count(&self.installs) > 1 {
+                    anyhow::anyhow!(
+                        "this profile is already open, or an extension is being added to it; \
+                         try again in a moment"
+                    )
+                } else {
+                    anyhow::anyhow!("this profile is already open")
+                }
+            })?;
             (closed_unseen, opening)
         };
         // Closed from its own window and not yet reaped. The whole teardown,
@@ -3973,6 +4330,10 @@ impl Agent {
             }
             _ => None,
         };
+        // 线路的两跳在 routes::plan 里各自核对，占位节点本身没有密码。
+        if let (false, Some(p)) = (from_server, proxy) {
+            self.password_opens(&p.id).await?;
+        }
 
         let core = self.core().ok_or_else(|| {
             // The reason matters more than the fact. "No core" with a stale
@@ -4001,7 +4362,7 @@ impl Agent {
                     errs.join("\n  ")
                 )
             })?;
-        crate::personas::fit_to_host(&mut persona, profile.overrides.cores.is_some());
+        crate::personas::fit_to_host(&mut persona, (&profile.overrides).into());
         if let Err(errs) = persona.validate() {
             anyhow::bail!(
                 "persona {} is inconsistent and would stand out:\n  {}",
@@ -4424,13 +4785,21 @@ impl Agent {
                                 );
                             }
                             let unpack_started = std::time::Instant::now();
-                            let files = crate::bundle::unpack(&bytes, &wrapped, &sealer, &dir)?;
+                            let done = crate::bundle::unpack_over(
+                                &bytes,
+                                &wrapped,
+                                &sealer,
+                                &dir,
+                                crate::unsynced::synced_extensions(&profile.id).as_deref(),
+                            )?;
                             crate::unsynced::record_held(&profile.id, version);
+                            crate::unsynced::record_synced_extensions(&profile.id, &done.extensions);
                             tracing::info!(
                                 profile = %profile.name,
                                 version,
                                 bytes = size,
-                                files,
+                                files = done.written,
+                                removed = done.removed,
                                 fetch_ms,
                                 unpack_ms = unpack_started.elapsed().as_millis() as u64,
                                 "pulled bundle"
@@ -4846,6 +5215,9 @@ impl Agent {
             // closing a team profile slow, 01.10.2026, and the log had nothing
             // to say about it: the pull was measured, the push never was.
             let pack_started = std::time::Instant::now();
+            // Listed before packing: one added while the upload runs is then
+            // taken for this machine's own, which it is.
+            let extensions = crate::unsynced::extensions_here(profile_id);
             let pushed_result = match crate::bundle::pack(&paths::profile_dir(profile_id), &sealer) {
                 Ok(sealed) => {
                     let pack_ms = pack_started.elapsed().as_millis() as u64;
@@ -4896,6 +5268,7 @@ impl Agent {
                 Ok(version) => {
                     crate::unsynced::clear(profile_id);
                     crate::unsynced::record_held(profile_id, *version);
+                    crate::unsynced::record_synced_extensions(profile_id, &extensions);
                 }
                 Err(_) => crate::unsynced::mark(profile_id, base),
             }
@@ -4934,7 +5307,7 @@ fn quiet_config(profile: &Profile) -> anyhow::Result<(serde_json::Value, String)
                 errs.join("\n  ")
             )
         })?;
-    crate::personas::fit_to_host(&mut persona, profile.overrides.cores.is_some());
+    crate::personas::fit_to_host(&mut persona, (&profile.overrides).into());
     let mut ctx = xiumbrowser_shared::persona::ProfileContext {
         timezone: "UTC".into(),
         languages: vec!["en-US".into(), "en".into()],
@@ -5819,6 +6192,59 @@ mod exit_check_tests {
 
 #[cfg(test)]
 mod double_launch_tests {
+    /// An install held the `running` lock from its first download to its last
+    /// file, and `profiles.list` takes the same lock: the window's list timed
+    /// out after thirty seconds, a tester saw "the agent did not answer" and no
+    /// profiles at all (22.12.2026). Here the download hangs on a proxy that
+    /// accepts and never answers, and the list is asked for meanwhile.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn an_install_in_flight_does_not_hold_up_the_list() {
+        let _guard = crate::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("xiumbrowser-install-list-{}", std::process::id()));
+        std::fs::remove_dir_all(&home).ok();
+        // SAFETY: the mutex above is what makes this single-threaded.
+        unsafe { std::env::set_var("XIUMBROWSER_HOME", &home) };
+        let agent = super::Agent::new().await.expect("an agent in a scratch home");
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let hold = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok((s, _)) = silent.accept().await {
+                kept.push(s);
+            }
+        });
+        let id = uuid::Uuid::now_v7().to_string();
+        let mut install = Box::pin(agent.dispatch(
+            "extensions.install_from_store",
+            serde_json::json!({
+                "ext_id": "a".repeat(32), "profile_ids": [id.clone()],
+                "proxies": { id: {
+                    "id": "px", "name": "px", "kind": "socks5", "host": "127.0.0.1", "port": port,
+                    "username": null, "password": null, "last_country": null, "last_ip": null,
+                    "last_timezone": null, "last_location": null, "rotate_url": null, "checker_url": null
+                } },
+            }),
+        ));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(700), &mut install).await.is_err(),
+            "the install should still be waiting on the silent proxy"
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(2), agent.dispatch("profiles.list", serde_json::json!({})))
+            .await
+            .expect("the list must answer while an install is under way")
+            .unwrap();
+        // What the window asks before it draws anything.
+        tokio::time::timeout(std::time::Duration::from_secs(2), agent.dispatch("status", serde_json::json!({})))
+            .await
+            .expect("status must answer while an install is under way")
+            .unwrap();
+        assert!(!agent.idle().await, "a shell that quits must not end the install");
+        drop(install);
+        hold.abort();
+        std::fs::remove_dir_all(&home).ok();
+    }
+
     /// A second launch of a profile whose first launch has not finished is
     /// refused, not run beside it.
     ///

@@ -113,7 +113,7 @@ def run(config):
     os.set_inheritable(fd, True)
     p = subprocess.Popen([CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
                           "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-                          "--xiumbrowser-fp-fd=3"],
+                          "--fury-fp-fd=3", "--xiumbrowser-fp-fd=3"],
                          preexec_fn=lambda: os.dup2(fd, 3), close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(fd)

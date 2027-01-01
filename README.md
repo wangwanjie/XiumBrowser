@@ -17,7 +17,7 @@ XiumBrowser 基于 [Fury Browser](https://github.com/furyteamtop/fury-antidetect
 - 中文化：界面与文档以简体中文为主，并保留英文版 README
 - 品牌与数据源独立：全量改名，更新检查、内核下载与团队服务器都指向本项目自己的发布源
 - 客户端在线更新：启动后与定时检查，弹窗展示更新说明，支持安装并重启、稍后提醒、跳过此版本
-- 构建与发布：内核与客户端在 GitHub Actions 上分段编译、签名与公证，每个版本附完整源码包与 SHA256SUMS
+- 构建与发布：客户端在 GitHub Actions 上构建、签名与公证；内核直接使用上游发布的成品（Intel Mac 为自编），核对哈希并重新签名后随版本分发，附 SHA256SUMS
 - 代理：链式代理支持 Mihomo 前置节点接 HTTP / SOCKS5 出口，多个环境共用同一入口进程；编辑环境时可直接选择已保存的链式线路
 - 项目与备份：项目支持全部导出，并可按文件夹批量导入
 - 稳定性与提示：渲染崩溃时窗口说明原因，登录被拒绝时按错误码给出说明
@@ -27,7 +27,7 @@ XiumBrowser 基于 [Fury Browser](https://github.com/furyteamtop/fury-antidetect
 | 能力 | 说明 |
 |---|---|
 | 独立环境 | 每个环境有自己的 UA / 机型（GPU、屏幕、核数、内存）、语言、时区、地理位置、代理出口和 Canvas / WebGL / 音频噪声种子；Cookie、缓存、扩展按环境隔离 |
-| 内核级伪装 | 自编译的 Chromium 159，伪装写在 C++ 补丁里（[core/patches](core/patches/)），主页面、Worker 与各类 iframe 读到的值一致 |
+| 内核级伪装 | 打过补丁的 Chromium 159，伪装写在 C++ 层（[core/patches](core/patches/)），主页面、Worker 与各类 iframe 读到的值一致 |
 | 代理 | 每个环境一个本地中继，DNS 走上游，断线即断网；粘贴代理列表批量导入、经代理检测出口 IP 与国家，时区与语言可跟随出口；支持 Mihomo 订阅与链式代理 |
 | 标签与批量 | 标签筛选、批量打开、批量设置代理、预热与窗口同步 |
 | 导出与备份 | 单个项目或全部项目加密导出，换机器或升级前一键备份，导入时整文件夹恢复 |
@@ -90,7 +90,7 @@ cargo build --release
 cd desktop && npm install && npm run app:build
 ```
 
-内核需要单独编译：在 Apple M5（10 核、16 GB）上用 `macos-arm64-lowmem` 配置实测约 2 小时 42 分钟，源码与一个构建目录约 39 GB。步骤见 [docs/03](docs/03-chromium-fork.md)。
+内核通常不用编译：发布所用的成品列在 [core/prebuilt.json](core/prebuilt.json)，应用内点下载即可。需要自编时，在 Apple M5（10 核、16 GB）上用 `macos-arm64-lowmem` 配置实测约 2 小时 42 分钟，源码与一个构建目录约 39 GB。步骤见 [docs/03](docs/03-chromium-fork.md)。
 
 ## 本地运行
 

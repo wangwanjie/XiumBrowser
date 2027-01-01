@@ -42,6 +42,7 @@ import { useNativeMenu } from "./hooks/useNativeMenu";
 import { profileDiagnosis } from "./proxyDiagnostics";
 import { useActivity } from "./hooks/useActivity";
 import { useProjectTransfer } from "./hooks/useProjectTransfer";
+import { useBackupTrouble } from "./hooks/useBackupTrouble";
 import { addLaunchNotice, dropClosed, launchText, type Notice } from "./launchNotice";
 import { HOST_OS } from "./editor/device";
 import { ActivityPanel } from "./components/workspace/ActivityPanel";
@@ -272,8 +273,8 @@ export function App() {
   /** Which settings tab opens. "Connect a server" in Users means the team
    *  tab; it opened on General, one more click away from the only field that
    *  matters there, and a tester could not find where to sign in (14.10.2026). */
-  const [settingsTab, setSettingsTab] = useState<"general" | "team" | "about">("general");
-  const openSettings = useCallback((tab: "general" | "team" | "about") => {
+  const [settingsTab, setSettingsTab] = useState<"general" | "team" | "data" | "about">("general");
+  const openSettings = useCallback((tab: "general" | "team" | "data" | "about") => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -387,7 +388,38 @@ export function App() {
     },
   });
 
-  const { exportProject, exportAllProjects, importProject } = useProjectTransfer({ active, ask, t, say, setError, reload: load, notify: (text) => setNotice({ text, forProfile: null }) });
+  const { exportProject, exportChosen, exportAllProjects, importProject, transferPct } = useProjectTransfer({
+    active, ask, t, say, setError, reload: load,
+    notify: (text) => setNotice(text === null ? null : { text, forProfile: null }),
+    onExported: selection.clear,
+  });
+  const backupTrouble = useBackupTrouble(shell?.agent_ready ?? false, settingsOpen);
+
+  // 一把密钥封了所有环境的 Cookie，丢了就一起丢：逐个询问不会更安全，所以只问一次。
+  const forgetLostCookies = async (profile: Profile) => {
+    try {
+      const { profiles: lost } = await api.lostCookies();
+      const go = await ask({
+        title: t("ck.lostTitle"),
+        detail: t("ck.lostBody", { n: lost.length }),
+        confirmLabel: t("ck.lostGo"),
+        danger: true,
+      });
+      if (go === null) {
+        return;
+      }
+      const { failed } = await api.forgetCookies();
+      const mine = failed.find((f) => f.id === profile.id);
+      if (mine) {
+        center.setRowError(profileKey(profile), { text: mine.reason });
+        return;
+      }
+      center.setRowError(profileKey(profile), null);
+      await ops.open(profile);
+    } catch (e) {
+      setError(say(e));
+    }
+  };
 
   // 手动刷新：列表与目录一起（引用稳定，记忆化的工具行不因此重画）。
   const refreshAll = useCallback(() => {
@@ -719,6 +751,8 @@ export function App() {
                 onWarm={setWarmFor}
                 onClone={(p) => setBulk(p)}
                 onCookies={setCookiesFor}
+                onExport={(rows) => void exportChosen(rows)}
+                transferring={transferPct !== null}
                 onAutomation={(rows) => {
                   setAutomationTargetProfiles(rows.map((p) => p.id));
                   setView("automations");
@@ -755,6 +789,9 @@ export function App() {
           sys={sys}
           onOpenActivity={() => setActivityOpen(true)}
           onRecheck={refreshAll}
+          transferPct={transferPct}
+          backupTrouble={backupTrouble}
+          onBackupSettings={() => openSettings("data")}
         />
 
         {/* 环境页保持挂载、切走时只隐藏（R3 切页提速）：回来时不重建整表，
@@ -789,7 +826,15 @@ export function App() {
               onInspect={(p) => { setActivityOpen(false); setInspectedKey((k) => (k === profileKey(p) && !activityOpen ? null : profileKey(p))); }}
               rowErrors={center.rowErrors}
               stale={data.stale}
-              onRowErrorFix={(p) => { center.setRowError(profileKey(p), null); setEditTab("Proxy"); setEditing(p); }}
+              onRowErrorFix={(p) => {
+                if (center.rowErrors.get(profileKey(p))?.fix === "cookies") {
+                  void forgetLostCookies(p);
+                  return;
+                }
+                center.setRowError(profileKey(p), null);
+                setEditTab("Proxy");
+                setEditing(p);
+              }}
               onRowErrorDismiss={(p) => center.setRowError(profileKey(p), null)}
               onSelectMany={selection.selectMany}
               profiles={shown}
@@ -895,7 +940,7 @@ export function App() {
         )}
         {view === "extensions" && (
           <Lazy>
-            <ExtensionsView profiles={profiles} />
+            <ExtensionsView profiles={profiles} loaded={!data.freshness.loading} />
           </Lazy>
         )}
         {view === "bookmarks" && (
@@ -1002,7 +1047,8 @@ export function App() {
             hasProject={active !== null && active.origin === "local"}
             onExport={exportProject}
             onExportAll={exportAllProjects}
-            onImport={importProject}
+            onImport={() => void importProject()}
+            onRestore={(dir) => void importProject(dir)}
             onChanged={setShell}
             onEnrol={() => {
               setSettingsOpen(false);

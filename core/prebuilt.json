@@ -1,0 +1,28 @@
+{
+  "_说明": "随客户端发布的内核成品。release.yml 用 tools/ci/fetch-prebuilt-core.sh 下载、核对 sha256、改名并签名。core_build 与 engine_sha256 必须和 agent/src/main.rs 的 CORE_BUILD、CORE_BUILD_ENGINE 一致（有单元测试核对）。upstream 是重新签名之前的上游原包。",
+  "chromium": "159.0.8154.59",
+  "cores": {
+    "macos-arm64": {
+      "core_build": "0.11.0",
+      "url": "https://github.com/wangwanjie/XiumBrowser/releases/download/prebuilt-core-159.0.8154.59/xium-core-159.0.8154.59-macos-arm64.tar.xz",
+      "sha256": "2643383e433d307aeed79cff3634bcc430cf076b1d72590ff67965505d1f29e6",
+      "engine_sha256": "99119dcbabbdc3e1e44b1fe88266a27bb418d0d5bf8258bd01fe5d5ba2ce34c9",
+      "upstream": {
+        "url": "https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v0.11.1/fury-core-0.11.1-macos-arm64.tar.xz",
+        "sha256": "9ea2d8c3e3bc67a99a4dfa7ea04c118dc8ba2cdbcfcacd48a574913ab4b7386c"
+      }
+    },
+    "windows-x64": {
+      "core_build": "0.11.0",
+      "url": "https://github.com/furyteamtop/fury-antidetect-browser/releases/download/v0.11.1/fury-core-0.11.1-windows-x64.tar.xz",
+      "sha256": "c871bde796e63ed72b440d20872a224daed09b98054885284cf961cfb8d6534d",
+      "engine_sha256": "685b0dba6d8d38153d0e5aad1e322e31490c7bc1a364c7c743fcb8dba81c0e9f"
+    },
+    "macos-x86_64": {
+      "core_build": "0.10.7",
+      "url": "https://github.com/wangwanjie/XiumBrowser/releases/download/prebuilt-core-159.0.8154.59/xium-core-159.0.8154.59-macos-x86_64.tar.xz",
+      "sha256": "41eaa62e695ff999d4cf868c90a86dced622705648a3fedb921296128001cc55",
+      "engine_sha256": "10c1e9089f6ebc7f27780b76e9734a0dd108a29ab718ba020018deee9b57a8bd"
+    }
+  }
+}

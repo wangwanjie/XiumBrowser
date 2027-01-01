@@ -124,7 +124,7 @@ check(free.get("attached") and free.get("value", "").startswith("http"),
       "check below would pass on a browser that simply refuses everyone")
 
 print(f"\n--- with {LOCK} ---")
-p, port, d = launch([LOCK])
+p, port, d = launch(["--fury-lock-devtools", LOCK])
 locked = attach_and_evaluate(port)
 print(f"  {json.dumps(locked)[:260]}")
 check(not (locked.get("attached") and locked.get("value")),
@@ -141,7 +141,7 @@ check(not (locked.get("attached") and locked.get("value")),
 # user-data-dir, which is exactly the file a restricted operator has a copy of.
 # One line in it and DevTools came back.
 print("\n--- with the lock AND an allowlist written into the profile ---")
-p2, port2, d2 = launch([LOCK], prefs={"devtools": {"availability_allowlist": ["*"]}})
+p2, port2, d2 = launch(["--fury-lock-devtools", LOCK], prefs={"devtools": {"availability_allowlist": ["*"]}})
 bypass = attach_and_evaluate(port2)
 print(f"  {json.dumps(bypass)[:260]}")
 check(not (bypass.get("attached") and bypass.get("value")),

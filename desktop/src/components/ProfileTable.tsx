@@ -79,7 +79,7 @@ interface RowHandlers {
   onClone?: (p: Profile) => void;
   onInspect?: (p: Profile) => void;
   onToggle?: (key: ProfileKey) => void;
-  /** 行内错误的修复入口（缺代理时打开代理页签）。 */
+  /** 行内错误的修复入口（缺代理时打开代理页签，Cookie 密钥丢失时询问是否放弃旧 Cookie）。 */
   onRowErrorFix?: (p: Profile) => void;
   /** 关闭行内错误。 */
   onRowErrorDismiss?: (p: Profile) => void;
@@ -699,10 +699,10 @@ const ProfileRow = memo(function ProfileRow({
     return <span className="state free">{t("row.idle")}</span>;
   })();
 
-  // 行内错误：只影响这一行的失败留在原行，点原因去修（缺代理打开代理页签），× 关闭。
+  // 行内错误：只影响这一行的失败留在原行，点原因去修（缺代理打开代理页签，Cookie 密钥丢失询问是否放弃），× 关闭。
   const errorLine = rowError ? (
     <span className="rowError small" role="alert" data-row-error>
-      {rowError.fix === "proxy" ? (
+      {rowError.fix ? (
         <button type="button" className="linky ellipsis" title={rowError.text} onClick={() => h.onRowErrorFix(p)}>
           {rowError.text}
         </button>

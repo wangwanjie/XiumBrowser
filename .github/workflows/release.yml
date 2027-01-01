@@ -10,7 +10,7 @@
 #
 # 触发：
 #   - 推送 v* tag：版本号取 tag，必须与 Cargo.toml 的 workspace 版本一致
-#   - workflow_dispatch：填 tag（如 v0.10.2），可选草稿、指定内核来源
+#   - workflow_dispatch：填 tag（如 v0.10.2），可选草稿
 #   - 推送 ci/release-* 分支（测试用，合并到 main 前删除）：以草稿 release 跑完整流程，
 #     不推 ghcr 镜像；测试结束后手动删除那个草稿 release
 #
@@ -19,7 +19,7 @@
 #   xiumbrowser-<ver>-macos-arm64.app.tar.gz(.sig) / -macos-x86_64...     macOS 更新包
 #   xiumbrowser-<ver>-windows-x64-setup.exe(.sig)                         Windows 安装包兼更新包
 #   latest.json                                                           更新源
-#   xiumbrowser-core-<ver>-<平台>.tar.xz(.sig)                            内核（来自 core-build.yml）
+#   xiumbrowser-core-<ver>-<平台>.tar.xz(.sig)                            内核成品（core/prebuilt.json：上游构建，Intel Mac 为自编）
 #   xiumbrowser-server-<ver>-linux-<arch>.tar.gz(.sha256)                 server（server-release.yml）
 #   SHA256SUMS
 #
@@ -45,10 +45,6 @@ on:
         description: "先发成草稿（确认后再在网页上发布）"
         type: boolean
         default: false
-      core_run_id:
-        description: "取哪次 core build 运行的内核包（run id，可逗号分隔多个，按平台取第一个有包的），留空自动找最近一次编完的"
-        type: string
-        default: ""
       server:
         description: "附上 server 包与 ghcr 镜像（server-release.yml）"
         type: boolean
@@ -277,20 +273,31 @@ jobs:
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.setup.outputs.version }}
-      RUN_ID: ${{ inputs.core_run_id }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: 从 core build 取内核包
-        run: tools/ci/collect-core.sh "${RUN_ID}" "${VERSION}" dist
+      - name: 下载内核成品并核对哈希
+        run: tools/ci/fetch-prebuilt-core.sh "${VERSION}" dist
+
+      # Agent 只安装用本仓库私钥签过名的内核；少一个 .sig 就有一个平台装不上，直接失败
+      - name: 更新私钥签名（.sig）
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tools/ci/updater-sign.sh dist/*.tar.xz
+          for pkg in dist/*.tar.xz; do
+            [ -s "${pkg}.sig" ] || { echo "!! ${pkg} 没有签名" >&2; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-core
           path: dist/
           compression-level: 0
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   publish:
     name: 发布

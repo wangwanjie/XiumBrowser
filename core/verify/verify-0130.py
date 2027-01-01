@@ -129,7 +129,7 @@ def launch(config):
         json.dump(config, f)
     fd = os.open(cfg, os.O_RDONLY)
     os.set_inheritable(fd, True)
-    args.append("--xiumbrowser-fp-fd=3")
+    args += ["--fury-fp-fd=3", "--xiumbrowser-fp-fd=3"]
     p = subprocess.Popen(args, preexec_fn=lambda: os.dup2(fd, 3), close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     os.close(fd)

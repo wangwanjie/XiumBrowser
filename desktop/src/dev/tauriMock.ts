@@ -644,6 +644,13 @@ async function handleR5(cmd: string, args: Record<string, unknown>): Promise<unk
   }
 }
 
+const backup = {
+  enabled: query.get("backup") === "fail", hours: 24, keep: 5, dir: "/Users/demo/XiumBrowser Backups", has_passphrase: false,
+  problem: query.get("backup") === "fail" ? { kind: "folder", detail: "No space left on device" } : null,
+  running: false, profiles: 12, copied: 0, open: 1, last: null as number | null, bytes: 0, failed: [] as unknown[],
+};
+let transferPct = 0;
+
 async function handle(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   calls[cmd] = (calls[cmd] ?? 0) + 1;
   if (r5) {
@@ -825,6 +832,35 @@ async function handle(cmd: string, args: Record<string, unknown>): Promise<unkno
       }
       return teamProxies.map((p) => (r2 ? { ...p } : { ...p, shared_with_profiles: teamShared(p) }));
     }
+    // 自动备份、批量导出与覆盖导入（上游 0.10.10–0.11.1）。`?mock=local&backup=fail` 显示备份停止的提示。
+    case "backup_status":
+      return { ...backup };
+    case "backup_set":
+      Object.assign(backup, { enabled: args.enabled, hours: args.hours, keep: args.keep, dir: args.dir, problem: null });
+      if (args.passphrase) {
+        backup.has_passphrase = true;
+      }
+      return { ...backup };
+    case "backup_run":
+      Object.assign(backup, { copied: backup.profiles, last: Math.floor(Date.now() / 1000), bytes: 48_000_000 });
+      return { ...backup };
+    case "export_dir":
+      return { dir: "/Users/demo/Downloads", sep: "/" };
+    case "transfer_progress":
+      transferPct = Math.min(95, transferPct + 20);
+      return { percent: transferPct };
+    case "export_profiles":
+      transferPct = 0;
+      await new Promise((r) => setTimeout(r, 2500));
+      return { path: args.path, bytes: 2_400_000 };
+    case "import_project":
+      transferPct = 0;
+      await new Promise((r) => setTimeout(r, 1500));
+      return args.replace
+        ? { replaced: 2, added: 1, open: ["已打开的环境"], trashed: [], failed: [] }
+        : { project_id: "p-import", projects: 1, profiles: 3 };
+    case "lost_cookies":
+      return args.forget ? { forgotten: [], failed: [] } : { profiles: ["a"] };
     case "vault_status":
       return { available: true, unreadable: localProxies.filter((p) => unreadableIds.has(p.id)).map((p) => p.name) };
     case "proxy_references":

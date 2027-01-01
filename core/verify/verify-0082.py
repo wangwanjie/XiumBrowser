@@ -53,7 +53,7 @@ def launch(config):
         [
             CORE,
             f"--user-data-dir={datadir}",
-            "--xiumbrowser-fp-fd=3",
+            "--fury-fp-fd=3", "--xiumbrowser-fp-fd=3",
             "--remote-debugging-port=0",
             "--no-first-run",
             "--use-mock-keychain",  # see harness.py

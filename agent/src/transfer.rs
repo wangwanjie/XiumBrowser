@@ -31,6 +31,7 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 
+use crate::progress::{Progress, COOKIES};
 use crate::store::{Profile, Proxy, Store};
 
 /// Magic and version. Read before anything else, so a file from a later
@@ -97,6 +98,7 @@ pub async fn export_project(
     with_data: bool,
     profile_dir: impl Fn(&str) -> PathBuf,
     core_for: &CoreFor<'_>,
+    progress: &Progress,
 ) -> anyhow::Result<u64> {
     check_passphrase(passphrase)?;
     let project = store
@@ -106,7 +108,10 @@ pub async fn export_project(
         .find(|p| p.id == project_id)
         .ok_or_else(|| anyhow::anyhow!("no such project"))?;
     let profiles = store.profiles(Some(project_id)).await?;
-    export_profiles(store, &project.name, profiles, dest, passphrase, with_data, &profile_dir, core_for).await
+    if with_data {
+        expect(&profiles, &profile_dir, progress);
+    }
+    export_profiles(store, &project.name, profiles, dest, passphrase, with_data, false, &profile_dir, core_for, progress).await
 }
 
 /// 环境绑定的线路 ID（去重，按出现顺序）。绑定写在 `proxy_id` 上，
@@ -155,7 +160,87 @@ async fn collect_routes(store: &Store, profiles: &[Profile]) -> anyhow::Result<V
     Ok(out)
 }
 
-fn check_passphrase(passphrase: &str) -> anyhow::Result<()> {
+/// 一个环境导出时要带上的代理：绑定的那一个（可能是线路占位节点），线路再加两跳节点。
+pub async fn proxies_of(store: &Store, profile: &Profile) -> anyhow::Result<Vec<Proxy>> {
+    let mut ids: Vec<String> = profile.proxy.iter().map(|x| x.id.clone()).collect();
+    for r in collect_routes(store, std::slice::from_ref(profile)).await? {
+        ids.push(r.entry_node_id);
+        ids.push(r.exit_node_id);
+    }
+    let mut out = Vec::new();
+    for id in ids {
+        out.extend(store.proxy(&id).await?);
+    }
+    Ok(out)
+}
+
+/// The chosen profiles into one ordinary export file: what "export" on a
+/// selection does (asked for by a tester, 21.12.2026). It travels under the
+/// name of the project they share, or the profile's own when it is one, so
+/// the project an import makes says what is in it.
+#[allow(clippy::too_many_arguments)]
+pub async fn export_selected(
+    store: &Store,
+    ids: &[String],
+    dest: &Path,
+    passphrase: &str,
+    with_data: bool,
+    profile_dir: impl Fn(&str) -> PathBuf,
+    core_for: &CoreFor<'_>,
+    progress: &Progress,
+) -> anyhow::Result<u64> {
+    check_passphrase(passphrase)?;
+    let all = store.profiles(None).await?;
+    // Every one asked for or none: a file quietly short of a profile is found
+    // out after the original is gone.
+    let mut chosen: Vec<Profile> = Vec::new();
+    for id in ids {
+        if chosen.iter().any(|p| &p.id == id) {
+            continue;
+        }
+        let p = all.iter().find(|p| &p.id == id);
+        chosen.push(p.cloned().ok_or_else(|| anyhow::anyhow!("no such profile on this machine: {id}"))?);
+    }
+    let name = match chosen.as_slice() {
+        [] => anyhow::bail!("choose at least one profile to export"),
+        [one] => one.name.clone(),
+        [first, rest @ ..] if rest.iter().all(|p| p.project_id == first.project_id) => store
+            .projects()
+            .await?
+            .into_iter()
+            .find(|p| Some(&p.id) == first.project_id.as_ref())
+            .map_or_else(|| NO_PROJECT.to_string(), |p| p.name),
+        _ => NO_PROJECT.to_string(),
+    };
+    if with_data {
+        expect(&chosen, &profile_dir, progress);
+    }
+    export_profiles(store, &name, chosen, dest, passphrase, with_data, false, &profile_dir, core_for, progress).await
+}
+
+/// Tell the bar how much these profiles are.
+fn expect(profiles: &[Profile], profile_dir: &impl Fn(&str) -> PathBuf, progress: &Progress) {
+    fn size(dir: &Path, top: bool) -> u64 {
+        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+        entries
+            .flatten()
+            .filter(|e| !crate::bundle::stays_behind(&e.file_name().to_string_lossy(), top))
+            .map(|e| match e.path() {
+                p if p.is_dir() => size(&p, false),
+                p => p.metadata().map_or(0, |m| m.len()),
+            })
+            .sum()
+    }
+    for p in profiles {
+        let dir = profile_dir(&p.id);
+        progress.expect(size(&dir, true));
+        if crate::rekey::jar(&dir).is_some() {
+            progress.expect(COOKIES);
+        }
+    }
+}
+
+pub fn check_passphrase(passphrase: &str) -> anyhow::Result<()> {
     if passphrase.chars().count() < 8 {
         anyhow::bail!("the passphrase must be at least 8 characters — this file holds live accounts");
     }
@@ -173,7 +258,7 @@ pub struct Exported {
 
 /// The name a profile with no live project travels under. It becomes the
 /// project it lands in, because an import always makes one.
-const NO_PROJECT: &str = "No project";
+pub const NO_PROJECT: &str = "No project";
 
 /// Every project into `dir`, one ordinary export file each, all under one
 /// passphrase -- the backup someone makes before an update or a move.
@@ -194,6 +279,7 @@ pub async fn export_all(
     with_data: bool,
     profile_dir: impl Fn(&str) -> PathBuf,
     core_for: &CoreFor<'_>,
+    progress: &Progress,
 ) -> anyhow::Result<Vec<Exported>> {
     check_passphrase(passphrase)?;
 
@@ -233,6 +319,12 @@ pub async fn export_all(
     std::fs::create_dir_all(dir)?;
     let _ = xiumbrowser_platform::perms::owner_only_dir(dir);
 
+    if with_data {
+        for (_, profiles) in &groups {
+            expect(profiles, &profile_dir, progress);
+        }
+    }
+
     let width = groups.len().to_string().len().max(2);
     let mut out = Vec::new();
     for (n, (name, profiles)) in groups.into_iter().enumerate() {
@@ -240,11 +332,16 @@ pub async fn export_all(
         // folder lists in the order they were made.
         let path = dir.join(format!("{:0width$}-{}.xiumbrowser", n + 1, file_stem(&name)));
         let count = profiles.len();
-        let bytes = export_profiles(store, &name, profiles, &path, passphrase, with_data, &profile_dir, core_for)
+        let bytes = export_profiles(store, &name, profiles, &path, passphrase, with_data, false, &profile_dir, core_for, progress)
             .await
             .map_err(|e| {
+                // The profiles are counted, because a file can hold none: a
+                // tester restored the one file written before a failure and
+                // got an empty project (21.12.2026).
+                let saved: usize = out.iter().map(|x: &Exported| x.profiles).sum();
                 anyhow::anyhow!(
-                    "project \"{name}\" was not exported ({e:#}). The {n} file(s) before it are in {}",
+                    "project \"{name}\" was not exported ({e:#}). This backup is incomplete: the \
+                     {n} file(s) before it, {saved} profile(s) in all, are in {}",
                     dir.display()
                 )
             })?;
@@ -263,10 +360,29 @@ fn xiumbrowser_files(dir: &Path) -> anyhow::Result<std::vec::IntoIter<PathBuf>> 
     Ok(files.into_iter())
 }
 
+/// The files an import of this folder reads: its own, or, for the automatic
+/// backup's folder (backup.rs), the newest one of each profile's subfolder.
+/// Its names begin with the time, so the last in name order is the newest.
+fn files_to_import(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let own: Vec<PathBuf> = xiumbrowser_files(dir)?.collect();
+    if !own.is_empty() {
+        return Ok(own);
+    }
+    let mut subs: Vec<PathBuf> =
+        std::fs::read_dir(dir)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+    subs.sort();
+    // A subfolder that cannot be listed is an error, not one profile fewer.
+    let mut newest = Vec::new();
+    for sub in subs {
+        newest.extend(xiumbrowser_files(&sub)?.last());
+    }
+    Ok(newest)
+}
+
 /// A project name as a file name on every system it may be restored on.
 /// Letters of any script are kept: a Cyrillic name turned into dashes is a
 /// folder of files nobody can tell apart.
-fn file_stem(name: &str) -> String {
+pub fn file_stem(name: &str) -> String {
     let stem: String = name
         .trim()
         .chars()
@@ -279,15 +395,20 @@ fn file_stem(name: &str) -> String {
 
 /// One project's worth of profiles into one file.
 #[allow(clippy::too_many_arguments)]
-async fn export_profiles(
+pub async fn export_profiles(
     store: &Store,
     project_name: &str,
     profiles: Vec<Profile>,
     dest: &Path,
     passphrase: &str,
     with_data: bool,
+    // Refuse a profile whose cookies can no longer be read here, instead of
+    // packing it signed out. For the automatic backup: such a copy would push
+    // the last good one out.
+    whole: bool,
     profile_dir: &impl Fn(&str) -> PathBuf,
     core_for: &CoreFor<'_>,
+    progress: &Progress,
 ) -> anyhow::Result<u64> {
     let routes = collect_routes(store, &profiles).await?;
     let used: Vec<Proxy> = {
@@ -336,6 +457,12 @@ async fn export_profiles(
             } else {
                 None
             };
+            if whole && rekeyed.as_ref().is_some_and(|r| r.lost) {
+                anyhow::bail!(
+                    "its cookies can no longer be read: the key this computer kept them under is gone. \
+                     The copies made before are kept"
+                );
+            }
             let swaps = match &rekeyed {
                 Some(r) => r.swaps(&dir),
                 // Nothing to move: the jar is already under `key`, or holds no
@@ -345,6 +472,7 @@ async fn export_profiles(
             };
             cookie_keys.insert(profile.id.clone(), crate::bundle::hex(&key));
             moved.push((profile.id.clone(), rekeyed, swaps));
+            progress.did(COOKIES);
         }
     }
 
@@ -358,10 +486,11 @@ async fn export_profiles(
         routes,
     };
 
-    // tar in memory, then gzip, then seal. Small enough to hold: without
+    // tar through gzip into memory, then seal. Small enough to hold: without
     // browser data a project is kilobytes, and with it the alternative is
     // streaming encryption, which buys nothing until profiles are gigabytes.
-    let mut archive = tar::Builder::new(Vec::new());
+    let mut archive =
+        tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()));
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     append_bytes(&mut archive, "manifest.json", &manifest_bytes)?;
 
@@ -377,7 +506,7 @@ async fn export_profiles(
                 .find(|(id, _, _)| *id == profile.id)
                 .map(|(_, _, s)| s.as_slice())
                 .unwrap_or(&[]);
-            append_tree(&mut archive, &dir, &dir, &prefix, swaps)?;
+            append_tree(&mut archive, &dir, &dir, &prefix, swaps, progress)?;
             for swap in swaps {
                 if let Some(from) = &swap.from {
                     let mut file = std::fs::File::open(from)?;
@@ -397,13 +526,11 @@ async fn export_profiles(
         }
     }
     drop(moved);
-    let tar_bytes = archive.into_inner()?;
+    let compressed = archive.into_inner()?.finish()?;
 
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&tar_bytes)?;
-    let compressed = gz.finish()?;
-
-    let salt: [u8; SALT_LEN] = rand::random();
+    // Reused while the same passphrase is at hand (`derive_key`): what must
+    // never repeat under one key is the nonce, and that is 24 random bytes.
+    let salt = salt_for(passphrase);
     let nonce_bytes: [u8; NONCE_LEN] = rand::random();
     let cipher = XChaCha20Poly1305::new((&derive_key(passphrase, &salt, Version::V2)?).into());
     let sealed = cipher
@@ -436,16 +563,20 @@ pub async fn import_dir(
     dir: &Path,
     passphrase: &str,
     profile_dir: impl Fn(&str) -> PathBuf,
+    progress: &Progress,
 ) -> anyhow::Result<Vec<(String, usize)>> {
-    let files: Vec<PathBuf> = xiumbrowser_files(dir)?.collect();
+    let files = files_to_import(dir)?;
     if files.is_empty() {
         anyhow::bail!("{} holds no .xiumbrowser files", dir.display());
+    }
+    for file in &files {
+        progress.expect(file.metadata()?.len());
     }
     let mut done: Vec<(String, usize)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     for file in &files {
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        match import_project(store, file, passphrase, &profile_dir).await {
+        match import_file(store, file, passphrase, &profile_dir, progress).await {
             Ok(got) => {
                 done.push(got);
                 names.push(name);
@@ -475,7 +606,22 @@ pub async fn import_project(
     src: &Path,
     passphrase: &str,
     profile_dir: impl Fn(&str) -> PathBuf,
+    progress: &Progress,
 ) -> anyhow::Result<(String, usize)> {
+    progress.expect(std::fs::metadata(src)?.len());
+    import_file(store, src, passphrase, profile_dir, progress).await
+}
+
+/// What is in one file, decrypted and unpacked in memory.
+struct Opened {
+    manifest: Manifest,
+    /// Profile id as the file has it, path inside the profile, contents.
+    data: Vec<(String, PathBuf, Vec<u8>)>,
+    /// What is left of this file for the bar.
+    half: u64,
+}
+
+fn open_file(src: &Path, passphrase: &str, progress: &Progress) -> anyhow::Result<Opened> {
     let raw = std::fs::read(src)?;
     let version = match raw.get(..MAGIC.len()) {
         Some(m) if m == MAGIC => Version::V2,
@@ -529,11 +675,28 @@ pub async fn import_project(
         }
     }
 
+    let half = raw.len() as u64 / 2;
+    progress.did(half);
+
     let manifest = manifest.ok_or_else(|| anyhow::anyhow!("the archive has no manifest"))?;
     // R9：每个线路占位节点都要在 `routes` 里找到对应的线路，线路的两跳节点也都要在
     // `proxies` 里。旧版本导出的文件会把占位节点当成普通代理带上、没有 `routes`，
     // 这种文件在写入任何东西之前整体拒绝，避免留下半个项目。
     check_routes(&manifest)?;
+    Ok(Opened { manifest, data, half })
+}
+
+/// One file in. Counted in the bar by its own size, half when it is unpacked
+/// and half as its profiles are written: what is inside is not known before it
+/// is open, and a folder of files has to add up.
+async fn import_file(
+    store: &Store,
+    src: &Path,
+    passphrase: &str,
+    profile_dir: impl Fn(&str) -> PathBuf,
+    progress: &Progress,
+) -> anyhow::Result<(String, usize)> {
+    let Opened { manifest, data, half } = open_file(src, passphrase, progress)?;
     // Marked, because an import lands beside the project it came from as often
     // as not — and two identical names in a sidebar is a question the operator
     // has to answer by clicking.
@@ -603,7 +766,13 @@ pub async fn import_project(
         ids.insert(profile.id.clone(), new_id);
     }
 
+    let whole = data.iter().map(|(_, _, b)| b.len() as u64).sum::<u64>().max(1);
+    let (mut written, mut told) = (0u64, 0u64);
     for (old_id, inner, bytes) in data {
+        written += bytes.len() as u64;
+        let now = (half as u128 * written as u128 / whole as u128) as u64;
+        progress.did(now - told);
+        told = now;
         let Some(new_id) = ids.get(&old_id) else { continue };
         let target = profile_dir(new_id).join(&inner);
         if let Some(parent) = target.parent() {
@@ -646,6 +815,339 @@ fn check_routes(manifest: &Manifest) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Keeps a profile closed while it is replaced; `None` when it is open.
+pub type Hold<'a> = dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<Box<dyn Send>>> + Send + 'a>>
+    + Send
+    + Sync
+    + 'a;
+
+/// What an import over the profiles already here did.
+#[derive(Default, Debug, Serialize)]
+pub struct Restored {
+    pub replaced: usize,
+    pub added: usize,
+    /// Left as they are, by name: open now, and in the Trash.
+    pub open: Vec<String>,
+    pub trashed: Vec<String>,
+    /// Files and profiles that did not come in, with the reason.
+    pub failed: Vec<String>,
+}
+
+/// Import a file or a folder over what is here: a profile that is already on
+/// this machine is put back to what the file has, under the id and in the
+/// project it has now, and one that is not here is added. Profiles the file
+/// does not name are not touched (asked for by a user restoring after a lost
+/// Windows password, 23.12.2026: "overwrite the ones in the backup, keep the
+/// new ones").
+///
+/// Doing it twice gives the same result, so unlike an ordinary import one bad
+/// file or an open profile does not stop the rest.
+pub async fn import_over(
+    store: &Store,
+    src: &Path,
+    passphrase: &str,
+    profile_dir: impl Fn(&str) -> PathBuf,
+    hold: &Hold<'_>,
+    progress: &Progress,
+) -> anyhow::Result<Restored> {
+    let files = if src.is_dir() { files_to_import(src)? } else { vec![src.to_path_buf()] };
+    if files.is_empty() {
+        anyhow::bail!("{} holds no .xiumbrowser files", src.display());
+    }
+    for file in &files {
+        progress.expect(std::fs::metadata(file)?.len());
+    }
+    let mut out = Restored::default();
+    // Profiles this import has written. Two profiles of one backup can share a
+    // fingerprint seed (a project imported twice), and the second must not be
+    // laid over the first.
+    let mut written = std::collections::HashSet::new();
+    for (n, file) in files.iter().enumerate() {
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let opened = match open_file(file, passphrase, progress) {
+            Ok(o) => o,
+            // The first one: most likely the passphrase, and the same answer
+            // for each of four hundred files helps nobody.
+            Err(e) if n == 0 => anyhow::bail!("{name} was not imported: {e:#}"),
+            Err(e) => {
+                out.failed.push(format!("{name}: {e:#}"));
+                continue;
+            }
+        };
+        let Opened { manifest, mut data, half } = opened;
+        for profile in &manifest.profiles {
+            let (mine, rest) = data.into_iter().partition(|(id, _, _)| *id == profile.id);
+            data = rest;
+            if let Err(e) = land(store, &manifest, profile, mine, &profile_dir, hold, &mut written, &mut out).await {
+                out.failed.push(format!("{}: {e:#}", profile.name));
+            }
+        }
+        progress.did(half);
+    }
+    Ok(out)
+}
+
+/// One profile of the file, over the one here that it is, or as a new one.
+#[allow(clippy::too_many_arguments)]
+async fn land(
+    store: &Store,
+    manifest: &Manifest,
+    profile: &Profile,
+    data: Vec<(String, PathBuf, Vec<u8>)>,
+    profile_dir: &impl Fn(&str) -> PathBuf,
+    hold: &Hold<'_>,
+    written: &mut std::collections::HashSet<String>,
+    out: &mut Restored,
+) -> anyhow::Result<()> {
+    let live = store.profiles(None).await?;
+    // By id, which a backup made on this machine has. A profile that came here
+    // through an ordinary import was given a new id, and then the seed tells:
+    // it is random, 63 bits, and travels with the profile. Two with the same
+    // one are told apart by name, or not at all.
+    let here = live.iter().find(|p| p.id == profile.id).or_else(|| {
+        let same: Vec<&Profile> =
+            live.iter().filter(|p| p.fp_seed == profile.fp_seed && !written.contains(&p.id)).collect();
+        match same.as_slice() {
+            [one] => Some(*one),
+            many => {
+                let mut named = many.iter().filter(|p| p.name == profile.name);
+                named.next().filter(|_| named.next().is_none()).copied()
+            }
+        }
+    });
+    if here.is_none() && store.deleted_profile_exists(&profile.id).await? {
+        out.trashed.push(profile.name.clone());
+        return Ok(());
+    }
+
+    let id = match here {
+        Some(p) => p.id.clone(),
+        // The file's own id when it is free, so scripts that name profiles by
+        // id go on working on a machine restored from a backup. It becomes a
+        // directory name, so only a real one is taken.
+        None if uuid::Uuid::parse_str(&profile.id).is_ok_and(|u| u.to_string() == profile.id) => profile.id.clone(),
+        None => uuid::Uuid::now_v7().to_string(),
+    };
+    let Some(_held) = hold(id.clone()).await else {
+        out.open.push(profile.name.clone());
+        return Ok(());
+    };
+
+    let proxy_id = match profile.proxy.as_ref().and_then(|x| manifest.proxies.iter().find(|p| p.id == x.id)) {
+        Some(px) if is_route_placeholder(px) => Some(land_route(store, manifest, px).await?),
+        Some(px) => Some(land_proxy(store, px).await?),
+        None => None,
+    };
+    // 绑定从线路改走、或改到线路上，只能经 bind_profile（触发器拒绝其他写法）。先改好，
+    // 下面整条写入时绑定就没有变化；失败则什么都还没动。
+    if here.is_some() {
+        use crate::store::routes::{route_of_placeholder, NetworkBinding};
+        let now = store.profile_binding(&id).await?;
+        let want = NetworkBinding::of(proxy_id.as_deref(), profile.allow_no_proxy);
+        let on_route = matches!(now, Some(NetworkBinding::Route { .. }))
+            || proxy_id.as_deref().and_then(route_of_placeholder).is_some();
+        if on_route && now.as_ref() != Some(&want) {
+            store.bind_profile(&id, &want).await?;
+        }
+    }
+    let project_id = match here {
+        Some(p) => p.project_id.clone(),
+        None if manifest.project_name == NO_PROJECT => None,
+        None => match store.projects().await?.into_iter().find(|p| p.name == manifest.project_name) {
+            Some(p) => Some(p.id),
+            None => Some(store.create_project(&manifest.project_name, "").await?),
+        },
+    };
+    let key = match manifest.cookie_keys.get(&profile.id) {
+        Some(hex) => Some(
+            crate::bundle::unhex(hex).ok_or_else(|| anyhow::anyhow!("the archive holds a damaged cookie key"))?,
+        ),
+        None => None,
+    };
+
+    // Written beside, then swapped: a disk that fills half way leaves the
+    // profile as it was. A file without browser data leaves the data alone.
+    let dir = profile_dir(&id);
+    let swap = if data.is_empty() { None } else { Some(Swapped::new(&dir, &data)?) };
+    let fresh = Profile { id: id.clone(), project_id, proxy: None, proxy_id, ..profile.clone() };
+    store.put_back_profile(&fresh, swap.is_some().then_some(key)).await?;
+    if let Some(s) = swap {
+        s.keep();
+    }
+    if here.is_some() {
+        out.replaced += 1;
+    } else {
+        out.added += 1;
+    }
+    written.insert(id);
+    Ok(())
+}
+
+/// 文件里的一个普通代理在本机对应的 ID，没有就新建。
+///
+/// The proxy that is here under the same address and login is the same
+/// proxy. Its password stays, as the newer of the two, unless it is the one
+/// thing that cannot be read any more.
+async fn land_proxy(store: &Store, px: &Proxy) -> anyhow::Result<String> {
+    if let Some(id) = store.refill_locked_proxy(px).await? {
+        return Ok(id);
+    }
+    let same = store.proxies().await?.into_iter().find(|x| {
+        (&x.kind, &x.host, x.port) == (&px.kind, &px.host, px.port)
+            && x.username.as_deref().unwrap_or("") == px.username.as_deref().unwrap_or("")
+    });
+    match same {
+        Some(x) => Ok(x.id),
+        None => store.upsert_proxy(&Proxy { id: String::new(), ..px.clone() }).await,
+    }
+}
+
+/// 文件里的一条双跳线路在本机对应的占位节点 ID。
+///
+/// 依次找：同一条线路（在本机做的备份）、两跳相同的线路；都没有就重建，重建的线路
+/// 需要在本机检测通过一次才能启动。重复导入因此得到同一条线路。
+async fn land_route(store: &Store, manifest: &Manifest, placeholder: &Proxy) -> anyhow::Result<String> {
+    use crate::store::routes::{placeholder_id, route_of_placeholder};
+    let route = route_of_placeholder(&placeholder.id)
+        .and_then(|id| manifest.routes.iter().find(|r| r.id == id))
+        .ok_or_else(|| anyhow::anyhow!("the file does not hold the route of this profile"))?;
+    let live = store.routes(false).await?;
+    if live.iter().any(|r| r.id == route.id) {
+        return Ok(placeholder_id(&route.id));
+    }
+    let hop = |id: &str| {
+        manifest
+            .proxies
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| anyhow::anyhow!("the route \"{}\" refers to a proxy the file does not hold", route.name))
+    };
+    let entry = land_proxy(store, hop(&route.entry_node_id)?).await?;
+    let exit = land_proxy(store, hop(&route.exit_node_id)?).await?;
+    for r in &live {
+        let rev = store.route_revision(&r.id, r.active_revision.unwrap_or(r.head_revision)).await?;
+        if rev.is_some_and(|v| v.entry_node_id == entry && v.exit_node_id == exit) {
+            return Ok(placeholder_id(&r.id));
+        }
+    }
+    let made = store.create_route(&route.name, &entry, &exit, route.checker_url.as_deref()).await?;
+    Ok(placeholder_id(&made.id))
+}
+
+/// A profile directory replaced by another one, and put back if dropped before
+/// `keep`.
+struct Swapped {
+    dir: PathBuf,
+    old: Option<PathBuf>,
+    kept: bool,
+}
+
+impl Swapped {
+    fn new(dir: &Path, data: &[(String, PathBuf, Vec<u8>)]) -> anyhow::Result<Self> {
+        let tag = uuid::Uuid::now_v7();
+        let fresh = dir.with_extension(format!("incoming-{tag}"));
+        let write = || -> std::io::Result<()> {
+            for (_, inner, bytes) in data {
+                let target = fresh.join(inner);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(target, bytes)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = write() {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err(e.into());
+        }
+        let old = dir.exists().then(|| dir.with_extension(format!("replaced-{tag}")));
+        if let Some(old) = &old {
+            if let Err(e) = rename_patiently(dir, old) {
+                let _ = std::fs::remove_dir_all(&fresh);
+                return Err(e.into());
+            }
+        }
+        let this = Self { dir: dir.to_path_buf(), old, kept: false };
+        // Dropping `this` on the error puts the old one back.
+        if let Err(e) = rename_patiently(&fresh, dir) {
+            let _ = std::fs::remove_dir_all(&fresh);
+            return Err(e.into());
+        }
+        Ok(this)
+    }
+
+    fn keep(mut self) {
+        self.kept = true;
+        if let Some(old) = &self.old {
+            if let Err(e) = std::fs::remove_dir_all(old) {
+                tracing::warn!(error = %e, dir = %old.display(), "could not remove the data a restore replaced");
+            }
+        }
+    }
+}
+
+impl Drop for Swapped {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(old) = &self.old {
+            if let Err(e) = rename_patiently(old, &self.dir) {
+                tracing::error!(error = %e, dir = %old.display(), "could not put a profile's data back; it is still here");
+            }
+        }
+    }
+}
+
+/// On Windows a directory cannot be renamed while an antivirus or the search
+/// indexer has a file in it open, which passes in moments.
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(_) if cfg!(windows) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// The key made last, and what it was made from. A backup of four hundred
+/// profiles is four hundred files under one passphrase, and a second of Argon2
+/// for each would be most of its time. Forgotten by `forget_key` once the work
+/// that needed it is over.
+type Derived = (String, Vec<u8>, Version, [u8; 32]);
+static LAST_KEY: std::sync::Mutex<Option<Derived>> = std::sync::Mutex::new(None);
+
+pub fn forget_key() {
+    *LAST_KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn salt_for(passphrase: &str) -> [u8; SALT_LEN] {
+    LAST_KEY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(p, _, v, _)| p == passphrase && *v == Version::V2)
+        .and_then(|(_, s, _, _)| s.as_slice().try_into().ok())
+        .unwrap_or_else(rand::random)
+}
+
+fn derive_key(passphrase: &str, salt: &[u8], version: Version) -> anyhow::Result<[u8; 32]> {
+    if let Some((p, s, v, key)) = LAST_KEY.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if p == passphrase && s == salt && *v == version {
+            return Ok(*key);
+        }
+    }
+    let key = stretch(passphrase, salt, version)?;
+    // Not held over the second above: two that work at once do not wait.
+    *LAST_KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some((passphrase.to_string(), salt.to_vec(), version, key));
+    Ok(key)
+}
+
 /// Turn the passphrase into a key.
 ///
 /// `Argon2::default()` is 19 MiB and two passes — chosen for hashing a login
@@ -663,7 +1165,7 @@ fn check_routes(manifest: &Manifest) -> anyhow::Result<()> {
 ///
 /// V1 files keep opening with the old parameters. Refusing them to fix the
 /// derivation would strand exports people already made.
-fn derive_key(passphrase: &str, salt: &[u8], version: Version) -> anyhow::Result<[u8; 32]> {
+fn stretch(passphrase: &str, salt: &[u8], version: Version) -> anyhow::Result<[u8; 32]> {
     let mut key = [0u8; 32];
     let argon = match version {
         Version::V1 => Argon2::default(),
@@ -690,8 +1192,10 @@ enum Version {
     V2,
 }
 
-/// A profile directory into the archive under `prefix`, everything as it is
-/// on disk except what `swaps` names: those are left out here and added from
+/// A profile directory into the archive under `prefix`, without the caches and
+/// the rest a team bundle leaves out too (`bundle::stays_behind`): they were
+/// most of the file and of the time. What `swaps` names is not taken from
+/// disk either: those files are left out here and added from
 /// where they were rewritten by the caller. The key marker is always left out,
 /// because the caller writes the one for the key the jar now has.
 fn append_tree<W: Write>(
@@ -700,13 +1204,19 @@ fn append_tree<W: Write>(
     dir: &Path,
     prefix: &Path,
     swaps: &[crate::bundle::Swap],
+    progress: &Progress,
 ) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        if crate::bundle::stays_behind(&entry.file_name().to_string_lossy(), dir == root) {
+            continue;
+        }
+        let path = entry.path();
         if path.is_dir() {
-            append_tree(archive, root, &path, prefix, swaps)?;
+            append_tree(archive, root, &path, prefix, swaps, progress)?;
         } else if path.is_file() {
             let rel = path.strip_prefix(root)?;
+            progress.did(entry.metadata().map_or(0, |m| m.len()));
             if rel == Path::new(crate::rekey::KEY_MARKER) || swaps.iter().any(|s| s.path == rel) {
                 continue;
             }
@@ -775,7 +1285,7 @@ fn resolve_in(raw: &str, home: Option<&Path>) -> anyhow::Result<PathBuf> {
     Ok(base.join(given))
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
@@ -845,7 +1355,7 @@ mod tests {
         std::fs::write(src_dir(&id).join(crate::rekey::KEY_MARKER), "stale").unwrap();
 
         let out = dir.join("x.xiumbrowser");
-        export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core)
+        export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core, &Progress::default())
             .await
             .unwrap();
 
@@ -853,7 +1363,7 @@ mod tests {
         let other = Store::open_for_tests(&other_dir.join("t.db")).await.unwrap();
         let to = other_dir.join("profiles");
         let dst = move |pid: &str| to.join(pid);
-        let (new_project, _) = import_project(&other, &out, "correct horse battery", dst.clone())
+        let (new_project, _) = import_project(&other, &out, "correct horse battery", dst.clone(), &Progress::default())
             .await
             .unwrap();
         let new_id = other.profiles(Some(&new_project)).await.unwrap()[0].id.clone();
@@ -877,16 +1387,201 @@ mod tests {
         let src_dir = move |pid: &str| root.join(pid);
         jar_with(&src_dir(&id), &[b"v10\x01\x02"]).await;
         let out = dir.join("x.xiumbrowser");
-        let err = export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core)
+        let err = export_project(&s, &project, &out, "correct horse battery", true, src_dir, &no_core, &Progress::default())
             .await
             .unwrap_err();
         assert!(err.to_string().contains("no core in tests"), "{err:#}");
         assert!(!out.exists());
         // And without browser data nothing needs moving.
         let none = |_: &str| PathBuf::from("/nonexistent");
-        export_project(&s, &project, &out, "correct horse battery", false, none, &no_core)
+        export_project(&s, &project, &out, "correct horse battery", false, none, &no_core, &Progress::default())
             .await
             .unwrap();
+    }
+
+    type Held = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Box<dyn Send>>> + Send>>;
+
+    /// Every profile is closed, except the ones with these ids.
+    fn all_but(open: &[&str]) -> impl Fn(String) -> Held + Send + Sync {
+        let open: Vec<String> = open.iter().map(|s| s.to_string()).collect();
+        move |id| {
+            let held = (!open.contains(&id)).then(|| Box::new(()) as Box<dyn Send>);
+            Box::pin(async move { held })
+        }
+    }
+
+    /// 23.12.2026, a user after a lost Windows password: put the backup's
+    /// profiles back over the broken ones, and leave the newer ones alone.
+    /// His were imported once, so their ids are not the file's.
+    #[tokio::test]
+    async fn an_import_over_replaces_what_it_has_and_leaves_the_rest() {
+        let (s, dir) = store().await;
+        let project = s.default_project().await.unwrap();
+        let px = |password: &str| Proxy {
+            id: String::new(),
+            password: Some(password.into()),
+            ..serde_json::from_value(serde_json::json!({
+                "id": "", "name": "p", "kind": "http", "host": "10.0.0.1", "port": 8000, "username": "u"
+            }))
+            .unwrap()
+        };
+        let proxy = s.upsert_proxy(&px("secret")).await.unwrap();
+        let first = s
+            .upsert_profile(&Profile { proxy_id: Some(proxy.clone()), ..profile(&project, "a") })
+            .await
+            .unwrap();
+        let root = dir.join("profiles");
+        let at = move |pid: &str| root.join(pid);
+        jar_with(&at(&first), &[b"f10\x01\x02"]).await;
+        s.set_local_cookie_key(&first, &[9; 32]).await.unwrap();
+        let file = dir.join("x.xiumbrowser");
+        let phrase = "correct horse battery";
+        let bar = Progress::default();
+        export_project(&s, &project, &file, phrase, true, at.clone(), &no_core, &bar).await.unwrap();
+
+        // The same profile under another id, as an ordinary import leaves it.
+        let (moved, _) = import_project(&s, &file, phrase, at.clone(), &bar).await.unwrap();
+        let id = s.profiles(Some(&moved)).await.unwrap()[0].id.clone();
+        s.delete_profile(&first).await.unwrap();
+        s.purge_profile(&first, &at(&first)).await.unwrap();
+        // Used since, broken since; and one made since.
+        s.upsert_profile(&Profile { name: "renamed".into(), ..s.profile(&id).await.unwrap().unwrap() }).await.unwrap();
+        s.set_local_cookie_key(&id, &[1; 32]).await.unwrap();
+        std::fs::write(at(&id).join("Default/later"), "x").unwrap();
+        let newer = s.upsert_profile(&profile(&project, "newer")).await.unwrap();
+        std::fs::create_dir_all(at(&newer)).unwrap();
+        std::fs::write(at(&newer).join("mine"), "x").unwrap();
+        let proxies = s.proxies().await.unwrap().len();
+        let projects = s.projects().await.unwrap().len();
+
+        // Open: not touched, and said so.
+        let got = import_over(&s, &file, phrase, at.clone(), &all_but(&[&id]), &bar).await.unwrap();
+        assert_eq!((got.replaced, got.added, got.open), (0, 0, vec!["a".to_string()]));
+        assert!(at(&id).join("Default/later").exists());
+
+        for _ in 0..2 {
+            let got = import_over(&s, &file, phrase, at.clone(), &all_but(&[]), &bar).await.unwrap();
+            assert_eq!((got.replaced, got.added, got.failed.len()), (1, 0, 0), "{got:?}");
+        }
+        let p = s.profile(&id).await.unwrap().unwrap();
+        assert_eq!((p.name.as_str(), p.project_id.as_deref()), ("a", Some(moved.as_str())));
+        assert_eq!(s.local_cookie_key(&id).await.unwrap(), Some([9; 32]));
+        assert!(!at(&id).join("Default/later").exists() && at(&id).join("Default/Network/Cookies").exists());
+        assert!(at(&newer).join("mine").exists(), "a profile that is not in the file was touched");
+        assert_eq!(s.proxies().await.unwrap().len(), proxies, "the proxy was here already");
+        assert_eq!(s.projects().await.unwrap().len(), projects, "no empty project");
+        // Nothing left lying beside the profiles.
+        assert_eq!(std::fs::read_dir(dir.join("profiles")).unwrap().count(), 2);
+
+        // Not here at all: added, under the id the file has.
+        s.delete_profile(&id).await.unwrap();
+        s.purge_profile(&id, &at(&id)).await.unwrap();
+        let got = import_over(&s, &file, phrase, at.clone(), &all_but(&[]), &bar).await.unwrap();
+        assert_eq!((got.replaced, got.added), (0, 1));
+        assert!(s.profile(&first).await.unwrap().is_some());
+        // In the Trash: stays there.
+        s.delete_profile(&first).await.unwrap();
+        let got = import_over(&s, &file, phrase, at.clone(), &all_but(&[]), &bar).await.unwrap();
+        assert_eq!((got.replaced, got.added, got.trashed.len()), (0, 0, 1));
+        assert!(import_over(&s, &file, "not the phrase", at, &all_but(&[]), &bar).await.is_err());
+    }
+
+    /// 绑定双跳线路的环境：覆盖导入接回同一条线路；换一台机器时重建线路且只建一次。
+    /// 备份签名要看得见两跳节点的变化。
+    #[tokio::test]
+    async fn an_import_over_puts_a_route_back() {
+        use crate::store::routes::{placeholder_id, NetworkBinding};
+        let (s, dir) = store().await;
+        let project = s.default_project().await.unwrap();
+        let px = |host: &str, password: &str| Proxy {
+            password: Some(password.into()),
+            ..serde_json::from_value(serde_json::json!({
+                "id": "", "name": host, "kind": "https", "host": host, "port": 443, "username": "u"
+            }))
+            .unwrap()
+        };
+        let entry = s.upsert_proxy(&px("in.example", "a")).await.unwrap();
+        let exit = s.upsert_proxy(&px("out.example", "b")).await.unwrap();
+        let route = s.create_route("two hops", &entry, &exit, None).await.unwrap().id;
+        let id = s.upsert_profile(&profile(&project, "routed")).await.unwrap();
+        s.bind_profile(&id, &NetworkBinding::Route { route_id: route.clone() }).await.unwrap();
+
+        let (file, phrase, bar) = (dir.join("x.xiumbrowser"), "correct horse", Progress::default());
+        let none = |_: &str| PathBuf::from("/nonexistent");
+        export_project(&s, &project, &file, phrase, false, none, &no_core, &bar).await.unwrap();
+
+        // 备份：三个代理都算进去；只改一跳的密码，签名就不同。
+        let p = s.profile(&id).await.unwrap().unwrap();
+        let of = |list: &[Proxy]| crate::backup::signature(&p, list, Path::new("/nonexistent")).unwrap();
+        let before = proxies_of(&s, &p).await.unwrap();
+        assert_eq!(before.len(), 3);
+        s.upsert_proxy(&Proxy { id: exit.clone(), ..px("out.example", "changed") }).await.unwrap();
+        assert_ne!(of(&before), of(&proxies_of(&s, &p).await.unwrap()));
+
+        // 本机：改成直连之后覆盖导入，回到原来那条线路。
+        s.bind_profile(&id, &NetworkBinding::Direct).await.unwrap();
+        for _ in 0..2 {
+            let got = import_over(&s, &file, phrase, none, &all_but(&[]), &bar).await.unwrap();
+            assert_eq!((got.replaced, got.failed.len()), (1, 0), "{got:?}");
+        }
+        let bound = s.profile_binding(&id).await.unwrap();
+        assert_eq!(bound, Some(NetworkBinding::Route { route_id: route.clone() }));
+        assert_eq!((s.routes(false).await.unwrap().len(), s.proxies().await.unwrap().len()), (1, 3));
+
+        // 文件里没有线路、这里绑着线路：换回文件里的单节点绑定。
+        let single = s.upsert_profile(&Profile { proxy_id: Some(entry.clone()), ..profile(&project, "single") }).await.unwrap();
+        let plain = dir.join("plain.xiumbrowser");
+        export_selected(&s, &[single.clone()], &plain, phrase, false, none, &no_core, &bar).await.unwrap();
+        s.bind_profile(&single, &NetworkBinding::Route { route_id: route }).await.unwrap();
+        let got = import_over(&s, &plain, phrase, none, &all_but(&[]), &bar).await.unwrap();
+        assert_eq!((got.replaced, got.failed.len()), (1, 0), "{got:?}");
+        assert_eq!(s.profile_binding(&single).await.unwrap(), Some(NetworkBinding::Single { proxy_id: entry }));
+
+        // 另一台机器：线路重建一次，再导入不会多出第二条。
+        let (other, _keep) = store().await;
+        for (replaced, added) in [(0, 1), (1, 0)] {
+            let got = import_over(&other, &file, phrase, none, &all_but(&[]), &bar).await.unwrap();
+            assert_eq!((got.replaced, got.added, got.failed.len()), (replaced, added, 0), "{got:?}");
+        }
+        let routes = other.routes(false).await.unwrap();
+        assert_eq!(routes.len(), 1);
+        let p = other.profile(&id).await.unwrap().unwrap();
+        assert_eq!(p.proxy.map(|x| x.id), Some(placeholder_id(&routes[0].id)));
+    }
+
+    /// A file without browser data must not take the data that is here.
+    #[tokio::test]
+    async fn an_import_over_without_data_keeps_the_data() {
+        let (s, dir) = store().await;
+        let project = s.default_project().await.unwrap();
+        let id = s.upsert_profile(&profile(&project, "a")).await.unwrap();
+        let root = dir.join("profiles");
+        let at = move |pid: &str| root.join(pid);
+        jar_with(&at(&id), &[b"f10\x01"]).await;
+        s.set_local_cookie_key(&id, &[9; 32]).await.unwrap();
+        let (file, bar) = (dir.join("x.xiumbrowser"), Progress::default());
+        export_project(&s, &project, &file, "correct horse", false, at.clone(), &no_core, &bar).await.unwrap();
+        s.set_local_cookie_key(&id, &[3; 32]).await.unwrap();
+        let got = import_over(&s, &file, "correct horse", at.clone(), &all_but(&[]), &bar).await.unwrap();
+        assert_eq!(got.replaced, 1);
+        assert!(at(&id).join("Default/Network/Cookies").exists());
+        assert_eq!(s.local_cookie_key(&id).await.unwrap(), Some([3; 32]));
+    }
+
+    #[test]
+    fn data_that_was_not_kept_goes_back() {
+        let dir = crate::tmp::TempDir::new("swap");
+        let at = dir.join("p");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("old"), "x").unwrap();
+        let data = vec![("p".to_string(), PathBuf::from("Default/new"), b"y".to_vec())];
+        let swap = Swapped::new(&at, &data).unwrap();
+        assert!(at.join("Default/new").exists() && !at.join("old").exists());
+        drop(swap);
+        assert!(at.join("old").exists() && !at.join("Default/new").exists());
+        Swapped::new(&at, &data).unwrap().keep();
+        assert!(!at.join("old").exists());
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
     }
 
     fn profile(project: &str, name: &str) -> Profile {
@@ -961,13 +1656,18 @@ mod tests {
         let profile_dir = move |pid: &str| dirs.join("profiles").join(pid);
         std::fs::create_dir_all(profile_dir(&id)).unwrap();
         std::fs::write(profile_dir(&id).join("Cookies"), b"warm").unwrap();
+        // A cache stays behind; what a site stored does not.
+        for d in ["Default/Cache", "Default/Local Storage", "WasmTtsEngine"] {
+            std::fs::create_dir_all(profile_dir(&id).join(d)).unwrap();
+            std::fs::write(profile_dir(&id).join(d).join("f"), b"x").unwrap();
+        }
 
         let out = dir.join("export.xiumbrowser");
-        export_project(&s, &project, &out, "correct horse battery", true, profile_dir.clone(), &no_core)
+        export_project(&s, &project, &out, "correct horse battery", true, profile_dir.clone(), &no_core, &Progress::default())
             .await
             .unwrap();
 
-        let (new_project, count) = import_project(&s, &out, "correct horse battery", profile_dir.clone())
+        let (new_project, count) = import_project(&s, &out, "correct horse battery", profile_dir.clone(), &Progress::default())
             .await
             .unwrap();
         assert_eq!(count, 1);
@@ -992,6 +1692,9 @@ mod tests {
             std::fs::read(profile_dir(&r.id).join("Cookies")).unwrap(),
             b"warm"
         );
+        assert!(profile_dir(&r.id).join("Default/Local Storage/f").is_file());
+        assert!(!profile_dir(&r.id).join("Default/Cache").exists());
+        assert!(!profile_dir(&r.id).join("WasmTtsEngine").exists());
     }
 
     /// "Export all": every project, and the profiles in none, come back on a
@@ -1014,7 +1717,7 @@ mod tests {
         }
 
         let out = dir.join("backup");
-        let files = export_all(&s, &out, "correct horse battery", true, profile_dir, &no_core)
+        let files = export_all(&s, &out, "correct horse battery", true, profile_dir, &no_core, &Progress::default())
             .await
             .unwrap();
         assert_eq!(files.len(), 3);
@@ -1028,13 +1731,13 @@ mod tests {
         assert_eq!(files[2].project, NO_PROJECT);
 
         // A second run into the same folder would leave two copies to import.
-        let again = export_all(&s, &out, "correct horse battery", true, profile_dir, &no_core).await;
+        let again = export_all(&s, &out, "correct horse battery", true, profile_dir, &no_core, &Progress::default()).await;
         assert!(again.is_err());
 
         // Another machine.
         let (t, other) = store().await;
         let dst = other.join("dst");
-        let got = import_dir(&t, &out, "correct horse battery", |pid: &str| dst.join(pid))
+        let got = import_dir(&t, &out, "correct horse battery", |pid: &str| dst.join(pid), &Progress::default())
             .await
             .unwrap();
         assert_eq!(got.len(), 3);
@@ -1050,7 +1753,7 @@ mod tests {
 
         // The wrong passphrase stops at the first file, before anything lands.
         let (u, _keep) = store().await;
-        assert!(import_dir(&u, &out, "wrong horse battery", |pid: &str| dst.join(pid)).await.is_err());
+        assert!(import_dir(&u, &out, "wrong horse battery", |pid: &str| dst.join(pid), &Progress::default()).await.is_err());
         assert!(u.profiles(None).await.unwrap().is_empty());
     }
 
@@ -1085,13 +1788,13 @@ mod tests {
 
         let nowhere = |_: &str| dir.join("nope");
         let out = dir.join("x.xiumbrowser");
-        export_project(&s, &project, &out, "correct horse battery", false, nowhere, &no_core)
+        export_project(&s, &project, &out, "correct horse battery", false, nowhere, &no_core, &Progress::default())
             .await
             .unwrap();
 
         let other_dir = crate::tmp::TempDir::new("y");
         let other = Store::open_for_tests(&other_dir.join("t.db")).await.unwrap();
-        let (new_project, count) = import_project(&other, &out, "correct horse battery", nowhere)
+        let (new_project, count) = import_project(&other, &out, "correct horse battery", nowhere, &Progress::default())
             .await
             .unwrap();
         assert_eq!(count, 1);
@@ -1121,10 +1824,10 @@ mod tests {
         let out = dir.join("x.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
 
-        export_project(&s, &project, &out, "the right one", false, nowhere, &no_core)
+        export_project(&s, &project, &out, "the right one", false, nowhere, &no_core, &Progress::default())
             .await
             .unwrap();
-        let err = import_project(&s, &out, "the wrong one", nowhere)
+        let err = import_project(&s, &out, "the wrong one", nowhere, &Progress::default())
             .await
             .unwrap_err();
         assert!(err.to_string().contains("passphrase"), "{err}");
@@ -1137,7 +1840,7 @@ mod tests {
         s.upsert_profile(&profile(&project, "a")).await.unwrap();
         let out = dir.join("x.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
-        export_project(&s, &project, &out, "a good passphrase", false, nowhere, &no_core)
+        export_project(&s, &project, &out, "a good passphrase", false, nowhere, &no_core, &Progress::default())
             .await
             .unwrap();
 
@@ -1148,7 +1851,7 @@ mod tests {
         raw[last] ^= 0xff;
         std::fs::write(&out, &raw).unwrap();
 
-        assert!(import_project(&s, &out, "a good passphrase", nowhere).await.is_err());
+        assert!(import_project(&s, &out, "a good passphrase", nowhere, &Progress::default()).await.is_err());
     }
 
     #[tokio::test]
@@ -1157,7 +1860,7 @@ mod tests {
         let project = s.default_project().await.unwrap();
         let out = dir.join("short.xiumbrowser");
         let nowhere = |_: &str| dir.join("nope");
-        assert!(export_project(&s, &project, &out, "abc", false, nowhere, &no_core).await.is_err());
+        assert!(export_project(&s, &project, &out, "abc", false, nowhere, &no_core, &Progress::default()).await.is_err());
         assert!(!out.exists(), "a refused export still wrote a file");
     }
 
@@ -1166,7 +1869,7 @@ mod tests {
         let (s, dir) = store().await;
         let out = dir.join("notours.xiumbrowser");
         std::fs::write(&out, b"PK\x03\x04 this is a zip").unwrap();
-        let err = import_project(&s, &out, "whatever", |_| dir.join("nope"))
+        let err = import_project(&s, &out, "whatever", |_| dir.join("nope"), &Progress::default())
             .await
             .unwrap_err();
         // Not "wrong passphrase" — that is the error people spend an hour on.
@@ -1198,5 +1901,58 @@ mod tests {
         let abs_s = abs.display().to_string();
         assert_eq!(resolve_in(&abs_s, None).unwrap(), abs);
         assert!(user_file_path("   ").is_err());
+    }
+
+    /// A selection: the chosen profiles and nobody else, in one file that the
+    /// ordinary import opens, named after what is in it.
+    #[tokio::test]
+    async fn chosen_profiles_travel_alone_and_the_bar_reaches_the_end() {
+        let (s, dir) = store().await;
+        let first = s.default_project().await.unwrap();
+        let second = s.create_project("Second", "").await.unwrap();
+        let a = s.upsert_profile(&profile(&first, "A")).await.unwrap();
+        let b = s.upsert_profile(&profile(&second, "B")).await.unwrap();
+        let c = s.upsert_profile(&profile(&second, "C")).await.unwrap();
+        let src = dir.join("src");
+        for id in [&a, &b, &c] {
+            std::fs::create_dir_all(src.join(id)).unwrap();
+            std::fs::write(src.join(id).join("Cookies"), vec![7u8; 5000]).unwrap();
+        }
+        let dirs = |pid: &str| src.join(pid);
+        let phrase = "correct horse battery";
+
+        for (ids, name) in [
+            (vec![b.clone()], "B"),
+            (vec![b.clone(), c.clone(), b.clone()], "Second"),
+            (vec![a.clone(), c.clone()], NO_PROJECT),
+        ] {
+            let out = dir.join("chosen.xiumbrowser");
+            let bar = Progress::default();
+            let _run = bar.begin().unwrap();
+            export_selected(&s, &ids, &out, phrase, true, dirs, &no_core, &bar).await.unwrap();
+            assert_eq!(bar.percent(), Some(99));
+
+            let (t, other) = store().await;
+            let bar = Progress::default();
+            let _run = bar.begin().unwrap();
+            let (project, n) = import_project(&t, &out, phrase, |pid: &str| other.join("dst").join(pid), &bar)
+                .await
+                .unwrap();
+            assert!(bar.percent() >= Some(98), "{:?}", bar.percent());
+            let mut want = ids.clone();
+            want.dedup();
+            want.sort();
+            want.dedup();
+            assert_eq!(n, want.len());
+            let made = t.projects().await.unwrap().into_iter().find(|p| p.id == project).unwrap();
+            assert_eq!(made.name, name);
+        }
+
+        // One that is not there stops it, and so does choosing nothing.
+        for ids in [vec![a.clone(), "gone".to_string()], vec![]] {
+            let out = dir.join("none.xiumbrowser");
+            assert!(export_selected(&s, &ids, &out, phrase, true, dirs, &no_core, &Progress::default()).await.is_err());
+            assert!(!out.exists());
+        }
     }
 }

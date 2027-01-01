@@ -23,8 +23,10 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 bin="${XIUMBROWSER_E2E_BIN:-$repo/target/debug}"
 
 if [[ -z "${XIUMBROWSER_CORE:-}" ]]; then
-  for c in "$HOME/Library/Application Support/XiumBrowser/core.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser" \
+  for c in "$HOME/Library/Application Support/XiumBrowser/core.noindex/Fury.app/Contents/MacOS/Fury" \
+           "$HOME/Library/Application Support/XiumBrowser/core.noindex/XiumBrowser.app/Contents/MacOS/XiumBrowser" \
            "$HOME/Library/Application Support/XiumBrowser/core.bundle/XiumBrowser.app/Contents/MacOS/XiumBrowser" \
+           "${LOCALAPPDATA:-/nonexistent}/XiumBrowser/core/Fury/chrome.exe" \
            "${LOCALAPPDATA:-/nonexistent}/XiumBrowser/core/xiumbrowser.exe"; do
     [[ -x "$c" ]] && export XIUMBROWSER_CORE="$c" && break
   done

@@ -66,6 +66,9 @@ export function useProfileOps(deps: Deps) {
   const failure = (e: unknown): RowError => {
     const d = depsRef.current;
     const inProxy = e instanceof ApiError && (e.code === "err.noProxy" || e.code === "err.exitUnresolved");
+    if (e instanceof ApiError && e.code === "err.cookieKeyLost") {
+      return { text: d.say(e), fix: "cookies" };
+    }
     return { text: d.say(e), fix: inProxy ? "proxy" : undefined };
   };
 

@@ -24,6 +24,12 @@ pub enum LaunchError {
     Inconsistent(String),
     #[error("core binary not found at {0}")]
     CoreMissing(PathBuf),
+    #[cfg(target_os = "linux")]
+    #[error(
+        "Chromium does not run as root: its sandbox needs an ordinary user. \
+         Start xiumbrowser-agent as one (adduser xiumbrowser; su - xiumbrowser)"
+    )]
+    Root,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -121,6 +127,18 @@ pub struct LaunchSpec<'a> {
     /// after the profile, so the Dock says which account it is (dock.rs).
     /// None runs the core as it is, and the Dock says XiumBrowser.
     pub dock_name: Option<(&'a str, &'a str)>,
+}
+
+/// 内核自有启动参数的前缀：上游成品内核认 `--fury-*`，本仓库自编的内核（Intel Mac，以及
+/// 0.10.7 和更早装下的）认 `--xiumbrowser-*`。
+///
+/// 两套总是一起传。Chromium 忽略不认识的参数，于是不必猜装的是哪一种；猜错的后果是
+/// 浏览器照常打开，却没有指纹配置、Cookie 密钥或成员限制，而且没有任何报错。
+const CORE_PREFIXES: [&str; 2] = ["fury", "xiumbrowser"];
+
+/// 一个内核自有开关的两种写法，见 `CORE_PREFIXES`。
+fn core_switches(name: &str) -> [String; 2] {
+    CORE_PREFIXES.map(|p| format!("--{p}-{name}"))
 }
 
 /// Build the argument vector for the core.
@@ -302,14 +320,32 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     #[cfg(windows)]
     args.push("--do-not-de-elevate".to_string());
 
-    // Extensions, and the pair is not decoration.
+    // Linux with no GPU, which is most servers: Chromium 159 gives a page no
+    // WebGL and no WebGPU there unless SwiftShader is asked for by name, and a
+    // desktop persona without WebGL is louder than any renderer string.
+    // Measured 28.12.2026 on the first Linux core (2 cores, 3.7 GB): without
+    // these getContext('webgl') is null; with them it is the persona's GPU and
+    // `xiumbrowser-detect gate` passes. "unsafe" is Chromium's word for running page
+    // shaders outside a GPU's own isolation; the sandbox stays on.
+    #[cfg(target_os = "linux")]
+    if !has_gpu() {
+        args.extend(SOFTWARE_GL.iter().map(|s| (*s).to_string()));
+        // A Linux persona reports this machine, and Chrome here has no WebGPU
+        // adapter (measured 28.12.2026). The flag also puts Chromium's
+        // "unsupported command-line flag" bar into every window, 56 px of it.
+        if spec.config["gpu"]["adapter"].as_str() != Some("real") {
+            args.extend(SOFTWARE_WEBGPU.iter().map(|s| (*s).to_string()));
+        }
+    }
+
+    // Extensions, through one switch.
     //
-    // `--load-extension` on its own has been progressively restricted upstream
-    // on the argument that a silently side-loaded extension is an attack; the
-    // pairing with `--disable-extensions-except` is what current Chrome
-    // accepts. Both switches take the same list. `--disable-extensions-except`
-    // also loads them when `--load-extension` is refused (a profile with
-    // Enhanced Safe Browsing on).
+    // `--disable-extensions-except` loads what it names, and does so in a
+    // profile with Enhanced Safe Browsing on, where `--load-extension` is
+    // refused. Until 0.11.1 both were passed with the same list, and the core
+    // obeys both: every extension was loaded and then reloaded at each start.
+    // Measured 27.12.2026 on core 0.11.0, three starts each: with the pair,
+    // onInstalled fired twice (install, then update); with this one, once.
     //
     // Upstream it would also switch off every extension it does not name: the
     // user's Web Store installs and Docs Offline (patch 0907). Patch 0908 stops
@@ -324,14 +360,13 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(",");
         args.push(format!("--disable-extensions-except={list}"));
-        args.push(format!("--load-extension={list}"));
     }
 
     if spec.restrictions.lock_devtools {
-        args.push("--xiumbrowser-lock-devtools".to_string());
+        args.extend(core_switches("lock-devtools"));
     }
     if spec.restrictions.lock_data_export {
-        args.push("--xiumbrowser-lock-data-export".to_string());
+        args.extend(core_switches("lock-data-export"));
     }
 
     // A background start, and both switches are needed.
@@ -360,7 +395,7 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     }
 
     if spec.background {
-        args.push("--xiumbrowser-background-window".to_string());
+        args.extend(core_switches("background-window"));
         args.push("--disable-backgrounding-occluded-windows".to_string());
     }
 
@@ -401,6 +436,37 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
     args
 }
 
+#[cfg(target_os = "linux")]
+const SOFTWARE_GL: &[&str] = &[
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+];
+#[cfg(target_os = "linux")]
+const SOFTWARE_WEBGPU: &[&str] = &[
+    "--enable-unsafe-webgpu",
+    "--use-webgpu-adapter=swiftshader",
+];
+
+/// Whether this user can reach a GPU: a render node of a GPU maker's that
+/// opens. A node this user may not open is no GPU to a browser this user runs,
+/// and one alone proves nothing: a Hetzner VPS has renderD128 on a virtio
+/// display adapter (1af4:1050) that draws no 3D, and root can open it
+/// (28.12.2026).
+#[cfg(target_os = "linux")]
+fn has_gpu() -> bool {
+    std::fs::read_dir("/dev/dri").into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name();
+        let vendor = std::fs::read_to_string(
+            std::path::Path::new("/sys/class/drm").join(&name).join("device/vendor"),
+        )
+        .unwrap_or_default();
+        name.to_string_lossy().starts_with("renderD")
+            // AMD, NVIDIA, Intel.
+            && ["0x1002", "0x10de", "0x8086"].contains(&vendor.trim())
+            && std::fs::OpenOptions::new().read(true).write(true).open(e.path()).is_ok()
+    })
+}
+
 /// The virtual monitor for a headless start, in headless Chrome's
 /// `--screen-info` syntax (components/headless/screen_info/README.md).
 ///
@@ -408,7 +474,8 @@ pub fn build_args(spec: &LaunchSpec) -> Vec<String> {
 /// in the config, or else this machine's monitor, which a windowed core reads
 /// for itself (`screen.size = "real"`, overrides.rs MONITOR_KEYS). For a pinned
 /// screen the reserved strip goes where the OS puts it: the menu bar on top on
-/// a Mac, the taskbar at the bottom elsewhere.
+/// a Mac, the taskbar at the bottom elsewhere. A Linux server has neither, and
+/// gets an ordinary desktop's.
 fn headless_screen_info(
     monitor: Option<xiumbrowser_platform::display::Monitor>,
     config: &serde_json::Value,
@@ -428,7 +495,24 @@ fn headless_screen_info(
             w.saturating_sub(aw)
         ));
     }
-    let m = monitor?;
+    let m = monitor.or_else(|| {
+        // A Linux server has no monitor to be read or to be caught against, and
+        // headless Chrome's own 800x600 is a screen no desktop has. The size
+        // most Windows desktops report, or a MacBook's, by the persona.
+        cfg!(target_os = "linux").then(|| {
+            let platform = config["navigator"]["platform"].as_str();
+            let (width, height, device_pixel_ratio, work_top, work_bottom) =
+                match platform {
+                    Some("MacIntel") => (1728, 1117, 2.0, 33, 0),
+                    // What Chrome reads on a server's virtual screen: no panel.
+                    Some(xiumbrowser_shared::persona::LINUX_PLATFORM) => (1920, 1080, 1.0, 0, 0),
+                    _ => (1920, 1080, 1.0, 0, 48),
+                };
+            xiumbrowser_platform::display::Monitor {
+                width, height, device_pixel_ratio, work_left: 0, work_top, work_right: 0, work_bottom,
+            }
+        })
+    })?;
     Some(format!(
         "{{{}x{} devicePixelRatio={} colorDepth={depth} workAreaLeft={} workAreaTop={} \
          workAreaRight={} workAreaBottom={}}}",
@@ -477,6 +561,11 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    if let Err(e) = crate::widevine::hint_in_profile(spec.user_data_dir) {
+        tracing::warn!(error = %e, "no Widevine CDM for this profile until the browser downloads one");
+    }
+
     // After the CDM: both are best effort, and neither may stop a launch.
     // Kept to the end of this function, past the spawn: until the browser runs
     // from the copy, dock::tidy would see a copy nothing uses and delete it.
@@ -496,6 +585,13 @@ pub fn spawn(spec: &LaunchSpec) -> Result<std::process::Child, LaunchError> {
     let core_binary = named.as_ref().map_or(spec.core_binary, |n| n.exe.as_path());
     #[cfg(not(target_os = "macos"))]
     let core_binary = spec.core_binary;
+
+    // Said here, because Chromium says it on its own stderr and exits, and what
+    // the Local API then reports is a browser that closed for no reason.
+    #[cfg(target_os = "linux")]
+    if std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self")?) == 0 {
+        return Err(LaunchError::Root);
+    }
 
     let mut cmd = std::process::Command::new(core_binary);
     cmd.args(build_args(spec)).stdin(Stdio::null());
@@ -567,9 +663,10 @@ const DISABLED_FEATURES: &[&str] =
 const DISABLED_FEATURES: &[&str] = &["DeviceBoundSessions", "EncryptSessionStorage"];
 
 fn carrier_switches(config: &Carrier, oscrypt: Option<&Carrier>) -> Vec<String> {
-    let mut out = vec![config.switch("xiumbrowser-fp")];
+    let both = |carrier: &Carrier, name: &str| CORE_PREFIXES.map(|p| carrier.switch(&format!("{p}-{name}")));
+    let mut out = both(config, "fp").to_vec();
     if let Some(key) = oscrypt {
-        out.push(key.switch("xiumbrowser-oscrypt"));
+        out.extend(both(key, "oscrypt"));
     }
     out
 }
@@ -639,9 +736,16 @@ mod tests {
         assert!(args.contains(&"--headless=new".to_string()));
         assert!(args.contains(&"--screen-info={1024x768 devicePixelRatio=1 colorDepth=24 \
             workAreaLeft=0 workAreaTop=0 workAreaRight=0 workAreaBottom=40}".to_string()), "{args:?}");
-        // No monitor to read: Chrome's own default rather than a guess.
+        // No monitor to read: Chrome's own default rather than a guess, except
+        // on Linux, where that is every server.
         spec.monitor = None;
-        assert!(!build_args(&spec).iter().any(|a| a.starts_with("--screen-info")));
+        let args = build_args(&spec);
+        let info = args.iter().find(|a| a.starts_with("--screen-info"));
+        if cfg!(target_os = "linux") {
+            assert!(info.unwrap().contains("{1920x1080 ") && info.unwrap().contains("workAreaBottom=48"), "{info:?}");
+        } else {
+            assert!(info.is_none());
+        }
 
         // A pinned screen is in the config, and wins over the monitor.
         let pinned = serde_json::json!({ "screen": { "width": 1920, "height": 1080, "availWidth": 1920,
@@ -685,8 +789,11 @@ mod tests {
         let args = build_args(&spec_for(r, &cfg));
 
         assert!(!args.iter().any(|a| a.starts_with("--remote-debugging-port")));
-        assert!(args.iter().any(|a| a == "--xiumbrowser-lock-devtools"));
-        assert!(args.iter().any(|a| a == "--xiumbrowser-lock-data-export"));
+        // 两种内核各认一套前缀，少一套就是限制静默失效。
+        for prefix in ["fury", "xiumbrowser"] {
+            assert!(args.contains(&format!("--{prefix}-lock-devtools")), "{args:?}");
+            assert!(args.contains(&format!("--{prefix}-lock-data-export")), "{args:?}");
+        }
     }
 
     #[test]
@@ -718,11 +825,12 @@ mod tests {
         let cfg = sample_config();
         let mut spec = spec_for(LaunchRestrictions::for_perms(PermSet::full_profile_work()), &cfg);
         let plain = build_args(&spec);
-        assert!(!plain.iter().any(|a| a == "--xiumbrowser-background-window"));
+        assert!(!plain.iter().any(|a| a.ends_with("-background-window")));
         assert!(!plain.iter().any(|a| a == "--disable-backgrounding-occluded-windows"));
 
         spec.background = true;
         let quiet = build_args(&spec);
+        assert!(quiet.iter().any(|a| a == "--fury-background-window"));
         assert!(quiet.iter().any(|a| a == "--xiumbrowser-background-window"));
         assert!(quiet.iter().any(|a| a == "--disable-backgrounding-occluded-windows"));
     }
@@ -782,12 +890,16 @@ mod tests {
         // switch would be there in `ps` saying otherwise.
         let config = Carrier::new(b"{}", 3).unwrap();
         let without = carrier_switches(&config, None);
-        assert_eq!(without.len(), 1, "{without:?}");
-        assert!(!without.iter().any(|a| a.starts_with("--xiumbrowser-oscrypt")), "{without:?}");
+        // 同一个槽位的两种写法，见 CORE_PREFIXES。
+        assert_eq!(without.len(), 2, "{without:?}");
+        assert!(!without.iter().any(|a| a.contains("-oscrypt")), "{without:?}");
 
         let key = Carrier::new(&[7u8; 32], 4).unwrap();
         let with = carrier_switches(&config, Some(&key));
-        assert!(with.iter().any(|a| a.starts_with("--xiumbrowser-oscrypt-")), "{with:?}");
+        for prefix in ["fury", "xiumbrowser"] {
+            assert!(with.iter().any(|a| a.starts_with(&format!("--{prefix}-oscrypt-"))), "{with:?}");
+            assert!(with.iter().any(|a| a.starts_with(&format!("--{prefix}-fp-"))), "{with:?}");
+        }
         // And never in argv itself. The whole reason it travels on an inherited
         // file is that `ps` — and Task Manager — are readable by every process
         // on the machine.
@@ -822,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn extensions_are_passed_as_a_pair_or_not_at_all() {
+    fn extensions_are_passed_through_one_switch_or_not_at_all() {
         let cfg = sample_config();
         let r = LaunchRestrictions::for_perms(PermSet::full_profile_work());
 
@@ -832,8 +944,8 @@ mod tests {
         assert!(!args.iter().any(|a| a.starts_with("--load-extension")), "{args:?}");
         assert!(!args.iter().any(|a| a.starts_with("--disable-extensions-except")), "{args:?}");
 
-        // Two installed: both switches, same list, comma-separated. Passing
-        // --load-extension alone is what current Chrome ignores.
+        // Two installed: one switch naming both, comma-separated. The other
+        // switch beside it loads every extension a second time.
         let dirs = [
             std::path::PathBuf::from("/p/XiumBrowser Extensions/aaaa"),
             std::path::PathBuf::from("/p/XiumBrowser Extensions/bbbb"),
@@ -842,16 +954,11 @@ mod tests {
         spec.extensions = &dirs;
         let args = build_args(&spec);
 
-        let load = args.iter().find(|a| a.starts_with("--load-extension=")).expect("no --load-extension");
-        let except = args
+        assert!(!args.iter().any(|a| a.starts_with("--load-extension")), "{args:?}");
+        let load = args
             .iter()
             .find(|a| a.starts_with("--disable-extensions-except="))
             .expect("no --disable-extensions-except");
-        assert_eq!(
-            load.trim_start_matches("--load-extension="),
-            except.trim_start_matches("--disable-extensions-except="),
-            "the two switches must name the same set"
-        );
         assert!(load.contains("aaaa") && load.contains("bbbb"), "{load}");
         assert_eq!(load.matches(',').count(), 1, "one separator for two paths: {load}");
     }
@@ -868,7 +975,7 @@ mod tests {
         // exists once the carrier does. That it is passed at all is
         // `carrier_switches`, tested above; that it carries no payload is
         // `xiumbrowser_platform::carrier`.
-        assert!(!joined.contains("--xiumbrowser-fp-"), "the slot is decided at spawn: {joined}");
+        assert!(!joined.contains("-fp-"), "the slot is decided at spawn: {joined}");
     }
 
     #[test]

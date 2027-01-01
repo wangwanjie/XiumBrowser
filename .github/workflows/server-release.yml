@@ -67,6 +67,9 @@ env:
 jobs:
   binary:
     name: xiumbrowser-server ${{ matrix.arch }}
+    # 只为版本 release 构建：存放内核成品的 prebuilt-core-*（core/prebuilt.json）也是 release。
+    # 测试发版的 tag 是 ci-test-*，经 workflow_call 进来，不受影响
+    if: ${{ !startsWith(github.event.release.tag_name || '', 'prebuilt-core-') }}
     strategy:
       matrix:
         include:

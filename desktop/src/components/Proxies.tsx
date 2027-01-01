@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, proxyAssetsApi, type LocalProxy, type Me, type Shell } from "../api";
+import { HOST_OS } from "../editor/device";
 import { useI18n } from "../i18n";
 import { useAsk } from "./Ask";
 import { ProxyForm, proxyLock } from "./ProxyForm";
@@ -47,6 +48,12 @@ const SORT_KEYS = ["name", "address", "lastSeen", "usedBy"] as const;
 type SortKey = (typeof SORT_KEYS)[number];
 /** 表格列数（勾选、名称、地址、最近检测、使用情况、操作），分组表头横跨全部列。 */
 const COLUMNS = 6;
+
+/** 前几个名字：几百个全列出来会把表格挤出屏幕。 */
+function someOf(names: string[]): string {
+  const once = [...new Set(names)];
+  return once.length > 6 ? `${once.slice(0, 5).join(", ")} … +${once.length - 5}` : once.join(", ");
+}
 
 /** 代理资产页（docs/27b §2 R6）。
  *
@@ -565,9 +572,9 @@ export function Proxies({
       {assets.refsMissing && <div className="notice warnBar">{t("pxa.refsMissingAll")}</div>}
       {assets.vaultNames.length > 0 && (
         <div className="notice warnBar">
-          {t("px.vaultUnreadable", { n: assets.vaultNames.length, list: assets.vaultNames.join(", ") })}
-          {stillLocked && <> {t("px.vaultStillLocked")}</>}{" "}
-          <button
+          {t(assets.vaultKeyLost ? "px.vaultLost" : "px.vaultUnreadable", { n: assets.vaultNames.length, list: someOf(assets.vaultNames), button: t("pp.paste") })}
+          {!assets.vaultKeyLost && stillLocked && <> {t(HOST_OS === "Windows" ? "px.vaultStillLockedWin" : "px.vaultStillLocked")}</>}{" "}
+          {!assets.vaultKeyLost && <button
             className="linky"
             onClick={async () => {
               const v = await api.vaultStatus(true).catch(() => null);
@@ -576,7 +583,7 @@ export function Proxies({
             }}
           >
             {t("px.vaultRetry")}
-          </button>
+          </button>}
         </div>
       )}
 

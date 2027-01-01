@@ -30,6 +30,8 @@ export function DeviceSection({ ed, busy, onReseeded }: { ed: ProfileFormState; 
   // 选中的机型是随机抽的，通常不在可见范围内：滚到它，否则「选中了看不见的卡片」等于没选。
   const selectedCard = useRef<HTMLButtonElement | null>(null);
   const [reseedArmed, setReseedArmed] = useState(false);
+  // 每次询问都从不勾选开始：勾上会让环境在所有网站退出登录。
+  const [reseedClear, setReseedClear] = useState(false);
   const [reseedBusy, setReseedBusy] = useState(false);
   const [reseedError, setReseedError] = useState<string | null>(null);
   const [reseeded, setReseeded] = useState(false);
@@ -101,13 +103,25 @@ export function DeviceSection({ ed, busy, onReseeded }: { ed: ProfileFormState; 
                 className="ghost"
                 disabled={busy || reseedBusy || editing.running}
                 title={editing.running ? t("row.closeFirst") : undefined}
-                onClick={() => setReseedArmed(true)}
+                onClick={() => {
+                  setReseedClear(false);
+                  setReseedArmed(true);
+                }}
               >
                 {t("pd.reseed")}
               </button>
             ) : (
               <div className="verdict bad">
                 <div>{t("pd.reseedWarn")}</div>
+                <label className="row" style={{ marginTop: "var(--s-2)", alignItems: "flex-start" }}>
+                  <input
+                    type="checkbox"
+                    checked={reseedClear}
+                    disabled={reseedBusy}
+                    onChange={(e) => setReseedClear(e.target.checked)}
+                  />
+                  <span>{t("pd.reseedClear")}</span>
+                </label>
                 <div className="row" style={{ marginTop: "var(--s-2)" }}>
                   <button
                     className="danger"
@@ -116,7 +130,7 @@ export function DeviceSection({ ed, busy, onReseeded }: { ed: ProfileFormState; 
                       setReseedBusy(true);
                       setReseedError(null);
                       try {
-                        const r = await api.reseedProfile(editing.id, editing.origin);
+                        const r = await api.reseedProfile(editing.id, editing.origin, reseedClear);
                         setReseeded(true);
                         setReseedArmed(false);
                         // 新种子是新的噪声流：刷新预览，并记为「已生效」（取消外层不会撤销）。
