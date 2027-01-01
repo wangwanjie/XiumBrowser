@@ -32,6 +32,9 @@ export function AppNotices({
   sys,
   onOpenActivity,
   onRecheck,
+  transferPct,
+  backupTrouble,
+  onBackupSettings,
 }: {
   shell: Shell;
   me: Me | null;
@@ -46,6 +49,10 @@ export function AppNotices({
   sys: SystemActivity;
   onOpenActivity: () => void;
   onRecheck: () => void;
+  /** 导出或导入的进度（0–100）；没有在进行时为 null。 */
+  transferPct: number | null;
+  backupTrouble: { text: string | null; dismiss: () => void };
+  onBackupSettings: () => void;
 }) {
   const { t } = useI18n();
   const { warm, setWarm, farms, refreshFarms, mirror, setMirror, mirrorNote, setMirrorNote } = activity;
@@ -210,8 +217,32 @@ export function AppNotices({
 
     {notice && (
       <div className="notice infoBar" role="status">
-        {notice.text}
-        <button className="ghost" onClick={() => setNotice(null)}>
+        {transferPct === null ? (
+          <>
+            {notice.text}
+            <button className="ghost" onClick={() => setNotice(null)}>
+              {t("app.dismiss")}
+            </button>
+          </>
+        ) : (
+          <div style={{ flex: 1 }}>
+            <div className="row">
+              <span style={{ flex: 1 }}>{notice.text}</span>
+              <strong style={{ fontVariantNumeric: "tabular-nums" }}>{transferPct}%</strong>
+            </div>
+            <progress value={transferPct} max={100} style={{ width: "100%", marginTop: "var(--s-1)" }} />
+          </div>
+        )}
+      </div>
+    )}
+
+    {backupTrouble.text && (
+      <div className="notice" role="status" data-backup-trouble>
+        {backupTrouble.text}
+        <button className="primary" onClick={onBackupSettings}>
+          {t("bk.openSettings")}
+        </button>
+        <button className="ghost" onClick={backupTrouble.dismiss}>
           {t("app.dismiss")}
         </button>
       </div>

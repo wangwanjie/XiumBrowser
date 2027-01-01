@@ -41,6 +41,9 @@ export interface BulkBarProps {
   onClone: (p: Profile) => void;
   onCookies: (p: Profile) => void;
   onAutomation: (rows: Profile[]) => void;
+  /** 导出所选环境；正在导出或导入时 `transferring` 为真。 */
+  onExport: (rows: Profile[]) => void;
+  transferring: boolean;
 }
 
 /** 选择模式下标题行中间的批量工具（docs/27a：勾选后只替换标题行中间）。
@@ -416,6 +419,19 @@ function BulkMore(
             <span>{t("bar.cookiesOne")}</span>
           </button>
         </>
+      )}
+      {/* 只限本机环境：团队环境由服务器交接，导出成文件就收不回访问权了。 */}
+      {chosen.every((p) => p.origin === "local") && (
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy || props.transferring || batch.close.length > 0}
+          title={batch.close.length > 0 ? t("ex.closeFirst") : undefined}
+          onClick={() => void done(async () => props.onExport(chosen))}
+        >
+          <Icon name="upload" size={14} />
+          <span>{t("bar.exportSelected", { n: chosen.length })}</span>
+        </button>
       )}
       {moveSelect && <div className="bulkMoreField">{moveSelect}</div>}
       {proxySelect && <div className="bulkMoreField">{proxySelect}</div>}

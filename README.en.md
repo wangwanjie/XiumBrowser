@@ -27,7 +27,7 @@ XiumBrowser is a derivative of [Fury Browser](https://github.com/furyteamtop/fur
 | Feature | Details |
 |---|---|
 | Isolated profiles | Per-profile user agent and device (GPU, screen, cores, memory), languages, timezone, geolocation, proxy exit and canvas / WebGL / audio noise seed; cookies, cache and extensions kept apart |
-| Core-level spoofing | Self-built Chromium 159 with the spoofing in C++ patches ([core/patches](core/patches/)), consistent across the main frame, workers and iframes |
+| Core-level spoofing | Patched Chromium 159 with the spoofing in C++ ([core/patches](core/patches/)), consistent across the main frame, workers and iframes |
 | Proxies | One local relay per profile, DNS through the upstream, fail-closed; bulk import, exit IP and country checked through the proxy, timezone and language can follow the exit; Mihomo subscriptions and chained proxies |
 | Tags and bulk actions | Filter by tag, open, assign proxies, warm up and sync windows in bulk |
 | Export and backup | Encrypted export of one project or all of them, one click before a move or an update; a whole folder imports back |
@@ -90,7 +90,7 @@ cargo build --release
 cd desktop && npm install && npm run app:build
 ```
 
-The core is built separately: about 2 h 42 min on an Apple M5 (10 cores, 16 GB) with the `macos-arm64-lowmem` configuration, and about 39 GB for the checkout and one build directory. Steps in [docs/03](docs/03-chromium-fork.md).
+You normally do not build the core: the prebuilt ones shipped with a release are listed in [core/prebuilt.json](core/prebuilt.json), and the app downloads them. To build it yourself: about 2 h 42 min on an Apple M5 (10 cores, 16 GB) with the `macos-arm64-lowmem` configuration, and about 39 GB for the checkout and one build directory. Steps in [docs/03](docs/03-chromium-fork.md).
 
 ## Run it
 

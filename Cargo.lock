@@ -1673,6 +1673,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2082,6 +2092,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots 1.0.9",
 ]
 
 [[package]]
@@ -3865,6 +3876,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webpki-roots 1.0.9",
 ]
 
 [[package]]
@@ -6804,6 +6816,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
 name = "x25519-dalek"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6827,7 +6856,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-agent"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6862,6 +6891,7 @@ dependencies = [
  "tracing-subscriber",
  "tzf-rs",
  "uuid",
+ "webpki-roots 1.0.9",
  "xiumbrowser-platform",
  "xiumbrowser-shared",
  "zip",
@@ -6869,12 +6899,13 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-desktop"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "block2",
  "flate2",
+ "hyper-util",
  "keyring",
  "muda",
  "objc2",
@@ -6909,7 +6940,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-detect"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -6920,17 +6951,18 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-platform"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "libc",
  "sha2",
  "tokio",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
 name = "xiumbrowser-server"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -6957,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "xiumbrowser-shared"
-version = "0.10.6"
+version = "0.11.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",

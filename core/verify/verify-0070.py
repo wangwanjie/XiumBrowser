@@ -75,7 +75,7 @@ def gather(config, label):
             json.dump(config, f)
         fd = os.open(cfg, os.O_RDONLY)
         os.set_inheritable(fd, True)
-        args.append("--xiumbrowser-fp-fd=3")
+        args += ["--fury-fp-fd=3", "--xiumbrowser-fp-fd=3"]
     pre = (lambda: os.dup2(fd, 3)) if fd is not None else None
     p = subprocess.Popen(args, preexec_fn=pre, close_fds=False,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

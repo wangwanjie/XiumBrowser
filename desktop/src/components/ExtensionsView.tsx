@@ -2,7 +2,7 @@
 // Copyright 2026 Bogdan Shapovalov and the Fury authors
 
 import { IconButton } from "./Icon";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CatalogueEntry, type ExtensionEverywhere, type ExtensionPackage, type KeySource, type Profile, type StoreInstallResult } from "../api";
 import { useI18n } from "../i18n";
 import { keyNote, PackageButtons, packageError, skipReason } from "./ExtensionPackage";
@@ -36,7 +36,7 @@ type Pick =
 
 const ID_IN_TEXT = /[a-p]{32}/;
 
-export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
+export function ExtensionsView({ profiles, loaded }: { profiles: Profile[]; loaded: boolean }) {
   const { t, say, resolved } = useI18n();
   // 上次加载的结果先画出来，再在后台刷新（R3 切页提速）。缓存按可见环境集合区分，
   // 换账号或换范围时不会显示别人的数据。
@@ -72,6 +72,16 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
   const { ask, dialog } = useAsk();
   const isTeam = (id: string) => profiles.find((p) => p.id === id)?.origin === "team";
   const [targets, setTargets] = useState<Set<string>>(() => new Set(eligible.map((p) => p.id)));
+  // 列表到达之前就打开了本页：到达后再按「全部」勾上。
+  const ticked = useRef(loaded);
+  useEffect(() => {
+    if (!loaded || ticked.current) {
+      return;
+    }
+    ticked.current = true;
+    setTargets(new Set(eligible.map((p) => p.id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
   const [picking, setPicking] = useState<Pick | null>(null);
   const [byId, setById] = useState("");
 
@@ -193,7 +203,9 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
     }
   };
 
-  const nameOf = (id: string) => profiles.find((p) => p.id === id)?.name ?? id;
+  // agent 的结果里带着携带者的名字：窗口的列表还没到或不含它时用那个。
+  const nameOf = (id: string) =>
+    profiles.find((p) => p.id === id)?.name ?? rows?.flatMap((x) => x.profiles).find((p) => p.id === id)?.name ?? id;
   const carriers = (extId: string) => rows?.find((x) => x.id === extId)?.profiles.length ?? 0;
   // 当前实际目标（已选、可编辑、不是复制来源），按钮上的数字与提交内容一致。
   const sourceSet = useMemo(() => new Set(picking?.mode === "copy" ? [picking.from] : []), [picking]);
@@ -324,7 +336,7 @@ export function ExtensionsView({ profiles }: { profiles: Profile[] }) {
         </div>
       )}
 
-      {eligible.length === 0 && <div className="notice">{t("exv.noTargets")}</div>}
+      {loaded && eligible.length === 0 && <div className="notice">{t("exv.noTargets")}</div>}
       {note && <div className="notice">{note}</div>}
       {error && <div className="notice warnBar">{error}</div>}
 

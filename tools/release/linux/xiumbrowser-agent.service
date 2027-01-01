@@ -1,0 +1,13 @@
+[Unit]
+Description=XiumBrowser agent: profiles, proxies and the Local API
+
+[Service]
+ExecStart=/usr/bin/xiumbrowser-agent serve
+# XIUMBROWSER_API_PORT=35000 here turns the Local API on.
+EnvironmentFile=-%h/.config/xiumbrowser/agent.env
+Restart=on-failure
+# Closing browsers writes their cookies out.
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

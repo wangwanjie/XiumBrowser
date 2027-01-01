@@ -41,7 +41,7 @@ def launch(config, d, extra=()):
     # that switch after every other decision about the window
     # (browser_window_state.cc, UpdateWindowBoundsAndShowStateFromCommandLine).
     args = [CORE, f"--user-data-dir={d}", "--remote-debugging-port=0", "--no-first-run",
-            "--no-default-browser-check", "--use-mock-keychain", "--xiumbrowser-fp-fd=3", *extra]
+            "--no-default-browser-check", "--use-mock-keychain", "--fury-fp-fd=3", "--xiumbrowser-fp-fd=3", *extra]
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)

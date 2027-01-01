@@ -14,6 +14,7 @@ import { nextRecoveredAt, placeNotices, systemEntries, type SystemEntry } from "
  *  taskbar icon, canvas fixes and "about 150 MB" (13.10.2026). A build with
  *  no line of its own gets a plain one; the size is shown by the download. */
 const CORE_WHAT: Record<string, Key> = {
+  "0.11.0": "app.coreWhat0110",
   "0.8.4": "app.coreWhat084",
   "0.9.0": "app.coreWhat090",
   "0.8.3": "app.coreWhat083",
@@ -174,6 +175,10 @@ export function SystemCard({
   const progressBar = dl?.running && dl.total > 0 ? <progress value={dl.downloaded} max={dl.total} className="sysProgress" /> : null;
   const cls = `notice sysCard${className ? ` ${className}` : ""}`;
 
+  // 环境变量里的代理不通时说出是哪一个，其余照原话。
+  const dlError = dl?.dead_proxy
+    ? t("app.coreProxyDead", { name: dl.dead_proxy.variable, address: dl.dead_proxy.address })
+    : dl?.error;
   switch (entry.kind) {
     case "agentDown":
       return (
@@ -208,7 +213,7 @@ export function SystemCard({
                 : t("app.noCore")}
             </strong>
             <div className="muted">
-              {progressText ?? dl?.error ?? (shell.core_outdated ? t("app.coreOutdatedHow") : null) ?? shell.core_problem ?? t("app.noCoreHow")}
+              {progressText ?? dlError ?? (shell.core_outdated ? t("app.coreOutdatedHow") : null) ?? shell.core_problem ?? t("app.noCoreHow")}
             </div>
             {progressBar}
           </div>
@@ -232,7 +237,7 @@ export function SystemCard({
                 : t("app.coreDownloadingShort")}
             </strong>
             <div className="muted">
-              {progressText ?? dl?.error ?? (shell.core_stale ? t("app.coreStaleHow", { what: t(coreWhat(shell.core_stale.need)) }) : null)}
+              {progressText ?? dlError ?? (shell.core_stale ? t("app.coreStaleHow", { what: t(coreWhat(shell.core_stale.need)) }) : null)}
             </div>
             {progressBar}
           </div>

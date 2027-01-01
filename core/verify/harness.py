@@ -99,7 +99,7 @@ class Session:
             os.close(w)
             key_fd = r
             os.set_inheritable(key_fd, True)
-            args.append("--xiumbrowser-oscrypt-fd=4")
+            args += ["--fury-oscrypt-fd=4", "--xiumbrowser-oscrypt-fd=4"]
 
         fd = None
         if config is not None:
@@ -110,7 +110,7 @@ class Session:
                 json.dump(config, f)
             fd = os.open(path, os.O_RDONLY)
             os.set_inheritable(fd, True)
-            args.append("--xiumbrowser-fp-fd=3")
+            args += ["--fury-fp-fd=3", "--xiumbrowser-fp-fd=3"]
 
         def place_descriptors():
             # dup2 into fixed slots, because the switches name numbers rather

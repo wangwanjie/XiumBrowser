@@ -57,6 +57,35 @@ export interface LocalApiStatus {
   token_path: string;
 }
 
+/** Automatic backups of this machine's profiles (agent/src/backup.rs). */
+export interface BackupStatus {
+  enabled: boolean;
+  hours: number;
+  keep: number;
+  dir: string;
+  has_passphrase: boolean;
+  /** What stops all of it. */
+  problem: { kind: "passphrase" } | { kind: "folder"; detail: string } | null;
+  running: boolean;
+  /** Profiles on this machine, how many have a copy, how many are open. */
+  profiles: number;
+  copied: number;
+  open: number;
+  /** Seconds since the epoch. */
+  last: number | null;
+  bytes: number;
+  failed: { name: string; reason: string }[];
+}
+
+/** What an import over the profiles already here did. */
+export interface Restored {
+  replaced: number;
+  added: number;
+  open: string[];
+  trashed: string[];
+  failed: string[];
+}
+
 export interface MihomoRead {
   nodes: MihomoNode[];
   skipped: string[];
@@ -807,6 +836,9 @@ export interface Shell {
     total: number;
     installed: string | null;
     error: string | null;
+    /** The cause, when it is a proxy in an environment variable that does not
+     *  get us to GitHub. No login in the address. */
+    dead_proxy?: { variable: string; address: string } | null;
   } | null;
   /** Whether the organisation key is remembered between launches. */
   remember_org_key: boolean;
@@ -1571,6 +1603,11 @@ export const api = {
    *  (they read back blank); `retry` asks the keychain again. */
   vaultStatus: (retry = false): Promise<{ available: boolean; unreadable: string[] }> =>
     cmd("vault_status", { retry }),
+  /** Local profiles whose cookie key is gone from this computer. */
+  lostCookies: (): Promise<{ profiles: string[] }> => cmd("lost_cookies", { forget: false }),
+  /** Put their unreadable cookies aside, so they open signed out. */
+  forgetCookies: (): Promise<{ forgotten: string[]; failed: { id: string; reason: string }[] }> =>
+    cmd("lost_cookies", { forget: true }),
 
   // ---- warming ------------------------------------------------------------
 
@@ -1663,9 +1700,10 @@ export const api = {
 
   /** A fresh fingerprint seed. Refused while the profile is open. Everything a
    *  site tied to the old fingerprint stops matching — which is the point, and
-   *  the reason the interface confirms first. */
-  reseedProfile: (id: string, origin?: Origin): Promise<{ id: string; fp_seed: number }> =>
-    cmd("reseed_profile", { id, origin: origin ?? null }),
+   *  the reason the interface confirms first. `clearSiteData` also removes
+   *  cookies and site storage, which signs the profile out everywhere. */
+  reseedProfile: (id: string, origin?: Origin, clearSiteData = false): Promise<{ id: string; fp_seed: number }> =>
+    cmd("reseed_profile", { id, origin: origin ?? null, clearSiteData }),
 
   /** How big a profile is on disk and how much of it is cache. */
   profileUsage: (id: string): Promise<Usage> => cmd<Usage>("profile_usage", { id }),
@@ -1676,6 +1714,12 @@ export const api = {
   exportProject: (id: string, path: string, passphrase: string, withData = true):
     Promise<{ path: string; bytes: number }> =>
     cmd("export_project", { id, path, passphrase, withData }),
+  /** The chosen profiles of this machine into one .xiumbrowser file. */
+  exportProfiles: (ids: string[], path: string, passphrase: string):
+    Promise<{ path: string; bytes: number }> =>
+    cmd("export_profiles", { ids, path, passphrase }),
+  /** Percent of the export or import that is running; null when none is. */
+  transferProgress: (): Promise<{ percent: number | null }> => cmd("transfer_progress"),
   /** Every project into a folder, one .xiumbrowser file each, one passphrase. */
   exportAllProjects: (path: string, passphrase: string, withData = true):
     Promise<{ path: string; projects: number; profiles: number; bytes: number }> =>
@@ -1687,6 +1731,13 @@ export const api = {
   importProject: (path: string, passphrase: string):
     Promise<{ project_id: string | null; projects: number; profiles: number }> =>
     cmd("import_project", { path, passphrase }),
+  /** The same, over the profiles already here; what is not here is added. */
+  importOver: (path: string, passphrase: string): Promise<Restored> =>
+    cmd("import_project", { path, passphrase, replace: true }),
+  backupStatus: (): Promise<BackupStatus> => cmd("backup_status"),
+  backupSet: (s: { enabled: boolean; hours: number; keep: number; dir: string; passphrase: string | null }):
+    Promise<BackupStatus> => cmd("backup_set", s),
+  backupRun: (): Promise<BackupStatus> => cmd("backup_run"),
   trash: (): Promise<Profile[]> => cmd<Profile[]>("trash"),
   /** Both take the row's origin: the trash holds this machine's deletions and
    *  the server's side by side, and restoring is a different call in each. */

@@ -23,8 +23,8 @@ import {
 /** 行内错误：只影响一个环境的失败留在那一行（docs/27a §2.3「行内」）。 */
 export interface RowError {
   text: string;
-  /** 点原因时去哪里修：缺代理打开代理页签，其余只说明。 */
-  fix?: "proxy";
+  /** 点原因时去哪里修：缺代理打开代理页签，Cookie 密钥丢失询问是否放弃旧 Cookie，其余只说明。 */
+  fix?: "proxy" | "cookies";
 }
 
 interface Runner {

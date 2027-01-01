@@ -25,6 +25,11 @@ sha2 = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The monitor (display.rs). Pure Rust, and only Linux builds it, so the Windows
+# check above never sees it.
+x11rb = { version = "0.13", features = ["randr"] }
+
 [target.'cfg(windows)'.dependencies]
 # Every feature this crate needs is named here even when tokio happens to
 # enable the same one. Cargo unions features across the graph, so relying on a
@@ -35,6 +40,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",

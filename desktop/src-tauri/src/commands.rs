@@ -32,7 +32,7 @@ use crate::crypto;
 use crate::settings::{self, Settings};
 
 pub struct AppState {
-    pub http: reqwest::Client,
+    pub http: crate::outbound::Http,
     pub settings: Mutex<Settings>,
     pub config_dir: PathBuf,
     pub session: Session,
@@ -63,6 +63,9 @@ pub struct AppState {
     /// 快速登录遇到二次验证时暂存的邮箱与密码：钥匙串里取出的密码要在 `login_totp`
     /// 那一步再用一次（组织密钥由它解开），但不能交给网页层。只在内存里，用完即清。
     pub quick_pending: Mutex<Option<(String, String)>>,
+    /// This machine's profiles as the agent last listed them, shown beside a
+    /// server's when the agent does not answer. See `profiles`.
+    pub last_local: Mutex<Vec<UiProfile>>,
 }
 
 pub struct Recovering {
@@ -96,6 +99,10 @@ impl From<crate::agent::AgentError> for ApiErr {
                 "err.agentDown",
                 "The local agent is not running. Nothing can be launched without it.",
             ),
+            crate::agent::AgentError::Silent => ApiErr::coded(
+                "err.agentSilent",
+                "The local agent is busy and did not answer in time. Nothing is lost; the list comes back once it answers.",
+            ),
             // A refusal the agent gave a name to keeps it, so the window can
             // say it in the operator's language instead of passing on an
             // English sentence written in Rust.
@@ -120,6 +127,19 @@ impl ApiErr {
     pub(crate) fn coded(code: &'static str, message: impl Into<String>) -> Self {
         Self { code: Some(code.to_string()), ..Self::local(message) }
     }
+}
+
+/// No answer from the team server, or one that broke off. It used to be shown
+/// as reqwest wrote it, "error sending request for url (...)" (22.12.2026).
+fn server_link(base: &str) -> ApiErr {
+    ApiErr::coded(
+        "err.serverLink",
+        format!(
+            "The connection to the team server {base} does not work or keeps breaking off. Check the internet \
+             connection and the server address. If other sites open, the network may be limiting this server: \
+             try a VPN for the whole computer."
+        ),
+    )
 }
 
 type R<T> = Result<T, ApiErr>;
@@ -158,12 +178,19 @@ impl AppState {
         };
         let res = self
             .http
+            .client()
             .get(format!("{base}/v1/me"))
             .bearer_auth(token)
             .timeout(std::time::Duration::from_secs(5))
             .send()
             .await;
-        let Ok(res) = res else { return false };
+        let res = match res {
+            Ok(res) => res,
+            Err(e) => {
+                self.http.failed(&e);
+                return false;
+            }
+        };
         // The same treatment `call` gives a dead session: drop it here rather
         // than let every later request rediscover it.
         if res.status() == reqwest::StatusCode::UNAUTHORIZED {
@@ -222,7 +249,7 @@ impl AppState {
             None
         };
 
-        let mut req = self.http.request(method, format!("{base}{path}"));
+        let mut req = self.http.client().request(method, format!("{base}{path}"));
         if let Some(t) = token {
             req = req.bearer_auth(t);
         }
@@ -231,15 +258,25 @@ impl AppState {
         }
 
         let res = req.send().await.map_err(|e| {
-            ApiErr::local(if e.is_connect() || e.is_timeout() {
-                format!("Cannot reach {base}. Check the address and your network.")
-            } else {
-                format!("Request failed: {e}")
-            })
+            self.http.failed(&e);
+            // Without the address: it can carry an e-mail or an invitation code.
+            tracing::warn!(error = %e.without_url(), "a request to the team server failed");
+            server_link(&base)
         })?;
 
         let status = res.status();
-        let text = res.text().await.unwrap_or_default();
+        // An answer cut off partway is a broken connection, not an empty
+        // answer. A refusal keeps its status either way.
+        let text = match res.text().await {
+            Ok(t) => t,
+            Err(e) => {
+                self.http.failed(&e);
+                if status.is_success() {
+                    return Err(server_link(&base));
+                }
+                String::new()
+            }
+        };
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
 
         if !status.is_success() {
@@ -490,7 +527,7 @@ pub async fn shell_state(state: State<'_, AppState>) -> Result<Shell, ApiErr> {
     let mut core_outdated = None;
     let mut core_stale = None;
     let (core_ready, core_problem) = if agent_ready {
-        match crate::agent::call::<serde_json::Value>("status", serde_json::json!({})).await {
+        match crate::agent::status_for_window().await {
             Ok(v) => (
                 {
                     // Carried through untouched. The shell decides what to draw
@@ -590,6 +627,7 @@ pub async fn set_server(state: State<'_, AppState>, url: String) -> R<Shell> {
     // wrong password.
     let probe = state
         .http
+        .client()
         .get(format!("{normalised}/v1/me"))
         .send()
         .await
@@ -1297,6 +1335,7 @@ pub async fn invitation(state: State<'_, AppState>, url: String, code: String) -
     let sanitised: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let resp = state
         .http
+        .client()
         .get(format!("{base}/v1/auth/enroll/{sanitised}"))
         .send()
         .await
@@ -1321,6 +1360,7 @@ pub async fn invitation_email(state: State<'_, AppState>, url: String, code: Str
     let sanitised: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let resp = state
         .http
+        .client()
         .post(format!("{base}/v1/auth/enroll/{sanitised}/email"))
         .json(&serde_json::json!({ "lang": lang }))
         .send()
@@ -1341,6 +1381,7 @@ pub async fn invitation_email_verify(
     let sanitised: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let resp = state
         .http
+        .client()
         .post(format!("{base}/v1/auth/enroll/{sanitised}/email/verify"))
         .json(&serde_json::json!({ "email_code": email_code }))
         .send()
@@ -1382,6 +1423,7 @@ pub async fn server_info(state: State<'_, AppState>, url: String) -> R<serde_jso
     let base = settings::normalise_server_url(&url).map_err(ApiErr::local)?;
     let resp = state
         .http
+        .client()
         .get(format!("{base}/v1/server"))
         .send()
         .await
@@ -1402,6 +1444,7 @@ pub async fn server_allows_signup(state: State<'_, AppState>, url: String) -> R<
     let base = settings::normalise_server_url(&url).map_err(ApiErr::local)?;
     let resp = state
         .http
+        .client()
         .get(format!("{base}/v1/server"))
         .send()
         .await
@@ -1437,6 +1480,7 @@ pub async fn signup(
 
     let resp = state
         .http
+        .client()
         .post(format!("{base}/v1/auth/signup"))
         .json(&serde_json::json!({
             "email": email,
@@ -1524,6 +1568,7 @@ pub async fn enrol(
 
     let resp = state
         .http
+        .client()
         .post(format!("{base}/v1/auth/enroll"))
         .json(&serde_json::json!({
             "code": code,
@@ -1680,7 +1725,7 @@ pub struct UiProject {
     pub profile_count: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct UiProxy {
     pub id: String,
     pub name: String,
@@ -1699,7 +1744,7 @@ pub struct UiProxy {
     pub last_timezone: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct UiProfile {
     pub id: String,
     pub project_id: Option<String>,
@@ -2061,14 +2106,20 @@ pub async fn profiles(
     // server's project and nothing else, because a local profile is in no
     // server project and putting it there would be a lie about where it lives.
     //
-    // A failure here is deliberately not fatal: an agent that is not answering
-    // should cost the local rows, not the whole list. Losing the server's
-    // profiles because the local half stumbled would be a worse trade than the
-    // one this function exists to make.
+    // A failure here is deliberately not fatal: losing the server's profiles
+    // because the local half stumbled would be a worse trade than the one this
+    // function exists to make. Nor does it cost the local rows: dropped
+    // without a word, they read as deleted. The last list stands in.
     if project_id.is_none() {
         match local_profiles().await {
-            Ok(mut mine) => rows.append(&mut mine),
-            Err(e) => tracing::warn!("local profiles unavailable, showing the server's only: {e:?}"),
+            Ok(mine) => {
+                *state.last_local.lock().unwrap() = mine.clone();
+                rows.extend(mine);
+            }
+            Err(e) => {
+                tracing::warn!("local profiles unavailable, showing the last list of them: {e:?}");
+                rows.extend(state.last_local.lock().unwrap().iter().cloned());
+            }
         }
     }
     Ok(rows)
@@ -3166,6 +3217,14 @@ pub async fn vault_status(retry: bool) -> R<serde_json::Value> {
     Ok(crate::agent::call(method, serde_json::json!({})).await?)
 }
 
+/// Local profiles whose cookies are under a key this computer lost, and putting
+/// those cookies aside so the profiles open again.
+#[tauri::command]
+pub async fn lost_cookies(forget: bool) -> R<serde_json::Value> {
+    let method = if forget { "profiles.forgetCookies" } else { "profiles.lostCookies" };
+    Ok(crate::agent::call(method, serde_json::json!({})).await?)
+}
+
 /// Save a proxy.
 ///
 /// In team mode the credentials are sealed here, before anything leaves this
@@ -3948,6 +4007,26 @@ pub async fn export_project(
     .await?)
 }
 
+/// The profiles ticked in the list, into one file.
+#[tauri::command]
+pub async fn export_profiles(
+    ids: Vec<String>,
+    path: String,
+    passphrase: String,
+) -> R<serde_json::Value> {
+    Ok(crate::agent::call(
+        "profiles.export",
+        serde_json::json!({ "ids": ids, "path": path, "passphrase": passphrase }),
+    )
+    .await?)
+}
+
+/// How far the export or import that is running has got.
+#[tauri::command]
+pub async fn transfer_progress() -> R<serde_json::Value> {
+    Ok(crate::agent::call("projects.progress", serde_json::json!({})).await?)
+}
+
 /// Every project into a folder, one file each, under one passphrase.
 #[tauri::command]
 pub async fn export_all_projects(
@@ -3971,10 +4050,10 @@ pub async fn export_dir() -> R<serde_json::Value> {
 }
 
 #[tauri::command]
-pub async fn import_project(path: String, passphrase: String) -> R<serde_json::Value> {
+pub async fn import_project(path: String, passphrase: String, replace: Option<bool>) -> R<serde_json::Value> {
     Ok(crate::agent::call(
         "projects.import",
-        serde_json::json!({ "path": path, "passphrase": passphrase }),
+        serde_json::json!({ "path": path, "passphrase": passphrase, "replace": replace.unwrap_or(false) }),
     )
     .await?)
 }
@@ -4486,6 +4565,35 @@ pub async fn local_api_set(enabled: bool, port: Option<u16>) -> R<serde_json::Va
     Ok(crate::agent::call("api.set", serde_json::json!({ "enabled": enabled, "port": port })).await?)
 }
 
+/// Automatic backups (agent/src/backup.rs): how they are set and going.
+#[tauri::command]
+pub async fn backup_status() -> R<serde_json::Value> {
+    Ok(crate::agent::call("backup.status", serde_json::json!({})).await?)
+}
+
+/// `passphrase` only when it is a new one; the saved one is never handed back.
+#[tauri::command]
+pub async fn backup_set(
+    enabled: bool,
+    hours: u32,
+    keep: u32,
+    dir: String,
+    passphrase: Option<String>,
+) -> R<serde_json::Value> {
+    Ok(crate::agent::call(
+        "backup.set",
+        serde_json::json!({
+            "enabled": enabled, "hours": hours, "keep": keep, "dir": dir, "passphrase": passphrase,
+        }),
+    )
+    .await?)
+}
+
+#[tauri::command]
+pub async fn backup_run() -> R<serde_json::Value> {
+    Ok(crate::agent::call("backup.run", serde_json::json!({})).await?)
+}
+
 /// Mihomo nodes from a subscription address or pasted text (a Clash config,
 /// a base64 list, share links). Nothing is saved: the dialog saves the ones
 /// picked through `save_proxy`, the same way for this machine and a team.
@@ -4889,14 +4997,22 @@ pub async fn delete_blocklist(name: String) -> R<serde_json::Value> {
 /// the server, which never exposes it, and changing it there is its own
 /// decision with its own audit line — not built yet.
 #[tauri::command]
-pub async fn reseed_profile(state: State<'_, AppState>, id: String, origin: Option<String>) -> R<serde_json::Value> {
+pub async fn reseed_profile(
+    state: State<'_, AppState>,
+    id: String,
+    origin: Option<String>,
+    clear_site_data: Option<bool>,
+) -> R<serde_json::Value> {
     if origin.as_deref() == Some("team") || (origin.is_none() && mode_of(&state) != "local") {
         return Err(ApiErr::coded(
             "err.reseedTeam",
             "A team profile's fingerprint is kept on the server and cannot be changed from here yet.",
         ));
     }
-    Ok(crate::agent::call("profiles.reseed", serde_json::json!({ "id": id })).await?)
+    Ok(crate::agent::call(
+        "profiles.reseed",
+        serde_json::json!({ "id": id, "clear_site_data": clear_site_data.unwrap_or(false) }),
+    ).await?)
 }
 
 // ---- capturing this machine as a persona ----------------------------------

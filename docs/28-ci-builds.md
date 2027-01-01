@@ -1,15 +1,50 @@
 # 28. GitHub Actions 构建与发版
 
-内核与客户端都在 GitHub 托管 runner 上构建（仓库公开，托管 runner 免费）。本机的
+客户端在 GitHub 托管 runner 上构建（仓库公开，托管 runner 免费）；内核自 0.11.1 起使用上游
+发布的成品，只有 Intel Mac 沿用自编版本（见第 1 节）。本机的
 `tools/release/*.sh` 流程仍然可用，CI 复用其中的签名、DMG 与打包脚本，产物命名与本地发版相同。
 
 | 工作流 | 作用 | 触发 |
 | --- | --- | --- |
-| `core-build.yml` + `core-build-platform.yml` | 三平台内核分段接力编译、签名公证、`.sig` | 手动（workflow_dispatch） |
+| `core-build.yml` + `core-build-platform.yml` | 内核分段接力编译、签名公证、`.sig`。平时不用，只为 Intel Mac 保留 | 手动（workflow_dispatch） |
 | `release.yml` | 三平台客户端、`latest.json`、正式 release，附内核包、server 包、`SHA256SUMS` | 推送 `v*` tag，或手动 |
 | `server-release.yml` | server 静态二进制与 ghcr 镜像 | 被 `release.yml` 调用；网页上手动发布 release 时也会触发 |
 
-## 1. 内核：分段接力
+## 1. 内核来源
+
+`core/prebuilt.json` 固定每个平台的来源、`sha256`、`core_build` 与引擎哈希：
+
+| 平台 | 来源 |
+| --- | --- |
+| windows-x64 | 上游 [furyteamtop/fury-antidetect-browser](https://github.com/furyteamtop/fury-antidetect-browser/releases) 的 `fury-core-*`，原样分发 |
+| macos-arm64 | 上游的 `fury-core-*`，用 `tools/release/resign-prebuilt-core.sh` 换成本项目的 Bundle ID、名称、图标并重新签名公证 |
+| macos-x86_64 | 上游不提供，用本仓库自编的 0.10.7（运行 52717916042） |
+
+发版时 `tools/ci/fetch-prebuilt-core.sh` 下载并核对哈希，原样改名为 `xiumbrowser-core-<版本>-<平台>.tar.xz`，
+再用更新私钥生成 `.sig`（Agent 只装有这个签名的内核）。下载失败、哈希不符或缺签名都会让发版失败。
+
+macOS 必须重新签名：环境的 Cookie 由内核用钥匙串条目 `Chromium Safe Storage` 加密，该条目只授权给
+「`cn.vanjay.XiumBrowser.core` + 团队 X6B6C6U6QV」。直接分发上游签名的包，用户会看到授权弹窗，
+拒绝后原有 Cookie 读不出来，Chromium 会把它们删除。
+
+两个 macOS 包放在标签为 `prebuilt-core-<Chromium 版本>` 的 pre-release 里，文件名以 `xium-core-` 开头，
+与客户端查找的 `xiumbrowser-core-` 区分开，免得被当成可安装的内核。
+
+上游内核认 `--fury-*` 启动参数，自编内核认 `--xiumbrowser-*`，Agent 两套一起传
+（`agent/src/launcher.rs` 的 `CORE_PREFIXES`），所以两种内核都能用，不需要判断装的是哪一种。
+
+**换成新的上游内核**：
+
+1. 合并上游代码，`agent/src/main.rs` 的 `CORE_BUILD` 与 Windows 的 `CORE_BUILD_ENGINE` 用上游的值。
+2. 下载上游的 macOS 包，在本机重新签名（几分钟）：
+   `tools/release/resign-prebuilt-core.sh fury-core-<版本>-macos-arm64.tar.xz xium-core-<Chromium 版本>-macos-arm64.tar.xz`，
+   上传到 `prebuilt-core-*` 那个 pre-release。脚本最后打印两个哈希。
+3. 更新 `core/prebuilt.json` 里这两个平台的 `url`、`sha256`、`core_build`、`engine_sha256`，
+   macOS 的引擎哈希用脚本打印的值；有单元测试核对它与 `agent/src/main.rs` 一致。
+4. Chromium 大版本变了时，旧的 Intel 内核会被判为过期而拒绝启动：先用 `core-build.yml` 重编 Intel 版，
+   或者放弃这个平台。
+
+## 1a. 自编内核：分段接力（仅 Intel Mac 需要）
 
 托管 runner 单个 job 最长 6 小时，标准规格只有 3–4 核，一次 Chromium 官方构建（ThinLTO + PGO）
 要一两天，所以拆成多段 job 接力：
@@ -71,8 +106,6 @@ Windows x64 3 段，比上面的估算多，每段约 5 小时。
   直接解包状态续编；编完时失败的情况下 ninja 无事可做，大约半小时进入收集产物。
 - 状态里是已经打过补丁的源码树和 out 目录，只适合修打包、签名、上传类问题。补丁、
   gn 参数或 Chromium 版本变了，要留空 `resume_run_id` 从头编。
-- 只重编了部分平台时，发版的 `core_run_id` 可以逗号分隔多个 run id，按平台取第一个有包的，
-  例如 `<Windows 新 run>,<macOS 旧 run>`。
 
 ## 2. 客户端发版
 
@@ -83,8 +116,7 @@ Windows x64 3 段，比上面的估算多，每段约 5 小时。
 - `xiumbrowser-<版本>-macos-arm64.app.tar.gz`(+`.sig`)、`xiumbrowser-<版本>-macos-x86_64.app.tar.gz`(+`.sig`)
 - `xiumbrowser-<版本>-windows-x64-setup.exe`(+`.sig`)
 - `latest.json`：平台含 `darwin-aarch64`、`darwin-x86_64`、`windows-x86_64`，地址指向本 release 的资产
-- 内核包：取最近一次编完的 `core-build.yml` 运行（或 `core_run_id` 指定）的 artifact，改成本次版本号；
-  找不到时 release 不带内核，Agent 会继续用更早 release 里的内核（summary 有提示）
+- 内核包：`core/prebuilt.json` 列出的成品，改成本次版本号并签名（见第 1 节）
 - server 包：调用 `server-release.yml`（`GITHUB_TOKEN` 创建的 release 不会触发它的 `release` 事件，
   所以不会重复构建），完成后把它的 `.sha256` 合并进 `SHA256SUMS`
 
@@ -109,12 +141,9 @@ Release 说明依次查找 `release-notes/<tag>.md`、`Distribution/release-note
 
 ## 4. 正式发版步骤
 
-1. 编内核（上游 Chromium 升级或补丁有改动时）：Actions → core build → Run workflow，
-   `chromium_version` 留空（取 `core/CHROMIUM_VERSION`），`version` 留空（取 Cargo.toml），
-   `release_tag` 可留空。等一两天跑完，记下 run id。
+1. 内核有更新时按第 1 节改 `core/prebuilt.json` 与 `agent/src/main.rs`。
 2. 改好 `Cargo.toml` 的版本号、写 `release-notes/v<版本>.md`，推送到 main。
-3. 推送 tag：`git tag v<版本> && git push github v<版本>`，或 Actions → release → Run workflow 填 tag
-   （内核不是最近一次 core build 时填 `core_run_id`）。
+3. 推送 tag：`git tag v<版本> && git push github v<版本>`，或 Actions → release → Run workflow 填 tag。
 4. 跑完后检查 release 页面与 summary：是否正式 release、`latest.json` 实测通过、内核包和 server 包齐全。
 
 ## 5. 测试触发器

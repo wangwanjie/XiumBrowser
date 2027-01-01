@@ -98,7 +98,7 @@ def main():
             capture_output=True, text=True,
         ).stdout
         claims.check(
-            "--xiumbrowser-fp-fd=3" in argv,
+            "-fp-fd=3" in argv,
             "argv names the descriptor the config arrived on",
         )
         claims.check(

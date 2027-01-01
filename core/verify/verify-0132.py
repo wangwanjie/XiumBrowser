@@ -74,7 +74,7 @@ def launch(config):
     d = tempfile.mkdtemp(prefix="xiumbrowser-0132-")
     args = [CORE, f"--user-data-dir={d}", "--remote-debugging-port=0",
             "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
-            "--window-position=0,0", "--window-size=700,900", "--xiumbrowser-fp-fd=3"]
+            "--window-position=0,0", "--window-size=700,900", "--fury-fp-fd=3", "--xiumbrowser-fp-fd=3"]
     cfg = os.path.join(d, "config.json")
     with open(cfg, "w") as f:
         json.dump(config, f)

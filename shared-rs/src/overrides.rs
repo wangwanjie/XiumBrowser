@@ -150,6 +150,25 @@ pub const WINDOW_CHROME_KEYS: &[&str] = &["chromeWidthDelta", "chromeHeightDelta
 /// Marks a config whose window is the real one on purpose; see `WINDOW_CHROME_KEYS`.
 pub const REAL_WINDOW_MARKER: &str = "window";
 
+/// Marks a config whose GPU is this machine's on purpose; see
+/// `host_draws_persona_gpu`.
+pub const REAL_GPU_MARKER: &str = "adapter";
+
+/// Whether the GPU to report is the one that draws: a Linux persona on Linux.
+///
+/// The catalogue has one Linux machine, a server without a GPU, and Linux
+/// desktops differ too much in driver and Mesa version for a renderer string
+/// to be borrowed. So nothing is: strings, limits, extensions and WebGPU are
+/// the host's, which is what Chrome beside it reports, as a Mac persona names
+/// the host's chip (issue #56).
+pub fn host_draws_persona_gpu(config: &serde_json::Value) -> bool {
+    cfg!(target_os = "linux") && is_linux_persona(config)
+}
+
+fn is_linux_persona(config: &serde_json::Value) -> bool {
+    config["navigator"]["platform"].as_str() == Some(crate::persona::LINUX_PLATFORM)
+}
+
 /// Whether the real window frame is the one to report: a persona on a host of
 /// its own OS. Read from the config's navigator.platform, which is what the
 /// page compares the frame with.
@@ -175,6 +194,7 @@ fn config_desktop_os(config: &serde_json::Value) -> Option<&'static str> {
     match config["navigator"]["platform"].as_str() {
         Some("MacIntel") => Some("macOS"),
         Some("Win32") => Some("Windows"),
+        Some(crate::persona::LINUX_PLATFORM) => Some("Linux"),
         _ => None,
     }
 }
@@ -421,6 +441,9 @@ impl MachineOverrides {
         // cannot draw a Windows frame.
         if host_draws_persona_window(config, host) {
             leave_to_the_host(config.get_mut("screen"), WINDOW_CHROME_KEYS, REAL_WINDOW_MARKER);
+        }
+        if self.gpu.is_none() && host_draws_persona_gpu(config) {
+            config["gpu"] = serde_json::json!({ REAL_GPU_MARKER: "real" });
         }
         if self.screen.is_none() && !handset {
             leave_to_the_host(config.get_mut("screen"), MONITOR_KEYS, REAL_SCREEN_MARKER);
@@ -750,6 +773,34 @@ mod tests {
             serde_json::to_string(&MachineOverrides { canvas: Some(CanvasMode::Real), ..Default::default() }).unwrap(),
             r#"{"canvas":"real"}"#
         );
+    }
+
+    #[test]
+    fn a_linux_persona_on_linux_reports_the_gpu_that_draws() {
+        let ctx = crate::persona::ProfileContext {
+            timezone: "Europe/Helsinki".into(),
+            languages: vec!["en-US".into()],
+            ui_locale: "en-US".into(),
+            geolocation: None,
+            chrome_major: 159,
+            chrome_full_version: "159.0.8154.59".into(),
+        };
+        let mut c = persona("linux-x86-64-1920x1080").derive_core_config(1, &ctx);
+        MachineOverrides::default().apply_config(&mut c);
+        if cfg!(target_os = "linux") {
+            assert_eq!(c["gpu"], serde_json::json!({ "adapter": "real" }));
+            assert_eq!(c["screen"]["window"], "real");
+        } else {
+            // Elsewhere the host's renderer names another OS, so the capture's stays.
+            assert!(c["gpu"]["webglParams"]["UNMASKED_RENDERER_WEBGL"].as_str().unwrap().contains("SwiftShader"));
+            assert_eq!(c["gpu"]["noWebgpuAdapter"], true);
+        }
+        crate::fingerprint::check_core_config(&c).unwrap_or_else(|m| panic!("{}", m.join("\n")));
+
+        // Another OS's persona keeps its GPU on every host.
+        let mut w = persona("win11-rtx4060-1920x1080").derive_core_config(1, &ctx);
+        MachineOverrides::default().apply_config(&mut w);
+        assert!(w["gpu"]["webglParams"]["UNMASKED_RENDERER_WEBGL"].as_str().unwrap().contains("RTX 4060"));
     }
 
     #[test]

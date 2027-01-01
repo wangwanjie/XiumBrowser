@@ -61,7 +61,7 @@ d = tempfile.mkdtemp(prefix="xiumbrowser-ci-")
 fd = os.open(cfg, os.O_RDONLY)
 os.set_inheritable(fd, True)
 p = subprocess.Popen(
-    [CORE, f"--user-data-dir={d}", "--xiumbrowser-fp-fd=3", "--remote-debugging-port=0",
+    [CORE, f"--user-data-dir={d}", "--fury-fp-fd=3", "--xiumbrowser-fp-fd=3", "--remote-debugging-port=0",
      "--no-first-run", "--no-default-browser-check", "--disable-field-trial-config",
      "--lang=en-US", "--window-position=-4000,-4000", "--window-size=900,700"],
     preexec_fn=(lambda: os.dup2(fd, 3)), close_fds=False,

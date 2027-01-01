@@ -21,6 +21,8 @@ export function useProxyAssets(origin: ProxyOrigin, sessionKey: string, say: (e:
   const [denied, setDenied] = useState(false);
   /** 钥匙串打不开的本机代理名称（提示条用）。 */
   const [vaultNames, setVaultNames] = useState<string[]>([]);
+  /** 密钥本身能读到，剩下打不开的就是用已经丢失的旧密钥封的：再问一次没有用，重新粘贴才行。 */
+  const [vaultKeyLost, setVaultKeyLost] = useState(false);
   // 代次：来源或会话变化后，迟到的旧响应一律丢弃。
   const gen = useRef(0);
   const scope = `${sessionKey}|${origin}`;
@@ -61,6 +63,7 @@ export function useProxyAssets(origin: ProxyOrigin, sessionKey: string, say: (e:
       void api.vaultStatus().then((v) => {
         if (fresh()) {
           setVaultNames(v.unreadable);
+          setVaultKeyLost(v.available);
         }
       }, () => {});
     } else {
@@ -119,6 +122,7 @@ export function useProxyAssets(origin: ProxyOrigin, sessionKey: string, say: (e:
     profiles,
     unreadable,
     vaultNames,
+    vaultKeyLost,
     refsMissing: origin === "local" && loaded && localRefs === null,
     denied,
     load,

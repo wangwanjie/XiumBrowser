@@ -2,6 +2,10 @@
 #
 # 在 GitHub 托管 runner 上编译 XiumBrowser 内核（打过补丁的 Chromium），三个平台。
 #
+# 平时不需要运行：0.11.1 起随客户端发布的是上游构建好的内核（core/prebuilt.json）。
+# 保留它是为了 Intel Mac——上游不提供这个平台，Chromium 大版本升级时要用它重编一次，
+# 再把新包的来源与哈希写进 core/prebuilt.json。
+#
 # 流程：
 #   1. setup：定 Chromium 版本（默认 core/CHROMIUM_VERSION）、发布版本号与平台矩阵
 #   2. build：每个平台调用 core-build-platform.yml 分段接力编译（官方源码包 + 补丁，
@@ -35,7 +39,7 @@ on:
       platforms:
         description: "要编的平台，逗号分隔"
         type: string
-        default: "macos-arm64,macos-x64,windows-x64"
+        default: "macos-x64"
       release_tag:
         description: "编完上传到这个 release（如 v0.10.2），留空只保留 artifact"
         type: string

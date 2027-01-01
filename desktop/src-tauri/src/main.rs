@@ -21,6 +21,7 @@ mod broker;
 mod commands;
 mod crypto;
 mod native_menu;
+mod outbound;
 mod session;
 mod settings;
 mod update;
@@ -75,12 +76,7 @@ fn main() {
                 session.bind(url);
             }
 
-            let http = reqwest::Client::builder()
-                // Long enough for a loaded self-hosted box, short enough that a
-                // black-holed address reports itself rather than hanging the UI.
-                .timeout(Duration::from_secs(20))
-                .user_agent(concat!("xiumbrowser-desktop/", env!("CARGO_PKG_VERSION")))
-                .build()?;
+            let http = outbound::Http::new()?;
 
             // Touch the credential store once, here, where a failure is
             // visible. keyring 4 marks its store "initialised" *before* it
@@ -103,6 +99,7 @@ fn main() {
                 org_key: Default::default(),
                 recovery: Default::default(),
                 quick_pending: Default::default(),
+                last_local: Default::default(),
             });
             // Team profiles for an AI assistant; answers only while the
             // person has allowed it. See broker.rs.
@@ -262,6 +259,9 @@ fn main() {
             commands::mihomo_read,
             commands::local_api_status,
             commands::local_api_set,
+            commands::backup_status,
+            commands::backup_set,
+            commands::backup_run,
             commands::export_cookies,
             commands::extensions,
             commands::install_extension,
@@ -284,6 +284,7 @@ fn main() {
             commands::mirror_typing,
             commands::warm_start,
             commands::vault_status,
+            commands::lost_cookies,
             commands::warm_status,
             commands::warm_stop,
             commands::warm_clear,
@@ -312,6 +313,8 @@ fn main() {
             commands::vendor_profile,
             commands::delete_profile,
             commands::export_project,
+            commands::export_profiles,
+            commands::transfer_progress,
             commands::export_all_projects,
             commands::export_dir,
             commands::import_project,

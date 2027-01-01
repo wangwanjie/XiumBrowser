@@ -10,6 +10,7 @@
 //! Only the pieces that stand on their own today are wired up; see
 //! docs/09-roadmap.md for what is still missing.
 
+mod backup;
 mod blocklist;
 mod bookmarks;
 mod browse;
@@ -31,9 +32,11 @@ mod ipc;
 mod mcp;
 mod mihomo;
 mod mihomo_nodes;
+mod outbound;
 mod launcher;
 mod mirror;
 mod paths;
+mod progress;
 mod personas;
 mod rekey;
 mod session_tabs;
@@ -99,6 +102,8 @@ async fn main() -> anyhow::Result<()> {
             let agent = ipc::Agent::new().await?;
             // Farming plans run whether or not a window is open. See farm.rs.
             agent.start_farming();
+            // Copies of the profiles, once somebody turned them on. See backup.rs.
+            agent.start_backups();
             // The exit check's geo database, fetched and kept fresh in the
             // background. Until it is here the check answers from ipinfo.io
             // alone, as it always did. See geodb.rs.
@@ -228,7 +233,7 @@ async fn cmd_launch(args: &[String]) -> anyhow::Result<()> {
     // As a profile launched from the app would, unless --keep-chip says to
     // measure the persona's own chip and cores (issue #56).
     if !args.iter().any(|a| a == "--keep-chip") {
-        crate::personas::fit_to_host(&mut persona, false);
+        crate::personas::fit_to_host(&mut persona, Default::default());
     }
     let seed: u64 = opt("--seed").map_or(Ok(1), |s| s.parse())?;
 
@@ -609,10 +614,16 @@ pub fn core_outdated(exe: &std::path::Path) -> Option<String> {
 /// 0.10.0 moves both to Chrome 159.0.8154.59. Child frames take the
 /// emulated screen from Chromium itself now (0131).
 ///
-/// XiumBrowser 0.1.0：首个自建内核（Chrome 158.0.8127.89，补丁与上游 0.9.0 相同，品牌改为 XiumBrowser）。
-/// XiumBrowser 0.10.2：版本号与上游对齐，补丁序列为上游 0.10.2（Chrome 159.0.8154.59）。
-/// XiumBrowser 0.10.7：Chromium 版本不变，补丁做了一致性整改（画布/WebGL 噪声、Client Hints 头
-/// 等，见 core/patches/series），由 core-build.yml 运行 52717916042 编出。
+/// 0.11.0 rebuilds both on the same Chrome: the profile badge no longer makes
+/// every window start write a crash report (0905).
+///
+/// XiumBrowser 0.11.1 起不再自己编译内核，改用上游 Fury 发布的成品（core/prebuilt.json 固定
+/// 版本与哈希，发版时核对后用本仓库的密钥签名）。这里的数字与上游的 CORE_BUILD 一致。
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+pub const CORE_BUILD: &str = "0.11.0";
+/// 上游不提供 Intel Mac 内核，继续用本仓库最后一次自编的 0.10.7
+/// （core-build.yml 运行 52717916042，Chromium 版本相同）。
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 pub const CORE_BUILD: &str = "0.10.7";
 
 /// `0.2.10` as (0, 2, 10); None for anything else.
@@ -667,12 +678,12 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 /// ones that were current. The owner of this project saw the bar on a core
 /// byte-identical to 0.2.10 (08.10.2026) and rightly asked why. Comparing the
 /// file settles it without a 150 MB download. Update these with CORE_BUILD.
-/// macOS 的哈希含签名，每次打包都会变：取 core build 运行里最新的那份包（collect-core.sh 发的
-/// 就是它），同一次运行重跑过打包就要重新填。
+/// Windows 的哈希照抄上游；macOS 的包重新签过名，哈希以 resign-prebuilt-core.sh 打印的为准。
+/// 换内核时与 core/prebuilt.json 一起改。
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
-    "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
-    "77a40008d5ebc3acb73f6b5fe9e71b8776d582b2f61779af747550d96ebc8347",
+    "../Frameworks/Fury Framework.framework/Versions/Current/Fury Framework",
+    "99119dcbabbdc3e1e44b1fe88266a27bb418d0d5bf8258bd01fe5d5ba2ce34c9",
 ));
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
@@ -682,7 +693,7 @@ const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
 #[cfg(windows)]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "chrome.dll",
-    "249732f91a8a44a75d13317222814233eaf6a9d90073a0f65c9f3845968dc595",
+    "685b0dba6d8d38153d0e5aad1e322e31490c7bc1a364c7c743fcb8dba81c0e9f",
 ));
 #[cfg(not(any(target_os = "macos", windows)))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = None;
@@ -891,10 +902,9 @@ fn core_leaf() -> &'static str {
 fn core_leaves() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
-        // XiumBrowser：0900 品牌补丁改名后内核是 XiumBrowser.app；
-        // XiumBrowser.app 保留为兼容项，改名前装好的内核仍能用。
+        // 上游成品内核是 Fury.app；本仓库自编的（Intel Mac 与 0.10.7 及更早装下的）是 XiumBrowser.app。
         &[
-            "XiumBrowser.app/Contents/MacOS/XiumBrowser",
+            "Fury.app/Contents/MacOS/Fury",
             "XiumBrowser.app/Contents/MacOS/XiumBrowser",
             "Chromium.app/Contents/MacOS/Chromium",
         ]
@@ -916,8 +926,8 @@ fn core_leaves() -> &'static [&'static str] {
         // XIUMBROWSER_CORE and for anything installed before the archive gained its
         // top-level directory.
         &[
-            "XiumBrowser/chrome.exe",
-            "XiumBrowser/xiumbrowser.exe",
+            // 上游成品内核的顶层目录是 Fury，本仓库自编的是 XiumBrowser。
+            "Fury/chrome.exe",
             "XiumBrowser/chrome.exe",
             "XiumBrowser/xiumbrowser.exe",
             "xiumbrowser.exe",
@@ -926,7 +936,8 @@ fn core_leaves() -> &'static [&'static str] {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        &["xiumbrowser-core", "chrome"]
+        // `XiumBrowser/` at the top of the archive, as on Windows (package.sh).
+        &["Fury/chrome", "XiumBrowser/chrome", "xiumbrowser-core", "chrome"]
     }
 }
 
@@ -1271,6 +1282,25 @@ mod core_build_tests {
         assert_eq!(parse_release("0.2"), None);
         assert_eq!(parse_release("0.2.10.1"), None);
         assert!(parse_release(CORE_BUILD).is_some(), "CORE_BUILD must parse");
+    }
+
+    /// 换内核要同时改 core/prebuilt.json 和这里的常量；漏改一处，用户就会被反复提示
+    /// 下载已经装好的内核，或永远收不到新内核。
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_constants_describe_the_core_that_is_shipped() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!("../../core/prebuilt.json")).unwrap();
+        let platform = if cfg!(windows) {
+            "windows-x64"
+        } else if cfg!(target_arch = "aarch64") {
+            "macos-arm64"
+        } else {
+            "macos-x86_64"
+        };
+        let core = &manifest["cores"][platform];
+        assert_eq!(core["core_build"], CORE_BUILD);
+        assert_eq!(core["engine_sha256"], CORE_BUILD_ENGINE.unwrap().1);
+        assert_eq!(manifest["chromium"], CHROME_FULL_VERSION);
     }
 
     #[test]

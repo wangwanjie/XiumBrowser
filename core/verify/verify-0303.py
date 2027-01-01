@@ -148,7 +148,7 @@ def main():
     )
 
     locked_entry = probe("chrome://password-manager/passwords", EXPORT_ENTRY,
-                         (SWITCH,))
+                         ("--fury-lock-data-export", SWITCH))
     print(f"  export entry, locked: {locked_entry}")
     claims.check(locked_entry.get("fn") == "function",
                  f"with {SWITCH} the operator's own page still loads and has it "
@@ -160,7 +160,7 @@ def main():
         print(f"  export, no switch:    {free_pw}")
         claims.control(free_pw.get("result") == "kSuccess",
                        f"without the switch the export is accepted (got {free_pw})")
-        locked_pw = probe_long(EXPORT_PASSWORDS, (SWITCH,))
+        locked_pw = probe_long(EXPORT_PASSWORDS, ("--fury-lock-data-export", SWITCH))
         print(f"  export, locked:       {locked_pw}")
         claims.check(locked_pw.get("result") == "kInProgress",
                      f"with {SWITCH} the guarded function refuses it (got {locked_pw})")
@@ -176,7 +176,7 @@ def main():
         f"(got {free_read})",
     )
     locked_read = probe("chrome://password-manager/passwords", READ_ONE_PASSWORD,
-                        (SWITCH,))
+                        ("--fury-lock-data-export", SWITCH))
     print(f"  read one, locked:     {locked_read}")
     claims.check(locked_read.get("ok") is False,
                  f"and with the switch that read is refused too — blocking the "
