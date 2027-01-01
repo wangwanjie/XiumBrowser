@@ -667,11 +667,17 @@ pub fn core_stale(exe: &std::path::Path) -> Option<Option<String>> {
 /// ones that were current. The owner of this project saw the bar on a core
 /// byte-identical to 0.2.10 (08.10.2026) and rightly asked why. Comparing the
 /// file settles it without a 150 MB download. Update these with CORE_BUILD.
-/// macOS 填的是 arm64 签名包里的哈希；Intel 上对不上，只是照旧提示更新一次。
-#[cfg(target_os = "macos")]
+/// macOS 的哈希含签名，每次打包都会变：取 core build 运行里最新的那份包（collect-core.sh 发的
+/// 就是它），同一次运行重跑过打包就要重新填。
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
     "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
-    "4c91b49c1f0cdc05c4dbc198976a44c1bc53f30fa7c63b5c118912309ebc5b20",
+    "77a40008d5ebc3acb73f6b5fe9e71b8776d582b2f61779af747550d96ebc8347",
+));
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
+    "../Frameworks/XiumBrowser Framework.framework/Versions/Current/XiumBrowser Framework",
+    "10c1e9089f6ebc7f27780b76e9734a0dd108a29ab718ba020018deee9b57a8bd",
 ));
 #[cfg(windows)]
 const CORE_BUILD_ENGINE: Option<(&str, &str)> = Some((
